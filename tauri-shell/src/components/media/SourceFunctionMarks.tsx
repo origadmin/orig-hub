@@ -70,6 +70,11 @@ export function SourceFunctionMarks(props: {
    */
   const onErrorRef = useRef(onError)
   onErrorRef.current = onError
+  /** NG 修复：onChanged 每次渲染都换引用，自愈 effect 不能把它当依赖（会反复重跑）。 */
+  const onChangedRef = useRef(onChanged)
+  onChangedRef.current = onChanged
+  /** 每个 item 只自愈一次；itemId 变化才允许再次尝试。 */
+  const repairedRef = useRef<number | null>(null)
 
   /**
    * BUG-1266：浮层 portal 到 body 后按视口定位。
@@ -164,6 +169,22 @@ export function SourceFunctionMarks(props: {
   }, [open, itemId])
 
   /**
+   * BUG-1279 NG（WM13）：存量脏数据自愈。
+   * 旧「正交可共存」时期留下 `markIds.length > 0 && watermarkVerdict != UNKNOWN` 的 item；
+   * 只靠写入时清 verdict 救不了「用户一打开就看到原厂·优质」。读回后若仍在冲突态，
+   * 主动 PATCH verdict=UNKNOWN 并走既有刷新链，徽标随即消失、来源行摘要成为唯一状态。
+   * 每个 itemId 只做一次，且 onChanged 收进 ref，避免父组件每次渲染重触发。
+   */
+  useEffect(() => {
+    if (loading || picked.length === 0 || current === WATERMARK_VERDICT_UNKNOWN) return
+    if (repairedRef.current === itemId) return
+    repairedRef.current = itemId
+    void patchMediaItem(itemId, { watermarkVerdict: WATERMARK_VERDICT_UNKNOWN })
+      .then(() => onChangedRef.current())
+      .catch((e: unknown) => onErrorRef.current(e instanceof Error ? e.message : String(e)))
+  }, [loading, picked, current, itemId])
+
+  /**
    * WM12 / BUG-1279：verdict（内置三态）与自定义标记**互斥**。
    * 点 verdict ⇒ 先写 verdict（用户直接点的那一类），成功后清空本条自定义标记。
    * 两次写非单事务，故先写主动作、成功后写被排他的另一类；任一步失败回滚并报原因。
@@ -190,18 +211,26 @@ export function SourceFunctionMarks(props: {
 
   /**
    * 勾选/取消一个标记：乐观更新，失败回滚并报原因。
-   * WM12 / BUG-1279：从「无自定义标记」勾到第一个时（0→≥1），写 marks 成功后
-   * 清 verdict（互斥）；取消到 0 时不动 verdict（无法知道原判定，保持 UNKNOWN）。
+   * WM12 / BUG-1279：互斥不变量是「只要最终还有自定义标记，verdict 必须为 UNKNOWN」，
+   * 不再局限 0→≥1——存量共存态里点已挂标记属于「保留标记、清 verdict」，不是取消。
+   * 只有真正取消到 0 时才不动 verdict（无法知道原判定，保持 UNKNOWN）。
    */
   const toggleMark = useCallback(
     (markId: number) => {
       const prev = picked
-      const next = prev.includes(markId) ? prev.filter((x) => x !== markId) : [...prev, markId]
+      // BUG-1279 NG：已挂标记 + 非 UNKNOWN verdict 是存量冲突态；用户点它要修冲突，
+      // 不能按普通「已选中再点=取消」处理，否则 V 会消失而原厂徽标仍在。
+      const legacyConflict = prev.includes(markId) && current !== WATERMARK_VERDICT_UNKNOWN
+      const next = legacyConflict
+        ? prev
+        : prev.includes(markId)
+          ? prev.filter((x) => x !== markId)
+          : [...prev, markId]
       setPicked(next)
       setBusy(true)
       void setItemMarks(itemId, next)
         .then(async () => {
-          if (prev.length === 0 && next.length > 0) {
+          if (next.length > 0 && current !== WATERMARK_VERDICT_UNKNOWN) {
             await patchMediaItem(itemId, { watermarkVerdict: WATERMARK_VERDICT_UNKNOWN })
           }
           onChanged()
@@ -212,7 +241,7 @@ export function SourceFunctionMarks(props: {
         })
         .finally(() => setBusy(false))
     },
-    [itemId, picked, onChanged],
+    [itemId, picked, current, onChanged],
   )
 
   /**
@@ -237,7 +266,8 @@ export function SourceFunctionMarks(props: {
     if (dup) {
       // 已存在 ⇒ 不新建，直接勾到本条上（幂等：用户的意图是「给这条打这个标记」）
       setInputError('')
-      if (!picked.includes(dup.id)) toggleMark(dup.id)
+      // 已挂但 verdict 非 0（存量冲突）也必须走 toggleMark 的修复分支。
+      if (!picked.includes(dup.id) || current !== WATERMARK_VERDICT_UNKNOWN) toggleMark(dup.id)
       setInput('')
       return
     }
@@ -250,8 +280,8 @@ export function SourceFunctionMarks(props: {
         const next = picked.includes(r.id) ? picked : [...picked, r.id]
         setPicked(next)
         await setItemMarks(itemId, next)
-        // WM12 / BUG-1279：新建即勾选，与 toggleMark 同语义——从 0→≥1 清 verdict。
-        if (picked.length === 0 && next.length > 0) {
+        // WM12 / BUG-1279 NG：新建即勾选，只要最终仍有标记就清 verdict（含存量冲突态）。
+        if (next.length > 0 && current !== WATERMARK_VERDICT_UNKNOWN) {
           await patchMediaItem(itemId, { watermarkVerdict: WATERMARK_VERDICT_UNKNOWN })
         }
         setInput('')
@@ -259,7 +289,7 @@ export function SourceFunctionMarks(props: {
       })
       .catch((e: unknown) => onErrorRef.current(e instanceof Error ? e.message : String(e)))
       .finally(() => setBusy(false))
-  }, [input, busy, itemId, picked, marks, toggleMark, onChanged, t])
+  }, [input, busy, itemId, picked, current, marks, toggleMark, onChanged, t])
 
   /**
    * WM11：删除标记项（全局，影响所有挂了它的条目）——二次确认后才真删。

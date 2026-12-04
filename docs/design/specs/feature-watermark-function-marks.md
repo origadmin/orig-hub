@@ -37,6 +37,7 @@ ref: BUG-1254(0aed19d)；docs/design/decisions/watermark-detection-plugin-assess
 | `WM10` | **推翻 WM4 的数据层与 WM9 的「只留三态」**：标记是独立功能，**不复用 `media_tag`**。新建 `media_mark` + `media_item_mark` 独立表与端点；浮层恢复「输入 → 列表 → 显示」三段；`watermarkVerdict` 三态保留为**预设标记项**之一；标记与标签零共享 | 本文件 §1/§2/§3/§4.3/§6/§7；`schema.rs`；`media.rs`；`routes.rs`；`SourceFunctionMarks.tsx`；BUG-1274 `e5a652b` | 2026-12-04 16:46 用户「标记自定义呢? 输入->列表->显示,现在列表只有2个」+ 16:48「（复用 media_tag，不另建表）这是错误的. 完全不一样的功能需求」 |
 | `WM11` | **撤销 WM10 的「chips 区 + 列表」双显示**（同一批标记渲染两遍，用户称 VVV 双重渲染）；补「删除标记项」（全局，二次确认，与「从本条移除」是两个动作）；误输入（空/超长/重名）必须内联提示；浮层分区标题由「自定义标记」改为「标记」，与「内容源判定」区分，避免两个「标记」互指 | 本文件 §2/§3/§4.3/§7；`SourceFunctionMarks.tsx`；i18n `media.watermark.marks*`；`verify_bug1274_marks_custom.cjs` S3/S3b/S8/T5/T6/T7/R3/R8/R9 | 2026-12-04 用户第四轮 NG「VVV出现了双重渲染显示…添加的标记不能删除的吗? 自定义可能错误输入」 |
 | `WM12` | **推翻 §6.2「verdict 与自定义标记正交可共存」**：内置三态（原厂/脏/清除）与自定义标记**互斥**。勾选任一自定义标记 ⇒ verdict 清为 UNKNOWN(0)；点任一 verdict 三态 ⇒ 清空本条所有自定义标记。二者仍用各自真源字段（`watermarkVerdict` / `media_item_mark`），互斥是**写入时的配套动作**，不是合并字段。显示仍需正确反映当前唯一生效的那一类：浮层内列表勾选态 + 浮层关闭时来源行常驻摘要，二者同一时刻只呈现一处 | 本文件 §2/§3/§6.2/§6.4/§7；`SourceFunctionMarks.tsx`；`verify_bug1279_mark_verdict_exclusive.cjs`；BUG-1279 | 2026-12-04 晚 用户「标记还是有问题. 无法正确显示自定义标记,无法和内置排他」+ 选择题确认「内置=原厂/脏/清除三态」 |
+| `WM13` | **WM12 NG 修正：互斥不变量必须覆盖存量共存态**。旧「正交可共存」留下 `markIds.length>0 && watermarkVerdict!=UNKNOWN` 的脏数据（实测 item 2066：`v` + 原厂1）。WM12 只在 0→≥1 时清 verdict，用户点已挂的 `V` 走取消分支，徽标继续显示「原厂·优质」。改为：只要最终仍有自定义标记就清 verdict；已挂标记 + 非 UNKNOWN 时点它＝保留标记并清 verdict，不是取消；打开来源行读到冲突态即自愈一次 | 本文件 §6.4/§7；`SourceFunctionMarks.tsx`（`legacyConflict` / `repairedRef` 自愈 effect）；`verify_bug1279_mark_verdict_exclusive.cjs` S8/S9/T6/T7/R6；BUG-1279 NG 评论 | 2026-12-04 21:15 用户「明确选了V 为什么显示的还是 原厂·优质」 |
 
 ## 1. 模块定位与边界
 
@@ -143,20 +144,24 @@ DIRTY    ⇒ 徽标 rose「第三方脏水印」；「标脏」高亮
 - 一个 item 的自定义标记可挂多个（多选），verdict 恒为单一三态值——互斥的是**两类之间**，不是同类内部。
 - **标记与标签不同表**（WM10）：`media_mark` 与 `media_tag` 零共享；串台即 FAIL。
 
-### 6.4 verdict ↔ 自定义标记互斥状态机（WM12 / BUG-1279）
+### 6.4 verdict ↔ 自定义标记互斥状态机（WM12 / WM13 / BUG-1279）
 
-定义在 `SourceFunctionMarks.tsx`，全部走乐观更新 + 失败回滚（沿用既有纪律）：
+定义在 `SourceFunctionMarks.tsx`，全部走乐观更新 + 失败回滚（沿用既有纪律）。
 
-| 用户动作 | 写入顺序（同一交互内两次写） | 最终态 |
+**WM13 不变量（推翻 WM12 的 0→≥1 窄判据）**：任意时刻只要 `markIds.length > 0`，就必须 `watermarkVerdict=UNKNOWN(0)`；判据看**最终态**，不看「这次是否从 0 勾起」。旧「正交可共存」遗留的 `marks + verdict=1/2` 存量项也必须被同一不变量收口。
+
+| 用户动作 / 场景 | 写入顺序（同一交互内两次写） | 最终态 |
 |---|---|---|
-| 勾选任一自定义标记（从 0 → ≥1） | 先 `setItemMarks(itemId, next)`，成功后再 `PATCH watermarkVerdict=UNKNOWN` | 自定义标记生效，verdict 清除 |
+| 勾选任一自定义标记 | 先 `setItemMarks(itemId, next)`，成功后只要 `next.length > 0` 且 `current != UNKNOWN` 就 `PATCH watermarkVerdict=UNKNOWN` | 自定义标记生效，verdict 清除 |
+| 已挂标记 + 非 UNKNOWN verdict 时点该标记（存量冲突） | **保留该标记**（不按「已选中再点=取消」处理），只清 verdict | 标记仍在，verdict 清除，徽标消失 |
 | 取消自定义标记（从 ≥1 → 0） | 只 `setItemMarks(itemId, [])`；verdict 保持 UNKNOWN，不猜测恢复原判定 | 两类都空 |
 | 点「标原厂」/「标脏」 | 先 `PATCH watermarkVerdict=next`，成功后再 `setItemMarks(itemId, [])` | verdict 生效，自定义标记清空 |
 | 点「清除」 | `PATCH watermarkVerdict=UNKNOWN` + `setItemMarks(itemId, [])` | 两类都空 |
-| 新建标记自动勾选 | 走「勾选」同语义（标记从 0 → ≥1 时清 verdict） | 同上第一行 |
+| 新建标记自动勾选 / 重名输入命中已存在标记 | 走「勾选」同语义，只要最终 `next.length > 0` 就清 verdict | 同上第一行 |
+| 打开来源行读到存量冲突（`picked.length>0 && verdict!=0`） | `repairedRef` 保证每个 `itemId` 自愈一次：`PATCH watermarkVerdict=UNKNOWN` → `onChanged()` 刷新 | 用户不必先点一下才看到正确状态 |
 
-**原子性纪律**：两次写非单事务，故有先后：先写"用户直接点的那一类"（勾选 → 写 marks；点 verdict → 写 verdict），成功后写"被排他的另一类"；任一步失败回滚乐观态并报错，不留半截状态。
-**显示纪律（用户另一症状「无法正确显示自定义标记」）**：浮层打开时拉取的自定义标记列表必须反映 `listMarks()` + `getItemMarks(itemId)` 的真实结果；互斥只改写入，不改列表可见性——自定义标记项恒在列表里，勾选态由 `picked` 唯一决定。**互斥清掉内置 verdict 后，来源行必须有常驻摘要显示当前已挂的自定义标记名**（§2 行 6d / §3），否则用户关掉浮层后看不到任何生效状态。摘要与浮层列表同一时刻只呈现一处：展开看列表，关闭看摘要。
+**原子性纪律**：两次写非单事务，故有先后：先写"用户直接点的那一类"（勾选 → 写 marks；点 verdict → 写 verdict），成功后写"被排他的另一类"；任一步失败回滚乐观态并报错，不留半截状态。存量自愈是后台单写，失败只报错不改 marks。
+**显示纪律（用户两轮症状）**：浮层打开时列表必须反映 `listMarks()` + `getItemMarks(itemId)` 的真实结果；互斥只改写入，不改列表可见性——自定义标记项恒在列表里，勾选态由 `picked` 唯一决定。互斥清掉 verdict 后，来源行必须有常驻摘要显示已挂自定义标记名（§2 行 6d / §3），否则用户关掉浮层后看不到任何生效状态。摘要与浮层列表同一时刻只呈现一处：展开看列表，关闭看摘要。**存量冲突未自愈完成前不得把 `watermarkVerdict=1/2` 当作当前生效状态展示**——自愈完成后徽标自然消失。
 
 ### 6.3 不变量
 
@@ -172,6 +177,8 @@ DIRTY    ⇒ 徽标 rose「第三方脏水印」；「标脏」高亮
 - **WM10 判据**：`verify_bug1274_marks_custom.cjs`——静态查 `listMarks` / `createMark` / `setItemMarks` 存在且 `media_tag` / `TagPicker` 不在组件；后端真栈建标记 → 挂载 → 回读 → 标签入口不可见；浮层按钮高度 ≤28px；牙齿 ③⑧ 必红。
 - **WM12 互斥判据**（BUG-1279）：`verify_bug1279_mark_verdict_exclusive.cjs`——静态查 `markVerdict` 写 verdict 后清 marks、`toggleMark`/`addMark` 写 marks 后清 verdict、两类仍走各自真源字段、来源行常驻摘要与列表共用 `picked/marks` 且按钮文字不被污染；`--teeth` 装回正交（删清 marks / 删清 verdict）与删掉常驻摘要必红；`--live` 真栈勾自定义标记 ⇒ 读回 verdict=0 且关浮层后来源行显示标记名、点标脏 ⇒ 读回 marks=[] 且摘要消失，自清测试数据。
 - **WM12 反向证伪**：① 勾选自定义标记后不清 verdict ⇒ FAIL；② 点三态后不清自定义标记 ⇒ FAIL；③ 把两类合并进同一字段（如把 mark 写进 `media_tag`）⇒ FAIL；④ 取消最后一个自定义标记时擅自恢复旧 verdict ⇒ FAIL（无法知道原值，保持 UNKNOWN）；⑤ 关浮层后来源行零自定义标记显示 ⇒ FAIL；⑥ 把标记名拼进按钮 textContent 或与浮层列表同屏双显示 ⇒ FAIL。
+- **WM13 存量共存判据**（BUG-1279 NG）：同一判据脚本新增静态 S8「`picked.length>0 && current!=UNKNOWN` 时用 `repairedRef` 自愈清 verdict」、S9「已挂标记 + 非 UNKNOWN 时点它走保留标记分支而非取消」；`--teeth` 新增 T6 删自愈 effect、T7 删 `legacyConflict` 保留分支必红；`--live` 新增 R6：先以 API 构造 `marks=[测试标记] + verdict=1` 的存量冲突态，打开剧集详情后断言 verdict 自动归 0、「原厂·优质」徽标消失、来源行摘要显示该标记名，测试结束恢复初始态并删标记。
+- **WM13 反向证伪**：① 退回 WM12 的 `prev.length===0` 窄判据 ⇒ FAIL；② 冲突态点已挂标记变成取消 ⇒ FAIL；③ 删打开时的自愈 ⇒ FAIL；④ 自愈反复写（无 `repairedRef`）⇒ FAIL；⑤ 徽标仍把存量冲突的 `verdict=1/2` 当生效状态显示 ⇒ FAIL。
 - **几何判据**：同一动作组内触发按钮与同排「在 TG 中查看 / 在浏览器打开 / 切为主版本」量得高度差 ≤2px；浮层内独立控件仍按 ≥36px；正文 ≥13px、徽标沿用既有 token；浮层非模态且点外可关。
 - **门禁**：`check-docs.py --changed-only` C7、`verify_doc_first.py` V9、`module-boundary`；真栈按 BUG-1254 编号逐条交用户 bin 验收（`fixed` ≠ `closed`）。
 
@@ -185,3 +192,4 @@ DIRTY    ⇒ 徽标 rose「第三方脏水印」；「标脏」高亮
 | 2026-12-04 | WM9 推翻 WM7 的「同入口 + 自定义 tag」范围：功能标记浮层零标签控件，标签编辑只在独立入口；BUG-1272 NG 后规格先行 | BUG-1272 `dbee57b`；用户 04:51「标记 和标签 没有任何关系!!!…NG」；判据 `verify_bug1254_wm4_function_marks.cjs` S3/S10 + 牙齿 |
 | 2026-12-04 | WM10 推翻 WM4 数据层与 WM9「只留三态」：标记独立建表 `media_mark`/`media_item_mark`，浮层恢复输入→列表→显示三段，与 `media_tag` 零共享 | BUG-1274 `e5a652b`；用户 16:46「标记自定义呢? 输入->列表->显示」+ 16:48「（复用 media_tag，不另建表）这是错误的」 |
 | 2026-12-04 | WM12 推翻「正交可共存」，内置三态与自定义标记互斥；补来源行常驻摘要，避免清 verdict 后自定义标记在关闭浮层时完全不可见 | BUG-1279 `f798f3c`；用户晚间「无法正确显示自定义标记,无法和内置排他」；判据 `verify_bug1279_mark_verdict_exclusive.cjs` |
+| 2026-12-04 | WM13（BUG-1279 NG）互斥不变量覆盖存量共存：最终有标记即清 verdict；冲突态点已挂标记＝保留标记清 verdict；打开详情自愈一次，徽标不再显示旧原厂/脏 | 用户 21:15「明确选了V 为什么显示的还是 原厂·优质」；release 实证 item 2066 `v + verdict=1`；判据 S8/S9/T6/T7/R6 |

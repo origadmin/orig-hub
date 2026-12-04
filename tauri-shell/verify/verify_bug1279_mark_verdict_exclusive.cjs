@@ -9,18 +9,22 @@
  *
  * 静态：
  *   S1 markVerdict 写 verdict 成功后清 marks（setItemMarks(itemId, [])）
- *   S2 toggleMark 从 0→≥1 勾第一个时清 verdict（patchMediaItem UNKNOWN）
+ *   S2 toggleMark 最终有标记即清 verdict（WM13 推翻 0→≥1 窄判据）
  *   S3 addMark 新建自动勾选同语义清 verdict
  *   S4 取消到 0 不动 verdict（无恢复原判定的写）
  *   S5 两类仍各走 patchMediaItem / setItemMarks（不合并成 tag）
  *   S6 来源行常驻摘要：浮层关闭且已挂标记时显示标记名（WM12 第一症状）
  *   S7 按钮 textContent 恒为「功能标记」，标记名只在摘要/列表，不污染按钮
+ *   S8 存量冲突（有标记 + verdict 非 0）打开时 repairedRef 自愈一次（WM13）
+ *   S9 冲突态点已挂标记＝保留标记并清 verdict，不是取消（WM13）
  *   牙齿：
  *   T1 删 markVerdict 的清 marks 必红
  *   T2 删 toggleMark 的清 verdict 必红
  *   T3 删 addMark 的清 verdict 必红
  *   T4 删常驻摘要必红
  *   T5 把标记名拼进按钮 textContent 必红
+ *   T6 删存量冲突自愈必红
+ *   T7 删冲突态保留标记分支必红
  *
  * 真栈（--live）：
  *   R1 勾自定义标记 ⇒ 读回 verdict=0
@@ -28,6 +32,7 @@
  *   R3 浮层列表正确显示自定义标记名（用户第一症状）
  *   R4 关浮层后来源行常驻摘要显示同一标记名
  *   R5 点标脏后摘要消失（互斥后两类不同屏残留）
+ *   R6 构造存量冲突 marks=[V] + verdict=1，打开详情 ⇒ 自动归 0、原厂徽标消失、摘要显示 V（用户 NG）
  *
  * 用法：node verify_bug1279_mark_verdict_exclusive.cjs [--teeth] [--live]
  */
@@ -69,22 +74,27 @@ const toggleFn = body('const toggleMark = useCallback(')
 const addFn = body('const addMark = useCallback(')
 
 const s1 = (c) => /setItemMarks\(itemId, \[\]\)/.test(bodyFrom(c, 'const markVerdict = useCallback('))
-const s2 = (c) =>
-  /prev\.length === 0 && next\.length > 0/.test(bodyFrom(c, 'const toggleMark = useCallback(')) &&
-  /patchMediaItem\(itemId, \{ watermarkVerdict: WATERMARK_VERDICT_UNKNOWN \}\)/.test(
-    bodyFrom(c, 'const toggleMark = useCallback('),
+// WM13：判据看最终态，不再只看 0→≥1。存量共存态点已挂标记也必须清 verdict。
+const s2 = (c) => {
+  const t = bodyFrom(c, 'const toggleMark = useCallback(')
+  return (
+    /next\.length > 0 && current !== WATERMARK_VERDICT_UNKNOWN/.test(t) &&
+    /patchMediaItem\(itemId, \{ watermarkVerdict: WATERMARK_VERDICT_UNKNOWN \}\)/.test(t)
   )
-const s3 = (c) =>
-  /picked\.length === 0 && next\.length > 0/.test(bodyFrom(c, 'const addMark = useCallback(')) &&
-  /patchMediaItem\(itemId, \{ watermarkVerdict: WATERMARK_VERDICT_UNKNOWN \}\)/.test(
-    bodyFrom(c, 'const addMark = useCallback('),
+}
+const s3 = (c) => {
+  const a = bodyFrom(c, 'const addMark = useCallback(')
+  return (
+    /next\.length > 0 && current !== WATERMARK_VERDICT_UNKNOWN/.test(a) &&
+    /patchMediaItem\(itemId, \{ watermarkVerdict: WATERMARK_VERDICT_UNKNOWN \}\)/.test(a)
   )
+}
 const s4 = (c) => {
   const t = bodyFrom(c, 'const toggleMark = useCallback(')
-  // 取消到 0 时不得有「恢复原 verdict」的写：UNKNOWN 只出现在 0→≥1 分支里
-  const unknownIdx = t.indexOf('WATERMARK_VERDICT_UNKNOWN')
-  const guardIdx = t.indexOf('next.length > 0')
-  return unknownIdx < 0 || (guardIdx >= 0 && unknownIdx > guardIdx)
+  // 取消到 0 时不得有「恢复原 verdict」的写：PATCH UNKNOWN 必须在 next.length > 0 守卫之后
+  const patchIdx = t.indexOf('patchMediaItem(itemId, { watermarkVerdict: WATERMARK_VERDICT_UNKNOWN })')
+  const guardIdx = t.indexOf('if (next.length > 0 && current !== WATERMARK_VERDICT_UNKNOWN)')
+  return patchIdx < 0 || (guardIdx >= 0 && patchIdx > guardIdx)
 }
 const s5 = (c) =>
   /patchMediaItem/.test(c) && /setItemMarks/.test(c) && !/setItemTags|listTags/.test(c)
@@ -104,6 +114,16 @@ const s7 = (c) => {
   const b = triggerButton(c)
   return /\{t\('media\.watermark\.functionMarks'\)\}/.test(b) && !/pickedMarks/.test(b)
 }
+/** WM13：打开来源行读到存量冲突（有标记 + verdict 非 0）时自愈一次。 */
+const s8 = (c) =>
+  /picked\.length === 0 \|\| current === WATERMARK_VERDICT_UNKNOWN/.test(c) &&
+  /repairedRef\.current === itemId/.test(c) &&
+  /patchMediaItem\(itemId, \{ watermarkVerdict: WATERMARK_VERDICT_UNKNOWN \}\)/.test(c)
+/** WM13：冲突态点已挂标记＝保留标记并清 verdict，不是取消。 */
+const s9 = (c) =>
+  /const legacyConflict = prev\.includes\(markId\) && current !== WATERMARK_VERDICT_UNKNOWN/.test(c) &&
+  /legacyConflict\s*\n\s*\? prev/.test(c) &&
+  /if \(!picked\.includes\(dup\.id\) \|\| current !== WATERMARK_VERDICT_UNKNOWN\) toggleMark\(dup\.id\)/.test(c)
 
 function bodyFrom(c, sig) {
   const i = c.indexOf(sig)
@@ -121,12 +141,14 @@ function bodyFrom(c, sig) {
 }
 
 check('S1 markVerdict 成功后清 marks', s1(code))
-check('S2 toggleMark 0→≥1 清 verdict', s2(code))
-check('S3 addMark 新建勾选清 verdict', s3(code))
+check('S2 toggleMark 最终有标记即清 verdict', s2(code))
+check('S3 addMark 最终有标记即清 verdict', s3(code))
 check('S4 取消到 0 不恢复旧 verdict', s4(code))
 check('S5 两类各走真源、不碰 tag', s5(code))
 check('S6 来源行常驻摘要显示已挂标记名', s6(code))
 check('S7 入口按钮 textContent 恒为功能标记', s7(code))
+check('S8 存量冲突打开时自愈清 verdict', s8(code))
+check('S9 冲突态点已挂标记＝保留并清 verdict', s9(code))
 
 if (process.argv.includes('--teeth')) {
   check(
@@ -152,6 +174,20 @@ if (process.argv.includes('--teeth')) {
     s7(code.replace("{t('media.watermark.functionMarks')}", "{t('media.watermark.functionMarks') + pickedMarks}")) ===
       false,
   )
+  check(
+    'T6 删存量冲突自愈必红',
+    s8(
+      code.replace(
+        /useEffect\(\(\) => \{\n\s*if \(loading \|\| picked\.length === 0[\s\S]*?\}, \[loading, picked, current, itemId\]\)/,
+        '',
+      ),
+    ) === false,
+  )
+  check(
+    'T7 删冲突态保留标记分支必红',
+    s9(code.replace('const legacyConflict = prev.includes(markId) && current !== WATERMARK_VERDICT_UNKNOWN', 'const legacyConflict = false')) ===
+      false,
+  )
 }
 
 // ---- 真栈 ----
@@ -167,13 +203,17 @@ async function jget(p) {
 }
 
 async function jreq(p, method, body) {
-  const r = await fetch(API + p, {
-    method,
-    headers: { 'content-type': 'application/json' },
-    body: body === undefined ? undefined : JSON.stringify(body),
-  })
-  if (!r.ok) throw new Error(`${method} ${p} -> ${r.status}`)
-  return r.json()
+  // dev daemon 刚起时 SQLite 初始化未稳，POST 偶发 500；有界重试，业务 4xx 不重试。
+  for (let i = 0; i < 6; i += 1) {
+    const r = await fetch(API + p, {
+      method,
+      headers: { 'content-type': 'application/json' },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    })
+    if (r.ok) return r.json()
+    if (r.status < 500 || i === 5) throw new Error(`${method} ${p} -> ${r.status}`)
+    await sleep(300)
+  }
 }
 
 async function live() {
@@ -291,6 +331,43 @@ async function live() {
         () => !!document.querySelector('[data-testid="episode-source-mark-picked-inline"]'),
       )
       check('R5 点标脏后来源行摘要消失', inlineAfter === false)
+
+      // R6：WM13 用户 NG——构造旧「正交可共存」遗留态 marks=[V] + verdict=1，
+      // 重新加载详情后应自愈：verdict=0、原厂徽标消失、来源行摘要显示 V。
+      await jreq(`/api/media/items/${itemId}/marks`, 'PUT', { markIds: [targetMarkId] })
+      await jreq(`/api/media/items/${itemId}`, 'PATCH', { watermarkVerdict: 1 })
+      const conflictBefore = await jget(`/api/media/items/${itemId}`)
+      check('R6 前置：存量冲突态已构造', conflictBefore.watermarkVerdict === 1, `verdict=${conflictBefore.watermarkVerdict}`)
+
+      await page.goto(APP, { waitForRoot: true, settleMs: 1200 })
+      for (let i = 0; i < 80; i += 1) {
+        if (await page.evaluate(() => !!window.__origPanel?.openSeries)) break
+        await sleep(150)
+      }
+      await page.evaluate((s) => window.__origPanel.openSeries(s), SERIES)
+      for (let i = 0; i < 80; i += 1) {
+        if (await page.evaluate(() => !!document.querySelector('[data-testid="episode-source-toggle"]')))
+          break
+        await sleep(150)
+      }
+      await page.evaluate(() => document.querySelector('[data-testid="episode-source-toggle"]')?.click())
+
+      let healed = null
+      let dom = null
+      for (let i = 0; i < 80; i += 1) {
+        healed = await jget(`/api/media/items/${itemId}`)
+        dom = await page.evaluate(() => ({
+          badge: document.querySelector('[data-testid="episode-source-verdict"]')?.textContent.trim() || '',
+          inline: document.querySelector('[data-testid="episode-source-mark-picked-inline"]')?.textContent.trim() || '',
+        }))
+        if (healed.watermarkVerdict === 0 && !dom.badge.includes('原厂') && dom.inline.includes(targetName)) break
+        await sleep(150)
+      }
+      check(
+        'R6 存量冲突打开后自愈且徽标消失',
+        healed?.watermarkVerdict === 0 && !dom?.badge.includes('原厂') && dom?.inline.includes(targetName),
+        JSON.stringify({ verdict: healed?.watermarkVerdict, dom }),
+      )
     }
   } finally {
     await browser.close()
