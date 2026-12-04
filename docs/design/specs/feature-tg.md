@@ -122,6 +122,34 @@ ref: AGENTS.md §5–§8；docs/standards/module-spec.md；docs/standards/ui-ent
 - **反向证伪**：装回 `shownRules` 的 `newHits>0 || readFilterIds.has(id)` 过滤，或把历史行 onClick 去掉，或让活动行/历史行出现 `tg-filter-listening-badge` / 「监听中」文字，判据必须 FAIL + exit 1。
 - **判据**：`tauri-shell/verify/verify_bug1257_filter_state_not_clear.cjs`（静态 + 牙齿 + 真栈 CDP）。
 
+### 5.4 命中工作台「只看已入库」过滤（BUG-1280，2026-12-04 用户裁定）
+
+> 立项原话（用户 2026-12-04 22:16）：「TG插件 筛选 需要添加过滤已入库,提供修正归属快速点击过滤的方案,而不是从几万条里面猜.」
+> 本档只定义列表**可见性**维度，不改 §5.2 的修正归属恒定入口——那颗按钮绑定 TG ref/组，恒定显示，不因本开关的过滤态切换。
+
+**判据口径（用户选择题确认）**
+- 「只看已入库」筛选口径 = `media_item` 表有 `source='tg'` + `ref='<chat>:<msg>'` 登记；与「已下载 / 字节在盘（`downloaded`）」**正交**。
+  - 现有 `tg-filter-only-missing`（M14）按字节态，本开关按登记态；两者可叠加、互不改写、互不推断。
+  - 单元语义：相册取「组内任一成员已登记」（组内只有部分登记也算可见，与 §5.2 部分登记重归同口径）；单条取自身登记态。
+- 修正动作：逐条 / 逐组点 `tg-filter-reingest`（§5.2 唯一入口），本需求**不新增**批量勾选与「一次修到同一剧」。
+
+**实现落点**
+- 后端 `Store::filter_messages` 增登记态参数，SQL 以 `media_item`（`source='tg' AND ref IN (...)`）判定单元可见性；ref 格式与既有 `item_kinds_by_refs` 一致（`<chat>:<msg>`），一条 IN 查询批量拿、零 N+1。
+- `MonitorFilterHit` 增 `registered`（登记态）字段；`TgMonitorFilterHit` 同步。过滤参数与返回字段共用同一真源，前端不得二次推断。
+- 前端 `TgFilterPanel.tsx` 标题栏加 `tg-filter-only-registered` 开关（与 `tg-filter-only-missing` 并排、`shrink-0` 定高动作行）——**禁止塞副条**（BUG-1227 NG：塞副条撑高布局）。
+- 开关切换即重拉首屏（服务端过滤），再本地对 `visibleUnits` 幂等筛一次；`selected` / `submitted` / 翻页增量合并 / BUG-1191 新增差集三条既有路径不动。服务端已过滤时 `units` 本身即已入库子集，`data-hidden-registered=0` 属正确；仅当两开关叠加在本地额外隐去单元时该计数 >0，隐藏已选中单元不静默丢弃提交。
+- 「计数同源」真源是 `Store::list_filters()` 的单次扫描聚合（BUG-1253 已删 `count_filter_hits`）：`hits` 服务端口径不因本开关改变；面板头部 `data-visible` / `data-total` 表达过滤后可见数 / 单元总数。
+
+**反向证伪（必须 FAIL + exit 1）**
+1. 把登记态判据换成 `downloaded`（字节态冒充当登记态）；
+2. 把开关塞进副条或覆盖标题栏布局；
+3. 开关隐藏已选中单元却不给计数提示（静默丢提交）；
+4. 让 `tg-filter-reingest` 入口随登记态 / 开关态切换显示；
+5. 后端过滤用逐条 by-ref N+1 而非一条 IN 查询；
+6. 前端用 `findMediaItemsByRefs` 二次推断登记态（与后端返回字段两套真源）。
+
+- **判据**：`tauri-shell/verify/verify_bug1280_registered_filter.cjs`（静态 + 反向证伪 + 真栈 CDP），登记 `tauri-shell/verify/MANIFEST.md`。
+
 ## 6. 状态语义与判据
 
 - **序列边界判定式**：`playbackSequence(item) ⊆ 包含 item 的 albumUnit`，且 `∀u ∈ 序列: isSameKind(u, item)`。
@@ -147,6 +175,7 @@ ref: AGENTS.md §5–§8；docs/standards/module-spec.md；docs/standards/ui-ent
 | 2026-12-03 | 新增 §5.3，M9 推翻 M2/M3：规则状态不是清除，`newHits=0` / `doneAt>0` 不得让实体从列表消失；历史行可点开命中 | BUG-1257；用户「功能是状态，功能断层了」原话；真栈 35 条 `newHits>0` 为 0；判据 `verify_bug1257_filter_state_not_clear.cjs` |
 | 2026-12-04 | §5.3 收窄展示形态：状态只在活动行表达一次，历史行不再重复状态胶囊；M9 的全量常驻与历史可点开命中保留 | BUG-1273 `3b37d5b`；用户截图「状态多处显示…脱裤子放屁」；判据 `verify_bug1257_filter_state_not_clear.cjs` 增 S8/T5 |
 | 2026-12-04 | M11 推翻 M10 的默认态可见口径：活动行也不渲染「监听中」徽标/按钮，只留异常态；`data-status` 保留机器可读 | BUG-1273 二次 NG；用户 04:52「全部都是监听中的,这是常识需要你加一个按钮吗?…NG」；判据增 S9/T6/R8 |
+| 2026-12-04 | 新增 §5.4：命中工作台「只看已入库」过滤——登记态与字节态正交、服务端一条 IN 判登记态、标题栏开关不塞副条、修正归属入口恒定 | BUG-1280；用户 22:16「从不几万条里面猜」原话 + 两项选择题；判据 `verify_bug1280_registered_filter.cjs` |
 
 ## 9. 三个面的关系（收集规则 / 收集规则历史 / 频道入库）
 
@@ -258,6 +287,7 @@ flowchart LR
 
 | 代号 | 原话 / 时机 | 结论 | 落点 |
 |---|---|---|---|
+| `M14` | 2026-12-02 用户：「某个剧集->1,3,5存在,我需要下载2,4. 但是显示的是全部. 这条逻辑链目前比较繁琐」 | 新增「只看缺失」开关：显示口径收敛到与提交口径同源（`!downloaded`），按**字节态**过滤；只改可见集、不改提交内容 | `TgFilterPanel.tsx::onlyMissing` / `tg-filter-only-missing`；本文件 §5.4（与 BUG-1280 登记态开关正交） |
 | `M16` | 2026-12-03 用户 bin 验收：「所有修复入口全都不见了…入库错误后视频完全错误，没有修复入口…整块功能都崩溃了」 | 撤回「只有整组全部登记才挂修正归属」的判据：`downloaded` 与登记态分开；部分登记允许只重归已登记成员并如实报缺项；零登记但有字节必须给「修复入库」出口，且复用同一入库提交函数 | 本文件 §5.2；`TgFilterPanel.tsx`；`verify_bug1109_reassign_series.cjs`；git-bug BUG-1109（重开） |
 | `M2` | 2026-12-03 早些时候用户：「收集规则里面就显示有更新的，历史里面显示全部」 | 原裁定：活动列表按 `newHits>0` 过滤、历史全量；**已被 M9 推翻**（把状态做成清除，导致 35 条规则全不可见） | 原落点 §5.1；裁定档 `tg-data-flow-and-monitor-assessment-2026-12-03.md` M2；现见 §5.3 |
 | `M3` | 2026-12-03 早些时候用户：「这样都不需要完成按钮了」 | 原裁定：不删完成按钮，改名「停止监听」保留控制态；**其「移出活动列表」部分已被 M9 推翻**（停止状态须在列表表达，实体不消失） | 原落点 §5.1；裁定档 M3；现见 §5.3 |
@@ -265,3 +295,4 @@ flowchart LR
 | `M10` | 2026-12-04 04:04 用户截图 +「状态多处显示,又出现脱裤子放屁问题」 | 收窄 M9 的展示形态：状态只在活动规则行表达一次；历史弹层同屏不再重复状态胶囊；不撤销全量常驻 | 本文件 §5.3；`TgPanel.tsx` 历史行；`verify_bug1257_filter_state_not_clear.cjs` S8/T5；git-bug BUG-1273 `3b37d5b` |
 | `M11` | 2026-12-04 04:52 用户「收集规则 中的全部都是监听中的,这是常识需要你加一个按钮吗?…NG」 | 推翻 M10 中默认态可见部分：活动行也零「监听中」文字/按钮，只留 `data-status="listening"`；异常态 `有更新 N` / `已停止` 保留；历史行仍零状态胶囊 | 本文件 §5.3；`TgPanel.tsx` 活动行；`verify_bug1257_filter_state_not_clear.cjs` S9/T6/R8；git-bug BUG-1273 NG 退回 |
 | `M12` | 2026-12-04 用户第四轮 NG「已停止仍然存在,所有之前改的什么? 是不是改错了,遗漏了(基本可以100%确定)」+「收集规则 中的全部都是监听中的,这是常识」 | **推翻 M9 的「全量常驻」**：`filters` 按 `doneAt` 二分——`doneAt=0` 进「收集规则」，`doneAt>0` 进「收集规则历史」；活动列表不再有「已停止」态，`tg-filter-done-badge` 删除；历史入口徽标 = 已停止规则数；M9 真正要保的 `newHits=0 不得隐藏` 不回退 | 本文件 §5.3；`TgPanel.tsx` `shownRules` / `historyFilters`；`verify_bug1275_status_geometry.cjs` S2/S3/T4/T5；`verify_bug1084_done_rules_hidden.cjs`；`verify_bug1257_filter_state_not_clear.cjs` S4/T3；git-bug BUG-1275 NG 退回 |
+| `M13` | 2026-12-04 22:16 用户「TG插件 筛选 需要添加过滤已入库,提供修正归属快速点击过滤的方案,而不是从几万条里面猜」+ 两项选择题确认 | 登记态作为列表可见性维度：「只看已入库」按 `media_item` 登记、与字节态正交；修正归属仍逐条/逐组点、沿用 §5.2 恒定入口；服务端过滤 + 一条 IN 批量判登记态，禁前端二次推断 | 本文件 §5.4；`TgFilterPanel.tsx` 标题栏 `tg-filter-only-registered`；`Store::filter_messages` + `MonitorFilterHit.registered`；`verify_bug1280_registered_filter.cjs`；git-bug BUG-1280 `87d6ce6` |

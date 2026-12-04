@@ -226,6 +226,11 @@ pub struct MonitorFilterHit {
     /// 落盘路径（同上；无 = 未缓存，前端据此给「缺字节」态，BUG-080 判据）。
     #[serde(rename = "filePath", skip_serializing_if = "Option::is_none")]
     pub file_path: Option<String>,
+    /// BUG-1280：「本条是否已登记入库」= `media_item` 有 `source='tg' AND ref='<chat>:<msg>'`。
+    /// 与 `downloaded`（字节在盘）**正交**——缓存命中未登记 / 登记但字节缺失都合法。
+    /// 相册单元取「组内任一成员已登记」，与规则命中工作台的过滤口径同源。
+    #[serde(rename = "registered")]
+    pub registered: bool,
 }
 
 /// 已入库的媒体消息（`media_message` 行）。
@@ -2660,11 +2665,31 @@ impl Store {
     /// `before = None` = 第一页（从最新开始）。
     ///
     /// `limit` 的语义随单元级分页改变：**每页单元数**（相册/单条），不再是消息数。
+    ///
+    /// BUG-1280：薄包装——默认不过滤登记态，全部命中照旧返回；每条命中带
+    /// `registered`（`media_item` 有 `source=tg AND ref=<chat>:<msg>`）。
+    /// 需要只看已入库时由 `monitor_filter_messages` 走 `filter_messages_inner`
+    /// 传 `only_registered=true`；两条路径共用同一 SQL 真源，不复制口径。
     pub async fn filter_messages(
         &self,
         filter_id: i64,
         limit: u32,
         before: Option<(i64, i64, i64)>,
+    ) -> libsql::Result<Vec<MonitorFilterHit>> {
+        self.filter_messages_inner(filter_id, limit, before, false).await
+    }
+
+    /// BUG-1280：带登记态过滤的命中查询（唯一 SQL 真源）。
+    ///
+    /// `only_registered=true` 时按**单元**过滤：单条 = 自身 ref 在 `media_item`；
+    /// 相册 = 组内任一成员的 ref 在 `media_item`（与 §5.2 部分登记重归同口径）。
+    /// 一条 IN/EXISTS 子查询判定，零 N+1；返回的 `registered` 逐条同源。
+    pub async fn filter_messages_inner(
+        &self,
+        filter_id: i64,
+        limit: u32,
+        before: Option<(i64, i64, i64)>,
+        only_registered: bool,
     ) -> libsql::Result<Vec<MonitorFilterHit>> {
         let Some(r) = self
             .row_opt(
@@ -2694,6 +2719,26 @@ impl Store {
                     AND COALESCE(u.group_id, u.message_id)
                         < COALESCE((SELECT unit_key FROM cursor_unit), ?5))
                )"
+        } else {
+            ""
+        };
+        // BUG-1280：登记态过滤——判据真源是 media_item(source=tg, ref=<chat>:<msg>)。
+        // 单元级 EXISTS：单条取自身，相册取组内任一成员已登记（与部分登记重归同口径）。
+        // 一条相关子查询、零 N+1；Rust 侧 already 决定是否插入（薄包装路径为空串）。
+        let registered_sql = if only_registered {
+            " AND EXISTS (
+                    SELECT 1 FROM media_message rm
+                     WHERE rm.channel_id = u.channel_id
+                       AND (
+                            (u.group_id IS NULL AND rm.message_id = u.message_id)
+                         OR (u.group_id IS NOT NULL AND rm.group_id = u.group_id)
+                       )
+                       AND EXISTS (
+                            SELECT 1 FROM media_item mi
+                             WHERE mi.source = 'tg'
+                               AND mi.ref = rm.channel_id || ':' || rm.message_id
+                       )
+                 )"
         } else {
             ""
         };
@@ -2750,14 +2795,19 @@ impl Store {
                        u.unit_date  AS unit_date,
                        COALESCE(u.group_id, u.message_id) AS unit_key
                   FROM hit_units u
-                 WHERE 1=1{cursor_sql}
+                 WHERE 1=1{cursor_sql}{registered_sql}
                  ORDER BY u.unit_date DESC, u.channel_id DESC,
                           COALESCE(u.group_id, u.message_id) DESC
                  LIMIT ?2
              )
             SELECT m.channel_id, m.message_id, m.caption, m.file_name, m.media_type,
                    m.size, m.duration, m.msg_date, m.downloaded, c.title, m.group_id,
-                   m.mime_type, m.file_path
+                   m.mime_type, m.file_path,
+                   EXISTS (
+                       SELECT 1 FROM media_item mi
+                        WHERE mi.source = 'tg'
+                          AND mi.ref = m.channel_id || ':' || m.message_id
+                   ) AS registered
               FROM page_units u
               JOIN media_message m
                 ON m.channel_id = u.channel_id
@@ -2765,7 +2815,9 @@ impl Store {
                  OR (u.group_id IS NULL AND m.message_id = u.message_id))
               JOIN monitored_channel c ON c.channel_id = m.channel_id
              ORDER BY u.unit_date DESC, u.channel_id DESC, u.unit_key DESC,
-                      m.message_id DESC"
+                      m.message_id DESC",
+            cursor_sql = cursor_sql,
+            registered_sql = registered_sql,
         );
         let stmt = self.conn.prepare(&sql).await?;
         // 参数恒为 5 个：SQL 里的 cursor_unit CTE 无条件引用 ?4/?5（无游标时它解析
@@ -2811,6 +2863,7 @@ impl Store {
                 group_id: r.get(10)?,
                 mime_type: r.get(11)?,
                 file_path: r.get(12)?,
+                registered: r.get::<i64>(13)? != 0,
             });
         }
         Ok(out)
@@ -6195,6 +6248,61 @@ mod tests {
         );
     }
 
+    /// BUG-1280：登记态（media_item 有 source=tg + ref）与字节态（downloaded）正交。
+    /// registered 字段真跑 SQL EXISTS；only_registered 过滤单条与相册两种单元都要对。
+    #[tokio::test]
+    async fn filter_registered_state_orthogonal_to_downloaded() {
+        let s = store("bug1280_registered_filter").await;
+        let chat = -100123i64;
+        s.add_channel(chat, "剧集频道", None).await.unwrap();
+        // ① 已登记 + 有字节；② 未登记 + 有字节（缓存命中但未入库）；③ 未登记 + 无字节。
+        for (mid, cap) in [(1i64, "EP1"), (2, "EP2"), (3, "EP3")] {
+            s.upsert_message(
+                chat, mid, Some(cap), Some("video/mp4"), None, Some("video"),
+                None, None, None, None,
+            )
+            .await
+            .unwrap();
+        }
+        // 字节态：①②有字节、③无字节。用 filePath 区分。
+        s.conn.execute(
+            "UPDATE media_message SET downloaded = 1, file_path = '/v/1.mp4' WHERE channel_id = ?1 AND message_id = 1",
+            params![chat],
+        ).await.unwrap();
+        s.conn.execute(
+            "UPDATE media_message SET downloaded = 1, file_path = '/v/2.mp4' WHERE channel_id = ?1 AND message_id = 2",
+            params![chat],
+        ).await.unwrap();
+        // 登记态：仅①登记（ref = <chat>:<msg>）。
+        s.conn.execute(
+            "INSERT INTO media_item (source, ref, title, kind, file_path, added_at) \
+             VALUES ('tg', ?1, 'EP1', 'video', '/v/1.mp4', 0)",
+            params![format!("{chat}:1")],
+        ).await.unwrap();
+
+        let id = s.add_filter("EP", "EP").await.unwrap();
+        // 全部命中：registered 必须与字节正交——②有字节但未登记 ⇒ registered=false。
+        let all = s.filter_messages_inner(id, 100, None, false).await.unwrap();
+        assert_eq!(all.len(), 3, "三条 caption 都命中");
+        let by_mid: std::collections::HashMap<i64, (bool, bool)> = all
+            .iter()
+            .map(|h| (h.message_id, (h.registered, h.downloaded)))
+            .collect();
+        assert_eq!(by_mid.get(&1), Some(&(true, true)), "①已登记且有字节");
+        assert_eq!(by_mid.get(&2), Some(&(false, true)), "②有字节但未登记 ⇒ registered 必须为 false（正交）");
+        assert_eq!(by_mid.get(&3), Some(&(false, false)), "③既未登记也无字节");
+
+        // 只看已入库：服务端一条 EXISTS 过滤，只剩①。
+        let only = s.filter_messages_inner(id, 100, None, true).await.unwrap();
+        assert_eq!(only.len(), 1, "only_registered 必须只返回已登记单元");
+        assert_eq!(only[0].message_id, 1);
+        assert!(only[0].registered);
+
+        // 薄包装默认不过滤（旧签名契约）。
+        let plain = s.filter_messages(id, 100, None).await.unwrap();
+        assert_eq!(plain.len(), 3, "薄包装 filter_messages 必须与旧的不过滤行为一致");
+    }
+
     /// 关键词里的 `%` / `_` 按字面匹配，不得变成通配符。
     #[tokio::test]
     async fn filter_escapes_like_wildcards() {
@@ -6542,6 +6650,7 @@ mod tests {
             group_id: Some(14315949991671397),
             mime_type: None,
             file_path: None,
+            registered: false,
         };
         let v = serde_json::to_value(&hit).unwrap();
         assert_eq!(

@@ -437,6 +437,11 @@ export interface TgMonitorFilterHit {
   mimeType?: string
   /** 落盘路径（无 = 未缓存；「缺字节」判据，BUG-080） */
   filePath?: string
+  /**
+   * BUG-1280：本条是否已登记入库（`media_item` 有 source=tg + ref=<chat>:<msg>）。
+   * 与 `downloaded`（字节在盘）正交；服务端 filter_messages 同源带出，前端不二次推断。
+   */
+  registered: boolean
 }
 
 

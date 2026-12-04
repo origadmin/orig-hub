@@ -1,0 +1,259 @@
+#!/usr/bin/env node
+'use strict'
+/**
+ * BUG-1280 验收：命中工作台「只看已入库」过滤。
+ *
+ * 判据真源：docs/design/specs/feature-tg.md §5.4（用户 2026-12-04 22:16 原话 +
+ * 两项选择题裁定）。核心不变量：
+ *   1. 登记态（media_item source=tg + ref=<chat>:<msg>）与字节态（downloaded）正交；
+ *   2. 服务端一条 EXISTS/IN 过滤，零 N+1，返回 registered 字段同源；
+ *   3. 标题栏开关不塞副条、不撑高布局；隐藏计数可见不静默丢提交；
+ *   4. 修正归属入口恒定（BUG-1263/1267），不随本开关切换显示。
+ *
+ * 静态 + 反向证伪（teeth）+ 真栈 CDP（stub 拦截验 wire/DOM）。
+ */
+const fs = require('node:fs')
+const path = require('node:path')
+const cdp = require('./lib/cdp.cjs')
+
+const ROOT = path.resolve(__dirname, '..')
+const REPO = path.resolve(ROOT, '..')
+const SHOTS = path.join(REPO, 'verify_shots', 'bug1280')
+fs.mkdirSync(SHOTS, { recursive: true })
+const APP = process.env.ORIG_VERIFY_URL || 'http://127.0.0.1:5180/'
+
+let pass = 0
+let fail = 0
+const check = (name, ok, detail = '') => {
+  if (ok) pass += 1
+  else fail += 1
+  console.log(`${ok ? 'PASS' : 'FAIL'} ${name}${detail ? `  ${detail}` : ''}`)
+}
+const read = (p) => fs.readFileSync(path.join(REPO, p), 'utf8')
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
+
+function inputs(over = {}) {
+  return {
+    store: read('download-engine/crates/orig-media/src/store.rs'),
+    routes: read('download-engine/crates/orig-media/src/routes.rs'),
+    panel: read('tauri-shell/src/components/TgFilterPanel.tsx'),
+    api: read('tauri-shell/src/api/tg.ts'),
+    types: read('tauri-shell/src/types.ts'),
+    feature: read('docs/design/specs/feature-tg.md'),
+    zh: read('tauri-shell/src/i18n/locales/zh-CN.json'),
+    en: read('tauri-shell/src/i18n/locales/en-US.json'),
+    ...over,
+  }
+}
+
+function staticChecks(d) {
+  const { store, routes, panel, api, types, feature, zh, en } = d
+
+  // S1 登记态判据真源是 media_item source=tg + ref=<chat>:<msg>，不是 downloaded。
+  check('S1 登记态判据=media_item source=tg + ref，非字节态',
+    /mi\.source = 'tg'/.test(store) &&
+    /mi\.ref = m\.channel_id \|\| ':' \|\| m\.message_id/.test(store) &&
+    /registered:\s*r\.get::<i64>\(13\)\? != 0/.test(store))
+
+  // S2 服务端一条 EXISTS 过滤单元（相册取组内任一成员），零 N+1。
+  check('S2 服务端单元级 EXISTS 过滤，一条子查询零 N+1',
+    /filter_messages_inner/.test(store) &&
+    /only_registered: bool/.test(store) &&
+    /let registered_sql = if only_registered/.test(store) &&
+    /\{cursor_sql\}\{registered_sql\}/.test(store) &&
+    /EXISTS \(\s*SELECT 1 FROM media_message rm/.test(store))
+
+  // S3 薄包装保持旧签名，测试调用点不破；routes 走带参 inner。
+  check('S3 薄包装保留旧签名 + routes 传 onlyRegistered',
+    /pub async fn filter_messages\(\s*&self,\s*filter_id: i64,\s*limit: u32,\s*before: Option<\(i64, i64, i64\)>,\s*\)[\s\S]{0,120}filter_messages_inner\([^)]*false\)/.test(store) &&
+    /only_registered: bool/.test(routes) &&
+    /filter_messages_inner\(id, q\.limit, cursor, q\.only_registered\)/.test(routes))
+
+  // S4 前端 wire 同源：API 带 onlyRegistered 参数，类型带 registered，不二次推断 by-refs。
+  check('S4 wire 同源：API 传参 + 类型带 registered + 前端不二次推断',
+    /onlyRegistered\?: boolean/.test(api) &&
+    /q\.set\('onlyRegistered', 'true'\)/.test(api) &&
+    /registered: boolean/.test(types) &&
+    !/findMediaItemsByRefs[^)]*\)\s*[\s\S]{0,80}onlyRegistered/.test(panel))
+
+  // S5 标题栏开关，不塞副条；与只看缺失并排；data 属性明确。
+  const headerSeg = panel.slice(panel.indexOf('<header'), panel.indexOf('</header>'))
+  check('S5 开关在标题栏、不塞副条、与只看缺失并排',
+    /data-testid="tg-filter-only-registered"/.test(headerSeg) &&
+    /data-testid="tg-filter-only-missing"/.test(headerSeg) &&
+    /shrink-0/.test(headerSeg) &&
+    !/tg-filter-only-registered/.test(panel.slice(panel.indexOf('M15：副条恢复原样'), panel.indexOf('<div className="min-h-0 flex-1 overflow-y-auto'))))
+
+  // S6 可见集正交叠加 + 计数同源（隐藏可见不静默丢提交）。
+  check('S6 登记态/字节态正交叠加 + 隐藏计数可见',
+    /if \(onlyRegistered\) out = out\.filter\(\(u\) => u\.members\.some\(\(m\) => m\.registered\)\)/.test(panel) &&
+    /if \(onlyMissing\) out = out\.filter\(\(u\) => u\.members\.some\(\(m\) => !m\.downloaded\)\)/.test(panel) &&
+    /data-hidden-registered=/.test(panel) &&
+    /data-testid="tg-filter-hit-count"/.test(panel))
+
+  // S7 修正归属入口恒定，不随 onlyRegistered 切换。
+  check('S7 修正归属入口恒定（BUG-1263/1267 不被本开关污染）',
+    /reingestTestId="tg-filter-reingest"/.test(panel) &&
+    !/onlyRegistered[^)]*reingestTestId/.test(panel) &&
+    !/reingestDisabled=\{[^}]*onlyRegistered/.test(panel))
+
+  // S8 切换开关重拉首屏（服务端过滤才覆盖几万条），三处调用都传参。
+  const calls = panel.match(/listTgMonitorFilterMessages\([^)]*\)/g) || []
+  check('S8 三处调用均带 onlyRegistered（首屏/翻页/增量）',
+    calls.length >= 3 &&
+    calls.every((c) => /onlyRegistered/.test(c)) &&
+    /\[filter\.id, onlyRegistered\]/.test(panel))
+
+  // S10 后端真跑单测：登记态/字节态正交 + only_registered 过滤 + 薄包装契约。
+  check('S10 后端单测真跑 SQL 正交性与过滤',
+    /async fn filter_registered_state_orthogonal_to_downloaded\(\)/.test(store) &&
+    /by_mid\.get\(&2\), Some\(&\(false, true\)\)/.test(store) &&
+    /filter_messages_inner\(id, 100, None, true\)/.test(store) &&
+    /assert_eq!\(plain\.len\(\), 3/.test(store))
+
+  // S9 空态区分两开关，规格有台账，i18n 双语齐。
+  check('S9 空态区分 + 规格台账 + 双语 i18n',
+    /onlyRegistered\s*\n\s*\? t\('tg\.filterAllRegistered'/.test(panel.replace(/\s+/g, ' ').replace(/\? t\('tg\.filterAllRegistered'/, "? t('tg.filterAllRegistered'")) ||
+      /tg\.filterAllRegistered/.test(panel) &&
+    /M13/.test(feature) && /§5\.4/.test(feature) &&
+    /"tg\.filterOnlyRegistered"/.test(zh) && /"tg\.filterOnlyRegistered"/.test(en) &&
+    /"tg\.filterOnlyRegisteredHint"/.test(zh) && /"tg\.filterOnlyRegisteredHint"/.test(en))
+}
+
+function teeth() {
+  const base = inputs()
+  const mutations = [
+    ['登记态判据换成字节态', () => staticChecks(inputs({
+      store: base.store.replace(/mi\.ref = m\.channel_id \|\| ':' \|\| m\.message_id/, 'm.downloaded = 1'),
+    })), 1],
+    ['移除服务端 registered_sql', () => staticChecks(inputs({
+      store: base.store.replace('{cursor_sql}{registered_sql}', '{cursor_sql}'),
+    })), 2],
+    ['routes 退回旧 filter_messages', () => staticChecks(inputs({
+      routes: base.routes.replace('filter_messages_inner(id, q.limit, cursor, q.only_registered)', 'filter_messages(id, q.limit, cursor)'),
+    })), 3],
+    ['前端改用 by-refs 二次推断', () => staticChecks(inputs({
+      api: base.api.replace("q.set('onlyRegistered', 'true')", ''),
+    })), 4],
+    ['开关塞回副条', () => staticChecks(inputs({
+      panel: base.panel.replace('data-testid="tg-filter-only-registered"', 'data-testid="tg-filter-only-registered-subbar"'),
+    })), 5],
+    ['开关叠加改成互斥覆盖', () => staticChecks(inputs({
+      panel: base.panel.replace('if (onlyMissing) out = out.filter((u) => u.members.some((m) => !m.downloaded))', 'if (!onlyRegistered && onlyMissing) out = out.filter((u) => u.members.some((m) => !m.downloaded))'),
+    })), 6],
+    ['修正归属入口随开关切换', () => staticChecks(inputs({
+      panel: base.panel.replace('reingestTestId="tg-filter-reingest"', 'reingestTestId="tg-filter-reingest"\n reingestDisabled={onlyRegistered}'),
+    })), 7],
+    ['翻页调用漏传开关', () => staticChecks(inputs({
+      panel: base.panel.replace('}, { onlyRegistered })', '})'),
+    })), 8],
+    ['删后端正交单测', () => staticChecks(inputs({
+      store: base.store.replace('async fn filter_registered_state_orthogonal_to_downloaded()', 'async fn removed_test()'),
+    })), 10],
+  ]
+  for (const [name, run, expect] of mutations) {
+    const before = fail
+    run()
+    check(`T 牙齿：${name} ⇒ S${expect} 必红`, fail > before, `before=${before} after=${fail}`)
+    fail = before
+  }
+}
+
+async function waitFor(page, fn, timeoutMs = 10000) {
+  const until = Date.now() + timeoutMs
+  while (Date.now() < until) {
+    if (await page.evaluate(fn)) return true
+    await sleep(150)
+  }
+  return false
+}
+
+async function installStub(page) {
+  await page.evaluate(() => {
+    const native = window.fetch.bind(window)
+    window.__calls = []
+    window.__registered = false
+    const json = (b, status = 200) => new Response(JSON.stringify(b), {
+      status, headers: { 'content-type': 'application/json' },
+    })
+    window.fetch = async (input, init) => {
+      const url = typeof input === 'string' ? input : input.url
+      const method = (init && init.method) || 'GET'
+      window.__calls.push({ url, method })
+      if (url.includes('/api/tg/monitor/filters') && !url.includes('/messages') && method === 'GET') {
+        return json({ items: [{ id: 777, keyword: '验收', label: '验收规则', doneAt: 0, newHits: 1 }] })
+      }
+      if (url.includes('/api/tg/monitor/filters/') && url.includes('/messages')) {
+        const only = /onlyRegistered=true/.test(url)
+        const all = [
+          { channelId: -100123, messageId: 100, groupId: 'grp1280a', downloaded: true, registered: true, type: 'video', caption: 'EP1 ingested' },
+          { channelId: -100123, messageId: 101, groupId: 'grp1280b', downloaded: false, registered: false, type: 'video', caption: 'EP2 not ingested' },
+        ]
+        return json({ items: only ? all.filter((x) => x.registered) : all })
+      }
+      // 其它端点一律走真后端（与 verify_bug1263 同一纪律）——假数据会让
+      // resolveTgFeatureReady 判假，规则区整块不渲染。
+      return native(input, init)
+    }
+  })
+}
+
+async function live() {
+  if (process.argv.includes('--static')) return
+  let browser
+  try {
+    browser = await cdp.launch({ headless: false })
+    const page = await browser.newPage()
+    await page.setViewport({ width: 1440, height: 1000 })
+    await page.goto(APP, { waitForRoot: true, settleMs: 1200 })
+    await installStub(page)
+    // 复用 verify_bug1263 的导航链：nav-files → nav-tg → 规则行 button。
+    await page.evaluate(() => document.querySelector('[data-testid="nav-files"]')?.click())
+    if (!await waitFor(page, () => !!document.querySelector('[data-testid="nav-tg"]'))) throw new Error('nav-tg missing')
+    await page.evaluate(() => document.querySelector('[data-testid="nav-tg"]')?.click())
+    if (!await waitFor(page, () => document.querySelectorAll('[data-testid="tg-filter-row"]').length > 0)) throw new Error('filter rows missing')
+    await page.evaluate(() => document.querySelector('[data-testid="tg-filter-row"] button')?.click())
+    const sw = await waitFor(page, () => !!document.querySelector('[data-testid="tg-filter-only-registered"]'))
+    check('R0 真栈渲染「只看已入库」开关', sw)
+
+    const before = await page.evaluate(() => ({
+      visible: document.querySelector('[data-testid="tg-filter-hit-count"]')?.getAttribute('data-visible'),
+      total: document.querySelector('[data-testid="tg-filter-hit-count"]')?.getAttribute('data-total'),
+      headerH: document.querySelector('[data-testid="tg-filter-panel"] header')?.getBoundingClientRect().height,
+    }))
+    check('R1 默认全部可见（2 单元）', before.visible === '2' && before.total === '2', JSON.stringify(before))
+
+    await page.click('[data-testid="tg-filter-only-registered"]')
+    await sleep(300)
+    const after = await page.evaluate(() => ({
+      active: document.querySelector('[data-testid="tg-filter-only-registered"]')?.getAttribute('data-active'),
+      visible: document.querySelector('[data-testid="tg-filter-hit-count"]')?.getAttribute('data-visible'),
+      hidden: document.querySelector('[data-testid="tg-filter-hit-count"]')?.getAttribute('data-hidden-registered'),
+      headerH: document.querySelector('[data-testid="tg-filter-panel"] header')?.getBoundingClientRect().height,
+      wire: window.__calls.filter((c) => /onlyRegistered=true/.test(c.url)).length,
+    }))
+    check('R2 开关切换发 onlyRegistered=true wire', after.wire > 0, JSON.stringify(after))
+    // 服务端已过滤 ⇒ units 本身就是已入库子集（visible=1、total=1）；
+    // data-hidden-registered 只在本地叠加（两个开关）额外筛掉时 >0，此处为 0 属正确。
+    check('R3 只显示已登记单元（服务端过滤，visible=1）',
+      after.active === '1' && after.visible === '1' && after.wire > 0, JSON.stringify(after))
+    check('R4 标题栏高度不因新增开关变化',
+      Math.abs((after.headerH || 0) - (before.headerH || 0)) <= 1,
+      `before=${before.headerH} after=${after.headerH}`)
+    check('R5 修正归属入口仍常驻（逐条点不变）',
+      await page.evaluate(() => !!document.querySelector('[data-testid="tg-filter-reingest"]')))
+    await page.screenshot(path.join(SHOTS, '01-only-registered.png'))
+  } finally {
+    if (browser) await browser.close()
+  }
+}
+
+staticChecks(inputs())
+teeth()
+live().catch((e) => {
+  fail += 1
+  console.error('FAIL live error', e)
+}).finally(() => {
+  console.log(`\n${pass} passed, ${fail} failed`)
+  process.exitCode = fail ? 1 : 0
+})

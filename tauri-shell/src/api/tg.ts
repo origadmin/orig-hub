@@ -404,6 +404,8 @@ export async function listTgMonitorFilterMessages(
   id: number | string,
   limit = 200,
   before?: { date: number; channelId: number; messageId: number },
+  /** BUG-1280：只看已入库（登记态）。与字节态的「只看缺失」正交，服务端过滤。 */
+  opts?: { onlyRegistered?: boolean },
 ): Promise<TgMonitorFilterHit[]> {
   const q = new URLSearchParams({ limit: String(limit) })
   if (before) {
@@ -411,6 +413,7 @@ export async function listTgMonitorFilterMessages(
     q.set('beforeChannelId', String(before.channelId))
     q.set('beforeMessageId', String(before.messageId))
   }
+  if (opts?.onlyRegistered) q.set('onlyRegistered', 'true')
   const res = await request<{ items?: TgMonitorFilterHit[] }>(
     `/api/tg/monitor/filters/${pathSegment(String(id))}/messages?${q}`,
   )

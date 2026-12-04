@@ -690,6 +690,7 @@
 | TG 插件 | `tg-filter-add` | components/TgPanel.tsx:3304 | 待验 |  |
 | TG 插件 | `tg-filter-all-done` | components/TgPanel.tsx:3361 | 待验 |  |
 | TG 插件 | `tg-filter-back` | components/TgFilterPanel.tsx:703 | 待验 |  |
+| TG 插件 | `tg-filter-only-registered` | components/TgFilterPanel.tsx:1163 | 待验 | BUG-1280「只看已入库」标题栏开关，登记态过滤，与字节态正交 |
 | TG 插件 | `tg-filter-cache-add-rule` | components/TgPanel.tsx:6313 | 待验 |  |
 | TG 插件 | `tg-filter-cache-add-rule-row` | components/TgPanel.tsx:6307 | 待验 |  |
 | TG 插件 | `tg-filter-cache-body` | components/TgPanel.tsx:5511 | 待验 |  |

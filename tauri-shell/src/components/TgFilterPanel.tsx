@@ -456,6 +456,12 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
    * 它不改提交内容、不改勾选语义，只是把已经存在的事实摆出来。
    */
   const [onlyMissing, setOnlyMissing] = useState(false)
+  /**
+   * BUG-1280：只看已入库（**登记态**，与 `onlyMissing` 的字节态正交）。
+   * 切换即重新拉首屏——服务端按 `onlyRegistered` 过滤，才真正覆盖几万条命中；
+   * 本地 `visibleUnits` 再按 `registered` 幂等过滤一次，保证计数与可见集同源。
+   */
+  const [onlyRegistered, setOnlyRegistered] = useState(false)
   const [ingesting, setIngesting] = useState(false)
   const [notice, setNotice] = useState<string | null>(null)
   /** 已展开（就地预览）的单元（BUG-151 范式：点行 = 展开，勾选/入库是各自独立的动作） */
@@ -485,11 +491,16 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
    * 判据与 `ingest()` 的 `!m.downloaded` 完全一致，杜绝「显示一套、下载另一套」。
    * 部分缺失的单元照常显示（用户要能看见「这一组里还差哪几集」）。
    */
-  const visibleUnits = useMemo(
-    () => (onlyMissing ? units.filter((u) => u.members.some((m) => !m.downloaded)) : units),
-    [units, onlyMissing],
-  )
-  /** 被「只看缺失」隐去的单元数 —— 空态要说清「不是没有命中，是全都有了」。 */
+  const visibleUnits = useMemo(() => {
+    let out = units
+    // BUG-1280：登记态（服务端已过滤，本地幂等再筛一次保计数同源）。
+    // 相册单元取「组内任一成员已登记」，与后端 registered_sql 同一口径。
+    if (onlyRegistered) out = out.filter((u) => u.members.some((m) => m.registered))
+    // M14：字节态，与登记态正交，两个开关可叠加。
+    if (onlyMissing) out = out.filter((u) => u.members.some((m) => !m.downloaded))
+    return out
+  }, [units, onlyMissing, onlyRegistered])
+  /** 被过滤隐去的单元数 —— 空态要说清「不是没有命中，是被开关筛掉了」。 */
   const hiddenByMissing = units.length - visibleUnits.length
 
   /** BUG-1109：组内落位顺序 = TG 发布序（messageId 升序），不是 itemId 升序。 */
@@ -552,7 +563,7 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
     headBusyRef.current = true
     try {
       // 无游标 = 最新一页；新命中永远在头部（列表按 新→旧）。
-      const items = await listTgMonitorFilterMessages(filter.id, PAGE_SIZE)
+      const items = await listTgMonitorFilterMessages(filter.id, PAGE_SIZE, undefined, { onlyRegistered })
       const known = new Set(groupHits(hitsRef.current).map((u) => u.key))
       const incoming = groupHits(items)
       const fresh = incoming.filter((u) => !known.has(u.key))
@@ -590,7 +601,7 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
     } finally {
       headBusyRef.current = false
     }
-  }, [filter.id, submitted])
+  }, [filter.id, submitted, onlyRegistered])
 
   /**
    * BUG-437：监控推来的新命中**就地并入**，不再让用户「退出重进」才看得到。
@@ -623,7 +634,7 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
     hitsBaselineRef.current = null
     void (async () => {
       try {
-        const items = await listTgMonitorFilterMessages(filter.id, PAGE_SIZE)
+        const items = await listTgMonitorFilterMessages(filter.id, PAGE_SIZE, undefined, { onlyRegistered })
         if (!cancelled) {
           setHits(items)
           // BUG-1191：首访只建立基线（不把整页误标新增）；之后按差集标「上次访问后新增」。
@@ -649,7 +660,7 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
     return () => {
       cancelled = true
     }
-  }, [filter.id])
+  }, [filter.id, onlyRegistered])
 
   /** 「加载更多」（BUG-341 单元级分页）：游标仍取当前列表最后一行的复合三元组，
    *  后端据此解析该行所属单元并从**该单元之后**续页——组永远不会被切成两半。 */
@@ -666,7 +677,7 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
         date: last.date,
         channelId: last.channelId,
         messageId: last.messageId,
-      })
+      }, { onlyRegistered })
       setHits((prev) => [...prev, ...items])
       // 翻页**不重置**已选（BUG-327「用户只做减法」）：用户翻页前取消的勾选
       // 不能被「加载更多」静默还原——那等于替用户把减法加回去。新页只做
@@ -692,7 +703,7 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
     } finally {
       setLoadingMore(false)
     }
-  }, [hits, loadingMore, hasMore, filter.id, submitted])
+  }, [hits, loadingMore, hasMore, filter.id, submitted, onlyRegistered])
 
   const toggleExpand = useCallback((key: string) => {
     setExpanded((prev) => {
@@ -1147,11 +1158,30 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
         >
           {t('tg.filterOnlyMissing')}
         </button>
+        {/* BUG-1280：只看已入库（登记态）。与「只看缺失」同一动作行、同一紧凑样式，
+            并排不撑高；切换即重拉首屏（服务端 registered 过滤），本地再幂等筛一次。 */}
+        <button
+          type="button"
+          className={cn(
+            'shrink-0 rounded-md border px-2 py-0.5 text-[12px] transition-colors',
+            onlyRegistered
+              ? 'border-accent/60 bg-accent/10 text-accent'
+              : 'border-border-subtle text-fg-mid hover:border-accent/40 hover:text-fg-strong',
+          )}
+          onClick={() => setOnlyRegistered((v) => !v)}
+          aria-pressed={onlyRegistered}
+          title={t('tg.filterOnlyRegisteredHint')}
+          data-testid="tg-filter-only-registered"
+          data-active={onlyRegistered ? '1' : '0'}
+        >
+          {t('tg.filterOnlyRegistered')}
+        </button>
         <span
           className="shrink-0 rounded-md border border-border-subtle px-2 py-0.5 text-[12px] tabular-nums text-fg-mid"
           data-testid="tg-filter-hit-count"
           data-visible={visibleUnits.length}
           data-total={units.length}
+          data-hidden-registered={onlyRegistered ? units.length - visibleUnits.length : 0}
         >
           {hiddenByMissing > 0
             ? t('tg.filterHitsFiltered', { n: visibleUnits.length, total: units.length })
@@ -1182,10 +1212,12 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
         ) : units.length === 0 ? (
           <p className="px-2 py-6 text-center text-[13px] text-muted">{t('tg.filterNoHits')}</p>
         ) : visibleUnits.length === 0 ? (
-          /* M14：「只看缺失」把全部命中都隐掉了 —— 这不是「没有命中」，
-             而是「命中的都已经有字节」。两句话不能混（BUG-389 同源纪律）。 */
+          /* 空态要说清是「被哪个开关筛空」，不是「没有命中」（BUG-389 同源纪律）。
+             BUG-1280：登记态开关为空 ≠ 字节态为空，两句话不能混。 */
           <p className="px-2 py-6 text-center text-[13px] text-muted" data-testid="tg-filter-all-present">
-            {t('tg.filterAllPresent', { n: units.length })}
+            {onlyRegistered
+              ? t('tg.filterAllRegistered', { n: units.length })
+              : t('tg.filterAllPresent', { n: units.length })}
           </p>
         ) : (
           visibleUnits.map((u) => {

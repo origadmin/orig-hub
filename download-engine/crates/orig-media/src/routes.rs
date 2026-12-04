@@ -5358,6 +5358,9 @@ pub struct FilterMsgQuery {
     before_channel_id: Option<i64>,
     #[serde(rename = "beforeMessageId", default)]
     before_message_id: Option<i64>,
+    /// BUG-1280：只看已入库（登记态，与字节态正交）。缺省 false = 全部命中。
+    #[serde(rename = "onlyRegistered", default)]
+    only_registered: bool,
 }
 
 /// GET /api/tg/monitor/filters/:id/messages — 某条筛选规则的命中列表（新→旧）。
@@ -5376,7 +5379,7 @@ pub async fn monitor_filter_messages(
     };
     let items = st
         .store
-        .filter_messages(id, q.limit, cursor)
+        .filter_messages_inner(id, q.limit, cursor, q.only_registered)
         .await
         .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()))?;
     Ok(Json(json!({ "items": items })))
