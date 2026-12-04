@@ -57,6 +57,9 @@ pub const MEDIA_RUNTIME_TABLES: &[&str] = &[
     // 都随库复制、不清零；不进 MEDIA_TABLES 历史迁移校验清单（新表不参与固定表数断言）。
     "media_mark",
     "media_item_mark",
+    // BUG-1283（方案 D）：内容类型是可管理的配置项，随库复制、不清零；不进
+    // MEDIA_TABLES（新表不参与固定表数断言）。校验真源由本表 enabled 列承担。
+    "media_content_type",
 ];
 
 /// 属于 **TG 插件域**的表。用于反向证伪：迁移后新库里一张都不许出现。
@@ -220,6 +223,33 @@ pub const CORE_DDL: &str = r#"
         );
         CREATE INDEX IF NOT EXISTS idx_media_watermark_candidate_item
             ON media_watermark_candidate(item_id, span_sec DESC);
+        -- BUG-1283（方案 D）：内容类型从编译期常量改为可管理配置。
+        -- code        = 落库值（media_item.content_type），一旦有存量不可改。
+        -- label       = 界面显示名（用户可改，前端不再查 i18n 固定键）。
+        -- playable    = 该类型能否直放；false 只保留「预览来源」源浏览。
+        -- builtin     = 内置项只允许 enabled=0 禁用，禁止删除（存量永远可读）。
+        -- enabled     = false 时拦新写入（PATCH / 入库 / 导入），不改写存量。
+        -- sort        = 下拉与分桶顺序。
+        CREATE TABLE IF NOT EXISTS media_content_type (
+            code     TEXT PRIMARY KEY,
+            label    TEXT NOT NULL,
+            playable INTEGER NOT NULL DEFAULT 1,
+            sort     INTEGER NOT NULL DEFAULT 0,
+            builtin  INTEGER NOT NULL DEFAULT 0,
+            enabled  INTEGER NOT NULL DEFAULT 1
+        );
+        -- 内置七项种子：INSERT OR IGNORE 保证幂等；用户改过的 label/playable/sort/enabled
+        -- 不会被重新覆盖。顺序与前端展示顺序一致（main/pv/pt/trailer/special/omake/other）。
+        -- special（特典）默认不可直放（用户 2026-12-05：「特典这些都是不可直接播放的，只有源浏览」）；
+        -- 番外由用户在设置页新增一项（如 spinoff），默认 playable=1，零代码改动。
+        INSERT OR IGNORE INTO media_content_type(code,label,playable,sort,builtin,enabled) VALUES
+            ('main','正片',1,0,1,1),
+            ('pv','PV',1,1,1,1),
+            ('pt','PT',1,2,1,1),
+            ('trailer','预告',1,3,1,1),
+            ('special','特典',0,4,1,1),
+            ('omake','花絮',1,5,1,1),
+            ('other','其他',1,6,1,1);
         "#;
 
 /// 建表（幂等）。`orig-tg` 与 `orig-daemon` 共用这一份，DDL 不再有第二个所有者。

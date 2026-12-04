@@ -4235,6 +4235,18 @@ fn media_router(state: Arc<orig_media::state::AppState>) -> axum::Router {
             "/api/media/episodes/:id/bindings",
             get(orig_media::routes::list_episode_bindings),
         )
+        // BUG-1283（方案 D）：内容类型可管理列表。写路径校验、前端下拉、播放判据
+        // 三处的唯一真源；内置项禁删、自定义项删时存量回填 other。
+        .route(
+            "/api/media/content-types",
+            get(orig_media::routes::list_content_types)
+                .post(orig_media::routes::create_content_type),
+        )
+        .route(
+            "/api/media/content-types/:code",
+            axum::routing::patch(orig_media::routes::patch_content_type)
+                .delete(orig_media::routes::delete_content_type),
+        )
         .route("/api/media/tags", get(orig_media::routes::list_media_tags).post(orig_media::routes::create_media_tag))
         .route(
             "/api/media/tags/:id",

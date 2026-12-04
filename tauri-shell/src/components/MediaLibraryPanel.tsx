@@ -19,8 +19,8 @@ import {
   mediaItemStreamUrl,
   mediaItemUrl,
   mediaListParams,
-  CONTENT_TYPES,
-  contentTypeLabelKey,
+  useContentTypes,
+  contentTypeLabel,
   WATERMARK_VERDICTS,
   WATERMARK_VERDICT_ORIGINAL,
   WATERMARK_VERDICT_DIRTY,
@@ -234,6 +234,8 @@ export function MediaLibraryPanel({ mode, onModeChange, onCounts, onOpenTg }: Pr
   // BUG-176 / BUG-299：`language` 只用于尚无 locale key 的双语内联文案。
   const { t, language } = useTranslation()
   const zh = language.startsWith('zh')
+  // BUG-1283：内容类型下拉与筛选 chip 的名称来自运行时表，不再查 i18n 固定键。
+  const contentTypes = useContentTypes()
   const setError = useStore((s) => s.setError)
   const openViewer = useStore((s) => s.openViewer)
   const pendingMediaFocus = useStore((s) => s.pendingMediaFocus)
@@ -1721,7 +1723,7 @@ export function MediaLibraryPanel({ mode, onModeChange, onCounts, onOpenTg }: Pr
       const name = tags.find((x) => x.id === activeTagId)?.name
       chips.push({ key: 'tag', label: `#${name ?? activeTagId}` })
     }
-    if (contentType) chips.push({ key: 'type', label: t(contentTypeLabelKey(contentType)) })
+    if (contentType) chips.push({ key: 'type', label: contentTypeLabel(contentType, contentTypes) })
     if (watermarkVerdict !== '') {
       chips.push({ key: 'watermark', label: t(watermarkVerdictLabelKey(watermarkVerdict)) })
     }
@@ -1745,7 +1747,7 @@ export function MediaLibraryPanel({ mode, onModeChange, onCounts, onOpenTg }: Pr
     })
     // 卸载（切域/切视图）时把 chips 与回调一起撤掉，标题栏不会显示上一个视图的筛选。
     return () => useFilesSearch.getState().setChips([], null)
-  }, [activeTagId, contentType, watermarkVerdict, favOnly, tags, t, clearFilters, onModeChange])
+  }, [activeTagId, contentType, watermarkVerdict, favOnly, tags, t, clearFilters, onModeChange, contentTypes])
 
   // BUG-131：`activeTagId` 对 series 视图同样生效（`loadSeries` 消费它），故不加视图条件；
   // `search` 只在 items 视图真正参与过滤 ——
@@ -2215,10 +2217,7 @@ export function MediaLibraryPanel({ mode, onModeChange, onCounts, onOpenTg }: Pr
             ariaLabel={t('media.contentType.label')}
             options={[
               { value: '', label: t('media.contentType.all') },
-              ...CONTENT_TYPES.map((ct) => ({
-                value: ct,
-                label: t(contentTypeLabelKey(ct)),
-              })),
+              ...contentTypes.map((x) => ({ value: x.code, label: contentTypeLabel(x.code, contentTypes) })),
             ]}
           />
           {/* BUG-1085 / M14：水印判定四选项，唯一落点是本网格分类视图。

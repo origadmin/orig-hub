@@ -1326,6 +1326,8 @@
   "sec.about.desc": "App info & tools",
   "sec.downloads": "Downloads & storage",
   "sec.downloads.desc": "Paths, concurrency & auto-classify",
+  "sec.contentTypes": "内容类型",
+  "sec.contentTypes.desc": "增删改内容类型，控制分桶与可播放性",
   "sec.general": "General",
   "sec.general.desc": "Appearance & behavior",
   "sec.network": "Network & proxy",

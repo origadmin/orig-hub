@@ -1349,6 +1349,8 @@
   "sec.about.desc": "应用信息与工具",
   "sec.downloads": "下载与存储",
   "sec.downloads.desc": "目录、并发与自动分类",
+  "sec.contentTypes": "内容类型",
+  "sec.contentTypes.desc": "增删改内容类型，控制分桶与可播放性",
   "sec.general": "通用",
   "sec.general.desc": "外观与行为",
   "sec.network": "网络与代理",

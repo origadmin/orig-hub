@@ -11,6 +11,7 @@ import { NativeSelect } from './ui/select'
 import { InterfacePickerDialog, type InterfaceSelection } from './InterfacePickerDialog'
 import { AccountsPanel } from './AccountsPanel'
 import { ShareSettings } from './ShareSettings'
+import { ContentTypeSettings } from './ContentTypeSettings'
 import {
   getConfig,
   getConfigDefaults,
@@ -93,6 +94,7 @@ const SECTIONS: { id: SettingsSection; labelKey: string; descKey: string }[] = [
   // BUG-337：下载与存储是最高频决策面（目录、分类都在这里），置首位并作为默认
   // 落地页；「通用」收外观与行为，频次低，排在其后。
   { id: 'downloads', labelKey: 'sec.downloads', descKey: 'sec.downloads.desc' },
+  { id: 'contentTypes', labelKey: 'sec.contentTypes', descKey: 'sec.contentTypes.desc' },
   { id: 'general', labelKey: 'sec.general', descKey: 'sec.general.desc' },
   { id: 'network', labelKey: 'sec.network', descKey: 'sec.network.desc' },
   // BUG-578：`engine` + `telegram` 收敛为统一的「插件管理」——全部插件
@@ -3644,6 +3646,9 @@ export function SettingsPanel({
             未实现即不渲染，不再放「即将推出」占位文案（AGENTS.md §5 禁止）。
           */}
           {activeTab === 'share' && <ShareSettings onOpenShare={onOpenShare} />}
+
+          {/* BUG-1283（方案 D）：内容类型是可增删改的列表，新增类型零代码改动。 */}
+          {activeTab === 'contentTypes' && <ContentTypeSettings />}
 
           {activeTab === 'about' && (
             <div className="mx-auto max-w-2xl space-y-6" data-sec="about">

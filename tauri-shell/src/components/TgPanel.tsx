@@ -83,8 +83,8 @@ import { tgSaveConfig } from '../api/tauri'
 import {
   getSeries,
   patchSeries,
-  CONTENT_TYPES,
-  contentTypeLabelKey,
+  useContentTypes,
+  contentTypeLabel,
   createSeries,
   findMediaItemsByRefs,
   moveItemToSlot,
@@ -5440,6 +5440,8 @@ function FilterCacheDialog(props: {
 }) {
   const { t, language } = useTranslation()
   const zh = language !== 'en-US'
+  // BUG-1283：入库内容类型来自运行时列表（番外等新类型在设置页加，零代码）。
+  const contentTypes = useContentTypes()
   /* BUG-1192：设置页规则与入库弹窗同源，避免解析口径分裂。 */
   const customEpisodePatterns = useStore((s) => s.settings.episodePatterns)
   const useBuiltinEpisodePatterns = useStore((s) => s.settings.useBuiltinEpisodePatterns)
@@ -6271,10 +6273,9 @@ function FilterCacheDialog(props: {
             <NativeSelect
               value={contentType}
               onChange={(v) => setContentType(v as ContentType)}
-              options={CONTENT_TYPES.map((ct) => ({
-                value: ct,
-                label: t(contentTypeLabelKey(ct)),
-              }))}
+              options={contentTypes
+                .filter((x) => x.enabled || x.code === contentType)
+                .map((x) => ({ value: x.code, label: contentTypeLabel(x.code, contentTypes) }))}
               ariaLabel={t('media.contentType.label')}
               testId="tg-filter-cache-content-type-select"
               className="min-w-0 flex-1"

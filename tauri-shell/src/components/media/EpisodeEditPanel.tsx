@@ -4,7 +4,7 @@
 import { useState } from 'react'
 import { Button } from '../ui/button'
 import { NativeSelect } from '../ui/select'
-import { computePlayedSegments, detachEpisodeImage, episodeSkipSegments, mediaItemUrl, patchEpisode, patchMediaItem, CONTENT_TYPES, contentTypeLabelKey } from '../../api/media'
+import { computePlayedSegments, detachEpisodeImage, episodeSkipSegments, mediaItemUrl, patchEpisode, patchMediaItem, useContentTypes, contentTypeLabel } from '../../api/media'
 import type { ContentType, MediaEpisode, MediaSeriesDetail } from '../../api/media'
 import { useTranslation } from '../../i18n'
 import { cn } from '../../lib/utils'
@@ -140,8 +140,11 @@ export function EpisodeEditPanel(props: {
    * 此前本面板只有标题/介绍/槽位，用户在剧集详情里找不到改类型的入口 ⇒ 选错的
    * PT/花絮永久停在正片集号（BUG-1080「编辑也无法修改」）。
    */
+  // BUG-1283：类型是运行时可增删的；落库值即真源，不能用编译期常量集合做预填门禁
+  // （否则新加的「番外」在回显时被静默改成 main）。禁用项仅在下拉里为存量保留显示。
+  const contentTypes = useContentTypes()
   const [contentType, setContentType] = useState<ContentType>(
-    (CONTENT_TYPES.includes(ep.contentType as ContentType) ? ep.contentType : 'main') as ContentType,
+    (ep.contentType || 'main') as ContentType,
   )
   /** 槽位草稿（季号/集号）：与标题/介绍一起在同一面板里提交 */
   const [season, setSeason] = useState(String(ep.season))
@@ -398,10 +401,9 @@ export function EpisodeEditPanel(props: {
           onChange={(v) => setContentType(v as ContentType)}
           ariaLabel={t('media.contentType.label')}
           testId="episode-edit-content-type"
-          options={CONTENT_TYPES.map((ct) => ({
-            value: ct,
-            label: t(contentTypeLabelKey(ct)),
-          }))}
+          options={contentTypes
+            .filter((x) => x.enabled || x.code === contentType)
+            .map((x) => ({ value: x.code, label: contentTypeLabel(x.code, contentTypes) }))}
         />
       </label>
 

@@ -290,6 +290,8 @@ export type SettingsSection =
   | 'plugins'
   | 'share'
   | 'about'
+  // BUG-1283（方案 D）：内容类型可增删改列表；播放判据与写路径校验同源。
+  | 'contentTypes'
 
 export const SETTINGS_SECTIONS: readonly SettingsSection[] = [
   'downloads',
@@ -297,6 +299,7 @@ export const SETTINGS_SECTIONS: readonly SettingsSection[] = [
   'network',
   'plugins',
   'share',
+  'contentTypes',
   'about',
 ]
 

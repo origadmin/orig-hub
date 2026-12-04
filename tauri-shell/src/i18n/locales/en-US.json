@@ -1349,6 +1349,8 @@
   "sec.about.desc": "App info & tools",
   "sec.downloads": "Downloads & storage",
   "sec.downloads.desc": "Paths, concurrency & auto-classify",
+  "sec.contentTypes": "Content types",
+  "sec.contentTypes.desc": "Manage content types, buckets and playability",
   "sec.general": "General",
   "sec.general.desc": "Appearance & behavior",
   "sec.network": "Network & proxy",

@@ -2222,10 +2222,10 @@ pub(crate) async fn enqueue_cache_task_core(
     if req.message_ids.is_empty() {
         return Err(ApiError::new(StatusCode::BAD_REQUEST, "messageIds is empty"));
     }
-    // BUG-883：整批先校验内容类型枚举，非法值直接 422。与 `import_media_items` 同一把
-    // 尺子（`ITEM_CONTENT_TYPES`），不允许「任务已入队、类型却写不进去」的半截状态，
-    // 也不静默兜底成 main（非法状态不可表达）。
-    validate_ingest_content_type(req.content_type.as_deref())?;
+    // BUG-883 / BUG-1283：整批先校验内容类型，非法/已禁用值直接 422。与
+    // `import_media_items` / PATCH 共用同一把尺子（表 `media_content_type.enabled`），
+    // 不允许「任务已入队、类型却写不进去」的半截状态，也不静默兜底成 main。
+    validate_ingest_content_type_store(&st, req.content_type.as_deref()).await?;
     /*
      * ★ BUG-918（用户 2026-11-11 复报「批量入库图片只下第一张」）：
      * **给了 `groupId` 就是整组任务**（`item_key` 也随之变成 `g:`），此时只带组里一条
@@ -3619,18 +3619,49 @@ pub async fn strengthen_registered_item(
     }
 }
 
-/// BUG-883：入库内容类型枚举校验。抽成纯函数是为了可测：HTTP 层与自动归档共用
-/// 同一把尺子，非法值在**任务入队之前**就 422，不产生「任务已建、类型没写」的半截状态。
-pub fn validate_ingest_content_type(content_type: Option<&str>) -> Result<(), ApiError> {
+/// BUG-883 / BUG-1283（方案 D）：入库内容类型校验。
+///
+/// **运行时真源是 `media_content_type.enabled`**，不是编译期常量：`allowed` 由调用方
+/// 从表里查出（`Store::enabled_content_type_codes`），禁用的类型在**任务入队之前**就
+/// 422，不产生「任务已入队、类型却写不进去」的半截状态。
+pub fn validate_ingest_content_type_with(
+    content_type: Option<&str>,
+    allowed: &[String],
+) -> Result<(), ApiError> {
     if let Some(ct) = content_type {
-        if !crate::media::ITEM_CONTENT_TYPES.contains(&ct) {
+        if !allowed.iter().any(|x| x == ct) {
             return Err(ApiError::new(
                 StatusCode::UNPROCESSABLE_ENTITY,
-                "contentType must be one of: main, pv, pt, omake, trailer, special, other",
+                &format!(
+                    "contentType must be an enabled type from /api/media/content-types (got: {ct})"
+                ),
             ));
         }
     }
     Ok(())
+}
+
+/// 内置基线校验（仅用于单测与迁移种子自检）；写路径一律走
+/// [`validate_ingest_content_type_with`] + 表查询。
+pub fn validate_ingest_content_type(content_type: Option<&str>) -> Result<(), ApiError> {
+    let builtin: Vec<String> = crate::media::ITEM_CONTENT_TYPES
+        .iter()
+        .map(|s| (*s).to_string())
+        .collect();
+    validate_ingest_content_type_with(content_type, &builtin)
+}
+
+/// 从真源取启用 code 后校验，供写路径复用（一条查询、零 N+1）。
+pub async fn validate_ingest_content_type_store(
+    st: &Arc<AppState>,
+    content_type: Option<&str>,
+) -> Result<(), ApiError> {
+    let allowed = st
+        .store
+        .enabled_content_type_codes()
+        .await
+        .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()))?;
+    validate_ingest_content_type_with(content_type, &allowed)
 }
 
 /// BUG-883：把入库弹窗选定的批级内容类型写到该批条目。
@@ -6348,16 +6379,16 @@ pub async fn import_media_items(
     State(st): State<Arc<AppState>>,
     Json(body): Json<ImportReq>,
 ) -> Result<impl IntoResponse, ApiError> {
-    // ②c：整批先校验枚举，非法值直接 422 —— 不允许「前几条入库成功、后几条写脏值」的
-    // 半截状态，也不静默兜底（非法状态不可表达，与 PATCH 同一份 `ITEM_CONTENT_TYPES`）。
-    for it in &body.items {
-        if let Some(ct) = it.content_type.as_deref() {
-            if !crate::media::ITEM_CONTENT_TYPES.contains(&ct) {
-                return Err(ApiError::new(
-                    StatusCode::UNPROCESSABLE_ENTITY,
-                    "contentType must be one of: main, pv, pt, omake, trailer, special, other",
-                ));
-            }
+    // ②c / BUG-1283：整批先校验，非法或**已禁用**类型直接 422 —— 不允许「前几条入库
+    // 成功、后几条写脏值」的半截状态，也不静默兜底。真源是表 enabled，与 PATCH / 入库同尺。
+    {
+        let allowed = st
+            .store
+            .enabled_content_type_codes()
+            .await
+            .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()))?;
+        for it in &body.items {
+            validate_ingest_content_type_with(it.content_type.as_deref(), &allowed)?;
         }
     }
     let mut ids = Vec::new();
@@ -6595,15 +6626,16 @@ pub async fn patch_media_item(
             ));
         }
     }
-    // ②c：内容类型枚举强校验（与 TS 侧 `CONTENT_TYPES` 同一份值）。非枚举值直接 422，
-    // 不让脏值进列 —— 「非法状态不可表达」（BUG-258 教训）。
+    // ②c / BUG-1283：内容类型强校验，真源改为表 `media_content_type.enabled`。
+    // **只在本次确实改 content_type 时校验** —— 存量禁用类型的条目改标题等字段仍允许
+    // （「禁用只拦新写入、存量永远可读」的用户裁定），不让脏值进列。
     if let Some(ct) = body.content_type.as_deref() {
-        if !crate::media::ITEM_CONTENT_TYPES.contains(&ct) {
-            return Err(ApiError::new(
-                StatusCode::UNPROCESSABLE_ENTITY,
-                "content_type must be one of: main, pv, pt, omake, trailer, special, other",
-            ));
-        }
+        let allowed = st
+            .store
+            .enabled_content_type_codes()
+            .await
+            .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()))?;
+        validate_ingest_content_type_with(Some(ct), &allowed)?;
     }
     // BUG-1085：三态判定强校验，非法值不得进列（「未知/原厂/脏」以外不可表达）。
     if let Some(v) = body.watermark_verdict {
@@ -15020,6 +15052,146 @@ pub async fn delete_media_episode(
     Ok(Json(json!({"ok": true})))
 }
 
+// ---- 内容类型（BUG-1283 / 方案 D）----
+
+/// 自定义 code 白名单：小写字母/数字/下划线/连字符，1–32 字符。
+/// 落库值会出现在 URL 与 JSON 里，禁止空格/斜杠/中文等需要转义的字符。
+fn valid_content_type_code(code: &str) -> bool {
+    !code.is_empty()
+        && code.len() <= 32
+        && code
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'-')
+}
+
+/// `GET /api/media/content-types` — 含禁用项（设置页要能重新启用）。
+pub async fn list_content_types(
+    State(st): State<Arc<AppState>>,
+) -> Result<impl IntoResponse, ApiError> {
+    let items = st
+        .store
+        .content_types()
+        .await
+        .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()))?;
+    Ok(Json(json!({"items": items})))
+}
+
+#[derive(Deserialize)]
+pub struct CreateContentTypeReq {
+    code: String,
+    label: String,
+    #[serde(default = "content_type_playable_default")]
+    playable: bool,
+    #[serde(default)]
+    sort: i64,
+}
+
+fn content_type_playable_default() -> bool {
+    true
+}
+
+/// `POST /api/media/content-types` — 新增自定义类型（内置 code 冲突 409）。
+pub async fn create_content_type(
+    State(st): State<Arc<AppState>>,
+    Json(body): Json<CreateContentTypeReq>,
+) -> Result<impl IntoResponse, ApiError> {
+    let code = body.code.trim().to_lowercase();
+    if !valid_content_type_code(&code) {
+        return Err(ApiError::new(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "contentType code must be 1-32 chars of [a-z0-9_-]",
+        ));
+    }
+    let label = body.label.trim();
+    if label.is_empty() || label.chars().count() > 32 {
+        return Err(ApiError::new(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "contentType label must be 1-32 chars",
+        ));
+    }
+    if st
+        .store
+        .content_types()
+        .await
+        .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()))?
+        .iter()
+        .any(|x| x.code == code)
+    {
+        return Err(ApiError::new(
+            StatusCode::CONFLICT,
+            "contentType code already exists",
+        ));
+    }
+    st.store
+        .create_content_type(&code, label, body.playable, body.sort)
+        .await
+        .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()))?;
+    Ok(Json(json!({"code": code})))
+}
+
+#[derive(Deserialize, Default)]
+pub struct UpdateContentTypeReq {
+    label: Option<String>,
+    playable: Option<bool>,
+    sort: Option<i64>,
+    enabled: Option<bool>,
+}
+
+/// `PATCH /api/media/content-types/:code` — 内置项也允许改 label/playable/sort/enabled。
+pub async fn patch_content_type(
+    State(st): State<Arc<AppState>>,
+    Path(code): Path<String>,
+    Json(body): Json<UpdateContentTypeReq>,
+) -> Result<impl IntoResponse, ApiError> {
+    if let Some(label) = body.label.as_deref() {
+        let label = label.trim();
+        if label.is_empty() || label.chars().count() > 32 {
+            return Err(ApiError::new(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "contentType label must be 1-32 chars",
+            ));
+        }
+    }
+    let ok = st
+        .store
+        .update_content_type(
+            &code,
+            body.label.as_deref(),
+            body.playable,
+            body.sort,
+            body.enabled,
+        )
+        .await
+        .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()))?;
+    if !ok {
+        return Err(ApiError::new(StatusCode::NOT_FOUND, "contentType not found"));
+    }
+    Ok(Json(json!({"ok": true})))
+}
+
+/// `DELETE /api/media/content-types/:code` — 内置项拒绝删除（只禁用），
+/// 自定义项删除时把存量回填到 `other`。
+pub async fn delete_content_type(
+    State(st): State<Arc<AppState>>,
+    Path(code): Path<String>,
+) -> Result<impl IntoResponse, ApiError> {
+    match st
+        .store
+        .delete_content_type(&code)
+        .await
+        .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()))?
+    {
+        crate::media::ContentTypeDeleteResult::Deleted => Ok(Json(json!({"ok": true}))),
+        crate::media::ContentTypeDeleteResult::NotFound => {
+            Err(ApiError::new(StatusCode::NOT_FOUND, "contentType not found"))
+        }
+        crate::media::ContentTypeDeleteResult::Builtin => Err(ApiError::new(
+            StatusCode::BAD_REQUEST,
+            "builtin contentType can only be disabled, not deleted",
+        )),
+    }
+}
+
 // ---- 标签 ----
 
 /// `GET /api/media/tags`
@@ -22143,6 +22315,102 @@ mod tests {
                 .is_none(),
             "被拒的入库不得产生条目"
         );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// BUG-1283（方案 D）：内容类型真源在表，不在编译期常量。
+    /// 反向证伪：把校验改回 `ITEM_CONTENT_TYPES`、或把特典设成可播放 ⇒ 本测试必红。
+    #[tokio::test]
+    async fn bug1283_content_type_table_is_runtime_source_of_truth() {
+        use axum::http::StatusCode;
+        let dir = scratch_dir("bug1283_content_types");
+        let st = cache_fixture_state(&dir, vec![], vec![]).await;
+
+        // ① 种子 7 项；特典默认不可直放（用户 2026-12-05 裁定）。
+        let all = st.store.content_types().await.expect("content types");
+        assert_eq!(all.len(), 7, "种子必须恰好 7 项内置类型");
+        let special = all.iter().find(|x| x.code == "special").expect("special");
+        assert!(special.builtin && !special.playable, "特典默认只源浏览");
+        assert!(all.iter().all(|x| x.builtin && x.enabled), "内置默认全启用");
+
+        // ② 禁用后写路径 422：真源是表，不是常量。
+        assert!(super::validate_ingest_content_type_store(&st, Some("special"))
+            .await
+            .is_ok());
+        st.store
+            .update_content_type("special", None, None, None, Some(false))
+            .await
+            .unwrap();
+        let err = super::validate_ingest_content_type_store(&st, Some("special"))
+            .await
+            .unwrap_err();
+        assert_eq!(
+            err.status,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "禁用类型不得写入"
+        );
+        assert!(
+            st.store
+                .enabled_content_type_codes()
+                .await
+                .unwrap()
+                .iter()
+                .all(|c| c != "special")
+        );
+        // 存量仍可读：playable 与 enabled 正交。
+        assert_eq!(
+            st.store.content_type_playable("special").await.unwrap(),
+            Some(false)
+        );
+
+        // ③ 内置只禁用不删。
+        assert_eq!(
+            st.store.delete_content_type("main").await.unwrap(),
+            crate::media::ContentTypeDeleteResult::Builtin
+        );
+        assert!(st
+            .store
+            .content_types()
+            .await
+            .unwrap()
+            .iter()
+            .any(|x| x.code == "main"));
+
+        // ④ 自定义可删 + 存量回填 other（番外 = 设置页加一行，零代码）。
+        st.store
+            .create_content_type("spinoff", "番外", true, 7)
+            .await
+            .unwrap();
+        let item = st
+            .store
+            .upsert_media_item("tg", "b1283:1", "番外", "video", None, None, None, None)
+            .await
+            .unwrap();
+        st.store
+            .conn
+            .execute(
+                "UPDATE media_item SET content_type='spinoff' WHERE id=?1",
+                libsql::params![item],
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            st.store.content_type_playable("spinoff").await.unwrap(),
+            Some(true)
+        );
+        assert_eq!(
+            st.store.delete_content_type("spinoff").await.unwrap(),
+            crate::media::ContentTypeDeleteResult::Deleted
+        );
+        let got = st.store.get_media_item(item).await.unwrap().unwrap();
+        assert_eq!(got.content_type, "other", "删除类型后存量必须回填 other");
+        assert_eq!(
+            st.store.content_type_playable("spinoff").await.unwrap(),
+            None
+        );
+
+        // ⑤ 未知 code 按不可直放处理（不得把脏值当可播放）。
+        assert_eq!(st.store.content_type_playable("bogus").await.unwrap(), None);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

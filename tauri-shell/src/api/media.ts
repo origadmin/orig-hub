@@ -6,6 +6,7 @@
  * 端点注册权已从 orig-tg 迁到 daemon：TG 插件停机不再影响资料库。
  */
 
+import { useEffect, useState } from 'react'
 import { daemonBase, notifyMediaChanged } from './daemon'
 import { invalidateCache } from '../lib/fetchCache'
 import type { GroupManifest } from '../types'
@@ -52,6 +53,146 @@ export type ContentType =
 export const CONTENT_TYPES: readonly ContentType[] = [
   'main', 'pv', 'pt', 'trailer', 'special', 'omake', 'other',
 ] as const
+
+/**
+ * BUG-1283（方案 D）：内容类型的**运行时真源**是 `GET /api/media/content-types`。
+ * 内置七项只在后端不可达时作显示回退；新增类型（如番外 spinoff）= 设置页加一行，
+ * 前端零代码改动。禁止再把 `CONTENT_TYPES` 当校验/下拉的唯一来源。
+ */
+export interface ContentTypeMeta {
+  code: string
+  label: string
+  playable: boolean
+  sort: number
+  builtin: boolean
+  enabled: boolean
+}
+
+export const BUILTIN_CONTENT_TYPES: readonly ContentTypeMeta[] = [
+  { code: 'main', label: '正片', playable: true, sort: 0, builtin: true, enabled: true },
+  { code: 'pv', label: 'PV', playable: true, sort: 1, builtin: true, enabled: true },
+  { code: 'pt', label: 'PT', playable: true, sort: 2, builtin: true, enabled: true },
+  { code: 'trailer', label: '预告', playable: true, sort: 3, builtin: true, enabled: true },
+  { code: 'special', label: '特典', playable: false, sort: 4, builtin: true, enabled: true },
+  { code: 'omake', label: '花絮', playable: true, sort: 5, builtin: true, enabled: true },
+  { code: 'other', label: '其他', playable: true, sort: 6, builtin: true, enabled: true },
+] as const
+
+let contentTypeCache: ContentTypeMeta[] | null = null
+const contentTypeListeners = new Set<() => void>()
+let contentTypeInflight: Promise<ContentTypeMeta[]> | null = null
+
+/** 拉取（默认走缓存）；设置页改完后传 force=true 重新拉。失败回退内置七项。 */
+export function fetchContentTypes(force = false): Promise<ContentTypeMeta[]> {
+  if (contentTypeCache && !force) return Promise.resolve(contentTypeCache)
+  if (contentTypeInflight && !force) return contentTypeInflight
+  contentTypeInflight = (async () => {
+    let items: ContentTypeMeta[] = BUILTIN_CONTENT_TYPES.map((x) => ({ ...x }))
+    try {
+      const res = await fetch(`${mediaBase()}/api/media/content-types`)
+      if (!res.ok) throw new Error(`content-types HTTP ${res.status}`)
+      const data = await res.json()
+      if (Array.isArray(data?.items) && data.items.length > 0) items = data.items
+    } catch {
+      // 后端不可达时保留显示能力；写路径仍由后端强校验，界面回退不制造半截状态。
+    }
+    contentTypeCache = items
+    contentTypeListeners.forEach((fn) => fn())
+    return items
+  })().finally(() => {
+    contentTypeInflight = null
+  })
+  return contentTypeInflight
+}
+
+/** 组件订阅：首次触发拉取，设置页写入后由 fetchContentTypes(true) 广播刷新。 */
+export function useContentTypes(): ContentTypeMeta[] {
+  const [types, setTypes] = useState<ContentTypeMeta[]>(
+    () => contentTypeCache ?? BUILTIN_CONTENT_TYPES.map((x) => ({ ...x })),
+  )
+  useEffect(() => {
+    let alive = true
+    const sync = () => {
+      if (alive && contentTypeCache) setTypes(contentTypeCache)
+    }
+    contentTypeListeners.add(sync)
+    void fetchContentTypes().then(sync)
+    return () => {
+      alive = false
+      contentTypeListeners.delete(sync)
+    }
+  }, [])
+  return types
+}
+
+/** 动态 label；未知 code 落回「其他」，绝不把裸枚举透给用户（BUG-258 纪律）。 */
+export function contentTypeLabel(
+  ct: string | null | undefined,
+  types: readonly ContentTypeMeta[],
+): string {
+  const found = types.find((x) => x.code === ct)
+  if (found) return found.label
+  return types.find((x) => x.code === 'other')?.label ?? '其他'
+}
+
+/** 可直放判据；未知 code 按不可直放处理（脏值不得变可播放）。 */
+export function contentTypePlayable(
+  ct: string | null | undefined,
+  types: readonly ContentTypeMeta[],
+): boolean {
+  return types.find((x) => x.code === (ct || 'main'))?.playable === true
+}
+
+/** 写后统一失效 + 广播，所有订阅组件同源刷新（禁止各自 set 状态）。 */
+async function commitContentTypeChange(res: Response): Promise<void> {
+  if (!res.ok) {
+    const body = await res.text().catch(() => '')
+    throw new Error(`contentTypes HTTP ${res.status}: ${body.slice(0, 180)}`)
+  }
+  await fetchContentTypes(true)
+}
+
+export async function createContentType(body: {
+  code: string
+  label: string
+  playable: boolean
+  sort: number
+}): Promise<void> {
+  const res = await fetch(`${mediaBase()}/api/media/content-types`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  })
+  await commitContentTypeChange(res)
+}
+
+export async function updateContentType(
+  code: string,
+  body: {
+    label?: string
+    playable?: boolean
+    sort?: number
+    enabled?: boolean
+  },
+): Promise<void> {
+  const res = await fetch(
+    `${mediaBase()}/api/media/content-types/${encodeURIComponent(code)}`,
+    {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    },
+  )
+  await commitContentTypeChange(res)
+}
+
+export async function deleteContentType(code: string): Promise<void> {
+  const res = await fetch(
+    `${mediaBase()}/api/media/content-types/${encodeURIComponent(code)}`,
+    { method: 'DELETE' },
+  )
+  await commitContentTypeChange(res)
+}
 
 /**
  * BUG-1085：水印判定三态 —— 与 Rust `WATERMARK_VERDICTS` 同一份值（0/1/2）。

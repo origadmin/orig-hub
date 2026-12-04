@@ -3992,6 +3992,30 @@ pub const ITEM_CONTENT_TYPES: [&str; 7] = [
     "main", "pv", "pt", "omake", "trailer", "special", "other",
 ];
 
+/// BUG-1283（方案 D）：内容类型配置一行。**运行时校验真源**是表
+/// `media_content_type`，上面的常量只作内置基线/迁移种子，不再参与写路径判断。
+///
+/// 前端下拉、列表分桶、播放判据三处都消费这份下发，新增类型 = 设置页加一行，
+/// 零代码改动。`playable=false` 时只保留源浏览（预览来源），不渲染直放按钮。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ContentTypeMeta {
+    pub code: String,
+    pub label: String,
+    pub playable: bool,
+    pub sort: i64,
+    pub builtin: bool,
+    pub enabled: bool,
+}
+
+/// 删除内容类型的结果：内置项只禁用不删（用户 2026-12-05 裁定）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ContentTypeDeleteResult {
+    Deleted,
+    NotFound,
+    Builtin,
+}
+
 /// BUG-1085：水印判定三态 —— **后端唯一真源**，与 TS `WATERMARK_VERDICTS` 逐字对应。
 /// `ORIGINAL` = 人工确认「仅原厂水印」⇒ 优质视频；`DIRTY` = 人工标出的第三方脏水印；
 /// `UNKNOWN` = 尚未标注（缺省）。自动检测尚未实现，禁止把未标注伪装成「原厂」。
@@ -11760,6 +11784,152 @@ impl Store {
             }
         }
         Ok(true)
+    }
+
+    // ---- 内容类型（BUG-1283 / 方案 D）----
+
+    /// 全部内容类型（含禁用项，供设置页管理）。按 `sort, code` 稳定排序。
+    pub async fn content_types(&self) -> libsql::Result<Vec<ContentTypeMeta>> {
+        let stmt = self
+            .conn
+            .prepare(
+                "SELECT code, label, playable, sort, builtin, enabled
+                   FROM media_content_type ORDER BY sort, code",
+            )
+            .await?;
+        let mut rows = stmt.query(()).await?;
+        let mut out = Vec::new();
+        while let Some(r) = rows.next().await? {
+            out.push(ContentTypeMeta {
+                code: r.get(0)?,
+                label: r.get(1)?,
+                playable: r.get::<i64>(2)? != 0,
+                sort: r.get(3)?,
+                builtin: r.get::<i64>(4)? != 0,
+                enabled: r.get::<i64>(5)? != 0,
+            });
+        }
+        Ok(out)
+    }
+
+    /// 启用项的 code 列表（写路径校验真源）。一条查询、零 N+1。
+    pub async fn enabled_content_type_codes(&self) -> libsql::Result<Vec<String>> {
+        let stmt = self
+            .conn
+            .prepare("SELECT code FROM media_content_type WHERE enabled = 1 ORDER BY sort, code")
+            .await?;
+        let mut rows = stmt.query(()).await?;
+        let mut out = Vec::new();
+        while let Some(r) = rows.next().await? {
+            out.push(r.get(0)?);
+        }
+        Ok(out)
+    }
+
+    /// 单条可播性（读路径）：未知 code 返回 `None`，调用方按**不可直放**处理，
+    /// 禁止把脏值当成可播放（BUG-258「非法状态不可表达」同纪律）。
+    pub async fn content_type_playable(&self, code: &str) -> libsql::Result<Option<bool>> {
+        let r = self
+            .row_opt(
+                "SELECT playable FROM media_content_type WHERE code = ?1",
+                params![code.to_string()],
+            )
+            .await?;
+        match r {
+            Some(r) => Ok(Some(r.get::<i64>(0)? != 0)),
+            None => Ok(None),
+        }
+    }
+
+    /// 新增自定义类型。内置 code 冲突由 SQLite 主键拒绝（500 → 路由层转 409）。
+    pub async fn create_content_type(
+        &self,
+        code: &str,
+        label: &str,
+        playable: bool,
+        sort: i64,
+    ) -> libsql::Result<()> {
+        self.conn
+            .execute(
+                "INSERT INTO media_content_type(code, label, playable, sort, builtin, enabled)
+                 VALUES (?1, ?2, ?3, ?4, 0, 1)",
+                params![
+                    code.to_string(),
+                    label.to_string(),
+                    if playable { 1i64 } else { 0 },
+                    sort
+                ],
+            )
+            .await?;
+        Ok(())
+    }
+
+    /// 改 label / playable / sort / enabled；code 是落库值，**禁止改**（存量靠它定位）。
+    pub async fn update_content_type(
+        &self,
+        code: &str,
+        label: Option<&str>,
+        playable: Option<bool>,
+        sort: Option<i64>,
+        enabled: Option<bool>,
+    ) -> libsql::Result<bool> {
+        let row = self
+            .row_opt(
+                "SELECT label, playable, sort, enabled FROM media_content_type WHERE code = ?1",
+                params![code.to_string()],
+            )
+            .await?;
+        let Some(r) = row else { return Ok(false) };
+        let cur_label: String = r.get(0)?;
+        let cur_playable: i64 = r.get(1)?;
+        let cur_sort: i64 = r.get(2)?;
+        let cur_enabled: i64 = r.get(3)?;
+        self.conn
+            .execute(
+                "UPDATE media_content_type
+                    SET label = ?1, playable = ?2, sort = ?3, enabled = ?4
+                  WHERE code = ?5",
+                params![
+                    label.map(str::to_string).unwrap_or(cur_label),
+                    playable.map(|v| if v { 1i64 } else { 0 }).unwrap_or(cur_playable),
+                    sort.unwrap_or(cur_sort),
+                    enabled.map(|v| if v { 1i64 } else { 0 }).unwrap_or(cur_enabled),
+                    code.to_string(),
+                ],
+            )
+            .await?;
+        Ok(true)
+    }
+
+    /// 删除自定义类型；内置项**只禁用不删**（用户裁定）。
+    /// 删除时把存量 `media_item.content_type` 回填到 `other`，
+    /// 避免留下指向不存在类型的脏值（「非法状态不可表达」）。
+    pub async fn delete_content_type(&self, code: &str) -> libsql::Result<ContentTypeDeleteResult> {
+        let row = self
+            .row_opt(
+                "SELECT builtin FROM media_content_type WHERE code = ?1",
+                params![code.to_string()],
+            )
+            .await?;
+        let Some(r) = row else {
+            return Ok(ContentTypeDeleteResult::NotFound);
+        };
+        if r.get::<i64>(0)? != 0 {
+            return Ok(ContentTypeDeleteResult::Builtin);
+        }
+        self.conn
+            .execute(
+                "UPDATE media_item SET content_type = 'other' WHERE content_type = ?1",
+                params![code.to_string()],
+            )
+            .await?;
+        self.conn
+            .execute(
+                "DELETE FROM media_content_type WHERE code = ?1 AND builtin = 0",
+                params![code.to_string()],
+            )
+            .await?;
+        Ok(ContentTypeDeleteResult::Deleted)
     }
 
     // ---- 标签 ----

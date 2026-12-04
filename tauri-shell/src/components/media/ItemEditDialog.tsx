@@ -6,9 +6,9 @@ import { NativeSelect } from '../ui/select'
 import { patchMediaItem, setItemTags } from '../../api/media'
 import type { ContentType, MediaItem, MediaTag, WatermarkVerdict } from '../../api/media'
 import {
-  CONTENT_TYPES,
   WATERMARK_VERDICTS,
-  contentTypeLabelKey,
+  useContentTypes,
+  contentTypeLabel,
   kindLabelKey,
   mediaItemUrl,
   watermarkVerdictLabelKey,
@@ -56,6 +56,8 @@ export function ItemEditDialog(props: {
   const [desc, setDesc] = useState(item.description ?? '')
   const [selected, setSelected] = useState<number[]>(item.tags.map((t) => t.id))
   /** ②c：内容类型（正片/PV/PT/花絮…）与水印标记 —— 入库冲突对比维度的可编辑入口。 */
+  // BUG-1283：类型来自运行时列表；落库值即真源，不用编译期常量门禁回显。
+  const contentTypes = useContentTypes()
   const [contentType, setContentType] = useState<ContentType>(item.contentType ?? 'main')
   const [hasWatermark, setHasWatermark] = useState<boolean>(item.hasWatermark === true)
   /** BUG-1085：人工水印判定；未标 = 0，不让「自动检测尚未实现」被误读成原厂。 */
@@ -285,10 +287,9 @@ export function ItemEditDialog(props: {
               onChange={(v) => setContentType(v as ContentType)}
               ariaLabel={t('media.contentType.label')}
               testId="item-edit-content-type"
-              options={CONTENT_TYPES.map((ct) => ({
-                value: ct,
-                label: t(contentTypeLabelKey(ct)),
-              }))}
+              options={contentTypes
+                .filter((x) => x.enabled || x.code === contentType)
+                .map((x) => ({ value: x.code, label: contentTypeLabel(x.code, contentTypes) }))}
             />
           </label>
           <label className="flex items-center gap-2 text-[11px] text-fg-strong">

@@ -46,7 +46,9 @@ import type {
 } from '../../api/media'
 import {
   backfillContentHashes,
-  contentTypeLabelKey,
+  contentTypeLabel,
+  contentTypePlayable,
+  useContentTypes,
   generateSprites,
   loadSpriteStatus,
   mediaItemSpriteJpgUrl,
@@ -695,6 +697,9 @@ export function SeriesDetail(props: {
 }) {
   const { t } = useTranslation()
   const { detail, tags, onError, onChanged } = props
+  // BUG-1283：可播性由类型项 playable 控制（特典默认 false → 只保留源浏览），
+  // 不再是「是否 photo + 有无字节」的隐式副作用。未知类型按不可直放处理。
+  const contentTypes = useContentTypes()
 
   const [focusedEpisodeId, setFocusedEpisodeId] = useState<number | null>(() =>
     props.initialFocusItemId != null
@@ -4080,7 +4085,9 @@ export function SeriesDetail(props: {
                     {selectMode ? null : (() => {
                       const photoEp = photo
                       const canView = photoEp && withBytes
-                      const canPlay = !photoEp && withBytes
+                      // BUG-1283：直放能力归内容类型项；playable=false（特典）只留源浏览。
+                      const canPlay =
+                        !photoEp && withBytes && contentTypePlayable(ep.contentType, contentTypes)
                       if (!canPlay && !canView) return null
                       const act = () => {
                         if (canView) openPhotoLightbox(Math.max(0, photoEps.indexOf(ep)))
@@ -4319,7 +4326,7 @@ export function SeriesDetail(props: {
                     style={{ height: 30 }}
                   >
                     <span className="shrink-0 rounded bg-surface-2 px-1 text-[10px] text-muted">
-                      {t(contentTypeLabelKey(ep.contentType))}
+                      {contentTypeLabel(ep.contentType, contentTypes)}
                     </span>
                     <span className="min-w-0 flex-1 truncate text-[11.5px] text-fg-strong">
                       {ep.title || episodeSlotLabel(ep)}
