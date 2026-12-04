@@ -121,6 +121,42 @@ def _find_proc_by_name(name: str) -> int | None:
     return None
 
 
+def _release_world_pids() -> list[tuple[int, str]]:
+    """所有镜像落在 bin/ 下的 orig-* 进程（release 世界）。
+
+    BUG-1280 NG2：release_stop 过去只按 hub 进程树 + 19786 端口杀，父进程已死的
+    孤儿 sidecar（bin/orig-tg.exe、bin/orig-daemon.exe）覆盖不到——它们占着 bin/
+    文件锁与 19787+ 端口，导致重建拷 bin 失败、旧 bin 被单实例复用。
+
+    判定只认「进程镜像路径在 bin/ 下」：dev 世界的 daemon 镜像在
+    download-engine/target/release/orig-daemon.exe，路径不同，绝不误杀。
+    fail-closed：拿不到镜像路径的条目一律跳过，不按进程名盲杀。
+    """
+    out: list[tuple[int, str]] = []
+    try:
+        ps = (
+            "Get-CimInstance Win32_Process | "
+            "Where-Object { $_.Name -like 'orig*' -and $_.ExecutablePath } | "
+            "ForEach-Object { \"$($_.ProcessId)`t$($_.ExecutablePath)\" }"
+        )
+        r = subprocess.run(
+            ["powershell", "-NoProfile", "-NonInteractive", "-Command", ps],
+            capture_output=True, encoding="utf-8", errors="replace",
+        )
+    except OSError:
+        return out
+    bin_prefix = str(BIN_DIR.resolve()).lower().rstrip("\\") + "\\"
+    for line in r.stdout.splitlines():
+        parts = line.split("\t", 1)
+        if len(parts) != 2 or not parts[0].strip().isdigit():
+            continue
+        image = parts[1].strip()
+        if not image.lower().startswith(bin_prefix):
+            continue
+        out.append((int(parts[0].strip()), image))
+    return out
+
+
 def _probe(port: int) -> bool:
     try:
         import urllib.request
@@ -142,6 +178,12 @@ def release_stop() -> int:
     dpid = _netstat_listening_pid(RELEASE_PORT)
     if dpid:
         _kill_tree(dpid, "release-daemon(19786)")
+    # BUG-1280 NG2：清 bin/ 下的全部 orig-* 残留（含父进程已死的孤儿 sidecar）。
+    # 不按进程名盲杀——只认镜像路径落在 bin/ 的条目，dev 世界镜像在
+    # download-engine/target/release/，不受影响。不清则重建拷 bin 失败、
+    # 旧 bin 被单实例复用（用户双击新 bin 实为旧版）。
+    for pid, image in _release_world_pids():
+        _kill_tree(pid, f"release-residual {Path(image).name}")
     RELEASE_PID_FILE.unlink(missing_ok=True)
     return 0
 
