@@ -1,8 +1,8 @@
 ---
 status: active
-scope: tauri-shell（前端 · 列表行内状态徽标）
+scope: tauri-shell（前端 · 列表行内状态徽标 / 固定状态槽位 1:1 替换）
 date: 2026-12-04
-enforced-by: 共享状态徽标基类 + 真栈 `getBoundingClientRect()` / `getComputedStyle()` 断言
+enforced-by: 共享状态徽标基类 + 真栈 `getBoundingClientRect()` / `getComputedStyle()` 断言 + `scripts/verify_status_slot_rules.py`
 ---
 
 # 状态呈现标准（列表行内状态徽标）
@@ -61,6 +61,35 @@ text-[11px] leading-4 tabular-nums
   挂胶囊等于同一事实说两遍，且胶囊一旦存在，用户就会问「为什么它还在这里」。
   判据：分区键（如 `doneAt`）存在时，活动列表内出现该状态的文字徽标即违规。
 
+### 4.1 固定槽位 1:1 替换：标记 → 替换标记位 → 唯一确认（2026-12-04 用户裁定）
+
+> 立项原因（用户原话）：「「原厂·优质」显示在哪? v 替换效果在哪? 1:1 替换! 效果呢?」
+> 以及「这些都是基础吧. 标记->替换标记位->唯一确认. 为什么反复出现基础错误,修复规则!」。
+> 同一基础语义反复 NG 三轮（旁路摘要 / 存量共存 / 入口文本污染），根因不是手滑，
+> 是规则只留在人脑里。本节把「唯一确认」从口头约定升级为**先登记、后编码、可被反向证伪**的门禁。
+
+**固定槽位（status slot）**＝一个有唯一 renderer、唯一 mount 锚点、唯一值真源、唯一写入广播、
+唯一 verifier 的显示位。同一状态只允许在一个固定槽位呈现一次。
+
+1. **替换 = 原位 1:1**：自定义标记有值时，**直接占用原 verdict 徽标位**——沿用同一个
+   `data-testid`、同一几何、同一挂载点；原内置 verdict 文本（`原厂·优质` 等）必须消失。
+   禁止「删掉原徽标、在入口旁另加旁路摘要」这类等价变换：对用户而言那不是替换，是状态搬家。
+2. **唯一确认**：同一状态只在一个槽位表达。禁止三处并存——原 verdict 徽标 + 旁路摘要 +
+   入口按钮文本。槽位渲染器必须携带 `data-mark-ids`，判据读槽位文本与 id，**不得只数入口是否存在**。
+3. **先登记后编码**：新增或改动任何固定状态位，必须先在
+   [`status-slots.json`](status-slots.json) 登记 `renderer` / `rendererSlotToken` /
+   `mount` / `mountAnchor` / `minMounts` / `valueSource` / `writeSource` / `notifier` /
+   `forbiddenSiblingTestIds` / `verifier`，再写代码；未登记即改代码视为越权。
+4. **存量共存算缺陷**：互斥不变量必须覆盖 `markIds.length > 0 && watermarkVerdict != UNKNOWN`
+   的历史脏态，不能只管 `0 → ≥1` 的新增路径；最终态有标记即清 verdict，冲突态点已挂标记
+   保留标记并清 verdict。
+5. **写入即广播**：所有写入路径必须经 `notifyItemMarksChanged()` 通知徽标位刷新；新增写入
+   路径而未广播，判据必须判红。
+
+**机器门禁（唯一真源）**：`python scripts/verify_status_slot_rules.py`（`--self-test` 六组反向证伪
+各自必须 FAIL + exit 1：丢 testid / 只挂一处 / 值真源串到 `media_tag` / 删写入广播 /
+装回旁路摘要 / 判据只看存在不读槽位）。该门禁接入 `scripts/check-delivery.py`，交付链不可绕过。
+
 ## 5. 判据与反向证伪
 
 - **静态**：同一列表内所有状态徽标的 className 必须包含 §1 基类 token；出现不同 `text-[Npx]` / `py-*` 即 FAIL。
@@ -74,5 +103,7 @@ text-[11px] leading-4 tabular-nums
 ## 6. 适用范围
 
 - 适用：Telegram 收集规则行、下载队列行、入库流水线行、媒体库列表行内状态。
-- 不适用：媒体卡片角标（`watermarkVerdictBadge` 等图上的小角标，按各自既有 token）、
-  独立控件按钮（按 `buttons.md`）。
+- 适用（§4.1）：剧集详情主/备来源行的功能标记槽位（`episode-source-verdict` /
+  `episode-source-verdict-alt`），由 `FunctionMarkBadge.tsx` 单一 renderer 承载。
+- 不适用：媒体卡片角标（媒体卡片图上的 `watermarkVerdictBadge` 小角标，按各自既有 token）、
+  独立控件按钮（按 `buttons.md`）。来源行的 verdict 徽标位属 §4.1 固定槽位，**不在豁免内**。

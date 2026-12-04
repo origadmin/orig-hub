@@ -56,6 +56,7 @@ landed-in: 无（工具侧已落地 `check-bugs.py --changed`，规则侧待确�
 | 新增/修改 `scripts/check-*.py`、`docs/rules/*.md` | 同行**必须**带 `docs/design/*.md` 或 `docs/rules/*.md` | `doc-first.md` §3.1 **T5** |
 | 提交信息本身 | `python scripts/check-commit-msgs.py`（commit-msg 钩子自动跑，无需手工） | `AGENTS.md` §7 |
 | 缺陷建号 | `python scripts/check-bug-create.py`（fix 引用的 BUG 号须在 git-bug 实存 + 禁新增缺陷 md + teardown 禁混改功能/验收码；GraphQL 主源；历史欠账告警基线 RULE_BASELINE） | `BUG-899` / `AGENTS.md` §3.1 |
+| 固定状态位 / 徽标位替换显示（`tauri-shell/src/**/*.tsx`）、`docs/standards/status-slots.json`、`scripts/verify_status_slot_rules.py` | `python scripts/verify_status_slot_rules.py`（`--self-test` 六组反向证伪各自必须 FAIL）；交付链 `check-delivery.py` 强制调用 | `AGENTS.md` §7 · `docs/standards/status-presentation.md` §4.1（BUG-1279） |
 | 仓库根新增文件 | `sh scripts/check-pollution.sh`（pre-commit 钩子自动跑，无需手工） | `AGENTS.md` §7 |
 
 **反面例子（本次实测）**：变更集 = 3 个 `docs/**/*.md` ⇒ 查表得「无」，却跑了 check-bugs（6 分 39 秒）。

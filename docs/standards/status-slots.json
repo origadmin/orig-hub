@@ -1,0 +1,23 @@
+{
+  "slots": [
+    {
+      "id": "episode-source-function-mark",
+      "testIds": ["episode-source-verdict", "episode-source-verdict-alt"],
+      "renderer": "tauri-shell/src/components/media/FunctionMarkBadge.tsx",
+      "rendererSlotToken": "data-testid={props.testId}",
+      "rendererIdsToken": "data-mark-ids=",
+      "mount": "tauri-shell/src/components/media/SeriesDetail.tsx",
+      "mountAnchor": "<FunctionMarkBadge",
+      "minMounts": 2,
+      "valueSource": "tauri-shell/src/components/media/useItemMarkLabels.ts",
+      "requiredValueTokens": ["listMarks()", "getItemMarks(itemId)"],
+      "forbiddenValueTokens": ["listTags()", "setItemTags("],
+      "writeSource": "tauri-shell/src/components/media/SourceFunctionMarks.tsx",
+      "notifier": "notifyItemMarksChanged()",
+      "minNotifierCalls": 5,
+      "forbiddenSiblingTestIds": ["mark-picked-inline"],
+      "verifier": "tauri-shell/verify/verify_bug1279_mark_verdict_exclusive.cjs",
+      "verifierSlotAssertions": ["episode-source-verdict", "data-mark-ids"]
+    }
+  ]
+}

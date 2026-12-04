@@ -90,10 +90,31 @@ def boundary_gate() -> int:
     return 0
 
 
+def status_slot_gate() -> int:
+    """BUG-1279 用户裁定「修复规则」：固定状态位 1:1 替换 / 唯一确认门禁。
+
+    「标记 → 替换标记位 → 唯一确认」反复 NG 三轮，根因是规则只在人脑里。
+    交付链必须实跑 verify_status_slot_rules.py（读 status-slots.json 注册表的
+    renderer/mount/valueSource/writeSource/verifier），不能只靠记得跑。
+    """
+    r = subprocess.run(
+        [sys.executable, str(REPO / "scripts" / "verify_status_slot_rules.py")],
+        capture_output=True, text=True,
+    )
+    print(r.stdout.strip())
+    if r.stderr.strip():
+        print(r.stderr.strip())
+    if r.returncode != 0:
+        print("FAIL check-delivery: 状态位 1:1 替换 / 唯一确认门禁未通过")
+        return 1
+    return 0
+
+
 def main() -> int:
     failures = 0
     missing = 0
     failures += boundary_gate()
+    failures += status_slot_gate()
     for artifact, roots, patterns in CHECKS:
         art = REPO / artifact
         if not art.is_file():
