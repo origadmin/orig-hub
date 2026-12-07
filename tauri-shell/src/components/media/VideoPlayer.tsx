@@ -1670,6 +1670,17 @@ export function VideoPlayer({
   /** BUG-226：当前流 0:00 对应的内容位置（锚点流 > 0，其余为 0）。 */
   const contentOffsetRef = useRef(0)
 
+  /**
+   * 播放时间分母跨集残留：播放器按 BUG-1042 跨集存活（key 只跟 replayNonce），
+   * 两个真源 ref 只在首次挂载初始化。切源后探针 / durationchange 又只在 ref 为空
+   * 时才写新值 ⇒ 分母恒为上一集时长（用户截图 `6:50 / 6:18`，6:18 是上一条）。
+   * 这里以 src 为切集键把真源复位，让新源重新确立；不重挂载，A/B 热槽不变。
+   */
+  useEffect(() => {
+    contentDurationRef.current = duration ?? null
+    contentOffsetRef.current = 0
+  }, [src, duration])
+
   const [isPlaying, setIsPlaying] = useState(false)
   const [isBuffering, setIsBuffering] = useState(false)
   /**
