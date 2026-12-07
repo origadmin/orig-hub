@@ -88,8 +88,32 @@ supersedes: 旧 `context-actions.md` §2 把 `files` 标为「媒体库」的 `f
 
 ---
 
+## 6. 跨视图焦点信号的消费生命周期（BUG-1296，2026-12-07）
+
+> 用户裁定：「跳转 → 媒体库 → 剧集详情」是一条完整意图，只到媒体库墙 = 没完成。
+> 这条出口被反复关闭、反复复报，根因不在落点分支，而在**消费信号的生命周期**。
+
+`useGoLibrary` → `pendingMediaFocus` → `MediaLibraryPanel` 是**应用级一次性意图**，
+不是某个面板实例的局部 state。消费端必须遵守：
+
+1. **禁止在 effect body 里清自己的依赖。** `setPendingMediaFocus(null)` 若与读取
+   `pendingMediaFocus` 的 effect 同处一个 body，state 一变即触发 cleanup，
+   `alive=false` 会把后续所有异步落点结果丢弃 —— 视图切过去了，详情永远不打开。
+   信号只能在异步**结束后**清，且仅当本轮仍是当前消费者。
+2. **一次性标记放在模块级**，不放组件 `useRef`。面板会因域切换（下载域 ⇄ 剧集域）
+   重新挂载，dev 下 StrictMode 还会双挂载；组件级标记会随实例丢失「已消费」事实。
+3. **消费 effect 不返回 cleanup、不做 alive 门控。** 意图一旦发出必须走完；
+   实例换了由下游真源补齐。
+4. **详情内容由 `view + activeSeriesId` 真源独立加载**，不得只在某一条调用栈里
+   `setDetail`。旧实例的设置落不到新实例，mode 回流只设视图与 id。
+
+判据：`verify_bug1296_go_library_landing.cjs`（静态 / 反向牙齿 / 真栈落点）。
+
+---
+
 ## 关联
 
 - BUG-842（文件管理挂载媒体库动作 · 模块↔接口边界缺失）
+- BUG-1296（跨视图焦点被 effect cleanup 撤销 ⇒ 只到墙不到详情）
 - BUG-044 / 048 / 049 / 116（图片不入剧集，接口归属同一切割逻辑）
 - `docs/standards/module.md` §3、`docs/standards/interfaces.md` §8、`docs/standards/context-actions.md` §2

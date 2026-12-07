@@ -118,3 +118,19 @@ ref: docs/standards/download-progress.md（总进度按数量、子进度速度�
   标签是新增维度，不是替换掉 URL。
 - **代理槽只给布尔结论**：入库明细的代理槽值域 = `使用代理 / 直连 / 未知（诊断不可用）`，
   结构见 `value-slot-standard.md §1.4 / §3`；**不得**显示代理地址。
+
+## 6. 状态徽标与动作按钮同高（BUG-1297，2026-12-07）
+
+> 用户截图实证：红框内 `完成`（22px）与 `重试 / 去媒体库查看 / 删除`（32px）
+> 顶部对齐但中线差 5px，判定「不在一条水平线」。
+
+`TaskRow` 外层是 `flex items-start`，状态带与动作带**顶部对齐**，
+所以两者必须使用**同一个高度原语**才能保证中线也对齐：
+
+- 动作带 `Button size="sm"` = `h-8`（32px）。
+- 状态带 `Badge` 自身的 `py-0.5 text-[11px] leading-4` 只有 22px ⇒ 必须在调用处显式
+  `className="h-8"`。禁止反过来改按钮尺寸来迁就徽标（动作命中区不得缩水）。
+- 附加徽标（`badgesExtra`：优先 / 轮次）属次级读数，不在此条约束内。
+
+判据：`verify_bug1297_taskrow_badge_alignment.cjs` —— 真栈量 `getBoundingClientRect`，
+徽标与每个按钮的**高度差 ≤ 1px 且垂直中线差 ≤ 1px**。

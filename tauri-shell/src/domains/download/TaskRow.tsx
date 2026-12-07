@@ -176,7 +176,14 @@ export function TaskRow({
             <p className="min-w-0 flex-1 truncate text-sm font-medium text-fg-strong" title={nameTitle ?? name} data-testid={nameTestId}>
               {name}
             </p>
-            <Badge variant={badge.variant}>{badge.text}</Badge>
+            {/*
+             * BUG-1297：状态徽标与右侧动作按钮必须同高、同中线。
+             * Badge 自身 `py-0.5 text-[11px] leading-4` 算出来 22px，而动作区
+             * `Button size="sm"` 是 `h-8` = 32px；外层 `items-start` 让两者顶部
+             * 对齐却留下 5px 中线错位，用户实测「完成和右边三个按钮不是一条线」。
+             * 这里把徽标抬到与动作按钮同一高度（不是改按钮），状态语义与变体不变。
+             */}
+            <Badge variant={badge.variant} className="h-8">{badge.text}</Badge>
             {badgesExtra}
           </div>
           <div

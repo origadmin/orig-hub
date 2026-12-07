@@ -38,6 +38,16 @@ import { cleanTitle } from '../lib/titleClean'
 import { cacheKey, cached, invalidateCache, peek } from '../lib/fetchCache'
 import { filterSeriesCatalogByTag, loadSeriesCatalog } from '../lib/seriesCatalog'
 import { seriesLabel } from '../lib/displayTitle'
+
+/**
+ * BUG-1296：「去媒体库查看」焦点的消费标记必须是**模块级**的。
+ *
+ * 面板会因域切换（下载 → 剧集）重新挂载，dev 下 StrictMode 还会双挂载；
+ * 放在组件 `useRef` 里会随实例重建而丢失「已消费」的事实，出现同一 ref
+ * 被两次消费、或旧实例的 cleanup 撤销新实例异步结果的错乱。
+ * 这条跳转是**一次应用级意图**，生命周期就该跟应用走，不跟某个面板实例走。
+ */
+let consumedFocusToken: string | null = null
 import { resolveDisplayName } from '../lib/displayName'
 import { PLAYBACK_COMPAT_REMINDER_KEY, readPlaybackCompatReport } from '../lib/playbackCompat'
 import { revealItemPath, openPathInSystem } from '../lib/reveal'
@@ -1100,6 +1110,24 @@ export function MediaLibraryPanel({ mode, onModeChange, onCounts, onOpenTg }: Pr
   [activeTagId, setError, t, loadSeries],
 )
 
+  /**
+   * BUG-1296：详情内容由 `view + activeSeriesId` 单一真源驱动加载。
+   *
+   * 跨视图跳转落到剧集详情时，消费跳转信号的实例可能已被新实例替换（域切换 /
+   * StrictMode 双挂载），旧实例里的 `setDetail` 落不到新实例；mode 回流只设置
+   * 视图与 id。这里保证「视图处于详情且 id 已定」时详情内容一定补齐，不再依赖
+   * 某一条特定调用栈的副作用。
+   */
+  useEffect(() => {
+    if (view !== 'seriesDetail' || activeSeriesId == null) return
+    if (detail?.id === activeSeriesId) return
+    let cancelled = false
+    void loadSeriesDetail(activeSeriesId)
+      .then((d) => { if (!cancelled) setDetail(d) })
+      .catch(() => { /* 取不到保留 last-known，不把已展开的详情清空 */ })
+    return () => { cancelled = true }
+  }, [view, activeSeriesId, detail?.id])
+
   // ---------- 播放（交给全局播放器页）----------
   /**
    * 开发期调试钩子（**仅 dev 构建**）：把面板内的 `openSeries` 挂到 `window.__origPanel`。
@@ -1318,21 +1346,34 @@ export function MediaLibraryPanel({ mode, onModeChange, onCounts, onOpenTg }: Pr
    * 按 ref 现查而不是在当前页列表里找：列表受分页与筛选限制，**不在当前页不等于
    * 不在库里**；在列表里找不到的分支若一直挂着标记，会在用户翻页时突然弹一次。
    */
+  /**
+   * BUG-1296：跳转焦点的消费**不受面板实例生命周期约束**。
+   *
+   * 旧实现在 effect body 里同步 `setPendingMediaFocus(null)` —— 而它正是本 effect
+   * 自己的依赖，state 一变就 cleanup，`alive` 被置 false，随后所有异步落点结果
+   * 被丢弃：视图切到了媒体库（同步的 `onOpenMedia` 成功），剧集详情却永远不打开。
+   * 十几个版本只改落点分支（`openSeries` / `setDetailItem`）因此全部无效。
+   *
+   * 更深的坑：面板因域切换重挂载、dev StrictMode 双挂载都会产生 cleanup。
+   * 所以这里**不返回 cleanup、不做 alive 门控**——「去媒体库查看」是一次应用级
+   * 意图，一旦发出就必须走完；实例换了由下面的详情真源 effect 兜底补齐。
+   * 一次性由模块级 `consumedFocusToken` 保证，信号只在异步结束后清。
+   */
+  const openSeriesRef = useRef(openSeries)
+  openSeriesRef.current = openSeries
   useEffect(() => {
-    if (!pendingMediaFocus) return
     const ref = pendingMediaFocus
-    setPendingMediaFocus(null)
-    let alive = true
+    if (!ref || consumedFocusToken === ref) return
+    consumedFocusToken = ref
     void (async () => {
       try {
         const id = await findMediaItemIdByRef('tg', ref)
-        if (!alive || id == null) return
+        if (id == null) return
         const item = await getMediaItem(id)
-        if (!alive) return
         // 非 video 一律不挂剧集：媒体库硬规则，图片/音频/文档永远不进剧集
         // （与 `toViewerItem` 同一口径，勿只改一处）。
         if (item.kind === 'video' && item.seriesId) {
-          await openSeries(item.seriesId, item.id)
+          await openSeriesRef.current(item.seriesId, item.id)
           return
         }
         // BUG-553 复报：非剧集条目不能只切到列表页，必须落到该 ref 对应的内容详情。
@@ -1341,12 +1382,15 @@ export function MediaLibraryPanel({ mode, onModeChange, onCounts, onOpenTg }: Pr
         setDetailItem(item)
       } catch {
         /* 媒体库已在此处，查不到就停在库里，不弹错 */
+      } finally {
+        // 只有本轮仍是当前消费者时才清信号：后来点的另一个 ref 不能被旧轮清掉。
+        if (consumedFocusToken === ref) {
+          consumedFocusToken = null
+          setPendingMediaFocus(null)
+        }
       }
     })()
-    return () => {
-      alive = false
-    }
-  }, [pendingMediaFocus, openSeries, setPendingMediaFocus])
+  }, [pendingMediaFocus, setPendingMediaFocus])
 
   /**
    * 单集播放入口（点某一集的 ▶ / 选集行）。
