@@ -10738,6 +10738,14 @@ impl Store {
     /// 槽位追加走 [`Store::append_episodes_ranged`]，它自带墓碑拦截（用户显式摘除过的内容
     /// 不会被自动路径编回）。若因此**一条都没挂上**且剧集是本次新建的，则把空壳回滚 ——
     /// 不留「为了归集而造出来的空剧集」。
+    ///
+    /// ## 字节存在性归谁管（BUG-1294）
+    ///
+    /// 本函数是**通用归档器**，对 `file_path` 保持字节无关：导入（`/api/media/items`）、
+    /// 转码产物回收与启动自愈都复用它，其中导入/转码路径的条目要么已有字节，要么按
+    /// 既有 T0 语义先登记元数据再异步落盘，强行在这里按字节拦截会打断这些路径
+    /// （实测 9 条 BUG-292/595/596 分组判据回归）。**无字节不建剧**的闸只放在
+    /// [`Store::reconcile_unfiled_items`] 启动自愈入口 —— 复活正是那条路径造成的。
     pub async fn file_items_into_series(&self, item_ids: &[i64]) -> libsql::Result<(i64, i64)> {
         if item_ids.is_empty() {
             return Ok((0, 0));
@@ -10953,13 +10961,21 @@ impl Store {
     ///
     /// 调用点：`Store::open()` 之后（启动自愈）。它使「永远不存在未归档」成为**不变量**
     /// 而不是一次性清洗 —— 任何路径留下的孤儿，下次启动都会被收进来。
+    ///
+    /// BUG-1294：这里额外挡住**无字节的 video**。入库链路允许「先登记元数据、字节从未
+    /// 落盘」，旧自愈不区分字节存在性 ⇒ 每次重启都把同一批条目重新归成剧集，删掉又
+    /// 长回来（实测 4 部剧集在 20:18 重启时复活）。闸放在本入口而不是通用归档器，
+    /// 因为导入/转码路径复用同一归档器且按 T0 语义允许元数据先行；那两条路径落字节
+    /// 后仍会自行归集，不依赖这里补跑。
     pub async fn reconcile_unfiled_items(&self) -> libsql::Result<(i64, i64, i64, i64)> {
         // 与 `unassigned` 过滤共用同一谓词（ZERO_CLAIM_SQL）：归集范围与
         // 「查出来的未归档」必须是同一批，否则不变量无从检验。
+        // `file_path` 一并列回，在 Rust 侧判空：SQL 层先滤掉会把 photo 的
+        // `skipped` 计数也一并吞掉（BUG-255 判据），故只在 video 分支拒收无字节条目。
         let stmt = self
             .conn
             .prepare(&format!(
-                "SELECT i.id, i.kind FROM media_item i
+                "SELECT i.id, i.kind, i.file_path FROM media_item i
                   WHERE {ZERO_CLAIM_SQL}
                   ORDER BY i.id"
             ))
@@ -10971,11 +10987,18 @@ impl Store {
             let id = r.get::<i64>(0)?;
             let kind: String = r.get(1)?;
             // 分集条目只能是 video（与 trg_media_episode_video_only 逐字对齐）。
-            if kind == "video" {
-                episodic.push(id);
-            } else {
+            if kind != "video" {
                 skipped += 1;
+                continue;
             }
+            // BUG-1294：与 unassigned 的 `file_path IS NOT NULL` 同口径，
+            // 空字符串同样按「无字节」处理。无字节条目留作库内内容，不自愈成剧集。
+            let file_path: Option<String> = r.get(2)?;
+            if file_path.as_deref().map(str::is_empty).unwrap_or(true) {
+                skipped += 1;
+                continue;
+            }
+            episodic.push(id);
         }
         if episodic.is_empty() {
             return Ok((0, 0, 0, skipped));
@@ -22062,6 +22085,41 @@ mod tests {
         );
         let total: i64 = s.count_one("SELECT COUNT(*) FROM media_series", ()).await.unwrap();
         assert_eq!(total, 1, "库内只应有一部剧（筛选归档轴那部）");
+    }
+
+    /// BUG-1294：**启动自愈不得把无字节条目归成剧集**。
+    ///
+    /// 生产库实测：入库链路允许「先登记元数据、字节从未落盘」，而自愈不区分
+    /// 字节存在性 ⇒ 每次重启都把同一批无字节条目重新归成剧集，删掉又长回来
+    /// （2026-12-07 20:18 重启当场复活 4 部）。闸只压 `reconcile_unfiled_items`
+    /// 入口：通用归档器 `file_items_into_series` 对字节保持无关（导入/转码复用它，
+    /// 全量回归中 9 条分组判据证明强行加闸会打断 T0 语义）。
+    #[tokio::test]
+    async fn bug1294_reconcile_skips_items_without_bytes() {
+        let s = Store::open(tmp_db("bug1294_no_bytes")).await.unwrap();
+        let with_bytes = s
+            .upsert_media_item("local", "/v/有字节.mp4", "有字节", "video", Some("/v/有字节.mp4"), Some(10), None, None)
+            .await
+            .unwrap();
+        let no_bytes = s
+            .upsert_media_item("tg", "-100:77", "无字节", "video", None, Some(375_222_942), None, None)
+            .await
+            .unwrap();
+
+        let (found, created, _attached, skipped) = s.reconcile_unfiled_items().await.unwrap();
+        assert_eq!(found, 1, "只有已落盘的条目才进入归集范围");
+        assert_eq!(created, 1, "有字节的那条应当正常成剧");
+        assert_eq!(skipped, 1, "无字节条目应计入跳过，而不是静默消失");
+        assert!(
+            s.item_is_claimed(with_bytes).await.unwrap(),
+            "有字节条目必须被归集"
+        );
+        assert!(
+            !s.item_is_claimed(no_bytes).await.unwrap(),
+            "无字节条目绝不能被归集 —— 否则浏览面长出「有剧集、没视频」的空壳"
+        );
+        let total: i64 = s.count_one("SELECT COUNT(*) FROM media_series", ()).await.unwrap();
+        assert_eq!(total, 1, "库内只应有那部有字节的剧");
     }
 
     /// BUG-304 判据 1（引擎半）：「零认领」的判定必须看**三张**认领表 ——
