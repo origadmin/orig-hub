@@ -82,7 +82,22 @@ pub struct MonitoredChannel {
     /// 0 = 正常监控。与「移除监控」分开，暂停不删已入库消息、不删游标。
     #[serde(rename = "paused", default)]
     pub paused: bool,
-    /// **自上次点开以来**新增的媒体条数（`message_id > last_read_message_id`）。
+    /// 统计起点（unix 秒；0 = 不限，等价于「自建库起」）。
+    ///
+    /// BUG-1292（用户 2026-12-07 裁定 A「手动从此重新统计」）：`new_count` 原来
+    /// 只有「点开归零」一个复位动作，频道长期不点开、或点开后又被回溯补进大量
+    /// 历史行时，计数只增不减（实测累计 4 万余），界面只能靠显示封顶 `9999+`
+    /// 掩盖 —— 封顶是遮羞布，不是复位。故新增**可与点开归零正交**的统计起点：
+    /// 起点之后的才算「新活动」，历史欠账一次性销掉。
+    ///
+    /// 取**该频道库内最大 `COALESCE(msg_date, created_at)`** 而不是墙钟 `now()`：
+    /// `msg_date` 是 TG 服务器时钟，与本机墙钟有秒级时差，`now()` 会在时钟超前时
+    /// 把「还没到的消息」算进窗口、滞后时清不掉（与 `mark_filter_read` 同源裁定，
+    /// 见 `store.rs` 该函数注释）。
+    #[serde(rename = "statFromAt", default)]
+    pub stat_from_at: i64,
+    /// **自上次点开以来**新增的媒体条数（`message_id > last_read_message_id`
+    /// 且 `COALESCE(msg_date, created_at) > stat_from_at`）。
     ///
     /// 口径由用户 2026-10-19 裁定：「显示自上次点开以来新增条数」——不是
     /// 「库里一共有多少条」（那是累计量，对「有没有新东西」没有信息量），
@@ -909,6 +924,44 @@ async fn migrate_monitored_channel_paused(conn: &Connection) -> libsql::Result<b
     Ok(true)
 }
 
+/// 迁移：为 `monitored_channel` 补「统计起点」列 `stat_from_at`（BUG-1292）。
+///
+/// 存量语义：**不是** 0，而是**迁移时刻该频道库内最大 `COALESCE(msg_date, created_at)`**
+/// —— 与 `migrate_monitored_channel_last_read`（存量视为已读）同一处置范式。
+///
+/// 理由（用户 2026-12-07 原话「当前所有数据基本都已经全炸了」）：若停在 0，
+/// 升级后徽标继续显示累计 4 万余的欠账，等于这次升级什么也没修。起点初始化到
+/// 「现有最新一条」，升级后各频道徽标从 0 起算，之后只反映真正的新活动。
+/// 空集（频道还没有任何消息）落 0 —— 此时计数本来就恒为 0，将来第一条消息
+/// 应当计为「新」，不能因为「没有历史」而把它挡在窗口外。
+async fn migrate_monitored_channel_stat_origin(conn: &Connection) -> libsql::Result<bool> {
+    let mut rows = conn.query("PRAGMA table_info(monitored_channel)", ()).await?;
+    let mut have = false;
+    while let Some(r) = rows.next().await? {
+        let name: String = r.get(1)?;
+        if name == "stat_from_at" {
+            have = true;
+        }
+    }
+    if have {
+        return Ok(false);
+    }
+    conn.execute(
+        "ALTER TABLE monitored_channel ADD COLUMN stat_from_at INTEGER NOT NULL DEFAULT 0",
+        (),
+    )
+    .await?;
+    conn.execute(
+        "UPDATE monitored_channel
+            SET stat_from_at = COALESCE(
+                  (SELECT MAX(COALESCE(m.msg_date, m.created_at)) FROM media_message m
+                    WHERE m.channel_id = monitored_channel.channel_id), 0)",
+        (),
+    )
+    .await?;
+    Ok(true)
+}
+
 /// 迁移：为 `transcode_job` 补合集打包字段（BUG-851：kind / item_ids / slice / compress）。
 ///
 /// 用 PRAGMA table_info 探测列存在后再 ALTER（SQLite ADD COLUMN 无 IF NOT EXISTS）；
@@ -1340,7 +1393,11 @@ impl Store {
                 ingest_target INTEGER NOT NULL DEFAULT 0,
                 -- 暂停监控（BUG-1251 ③）：0 = 正常同步；1 = 保留订阅但退出同步集。
                 -- 老库没有这列，由 migrate_monitored_channel_paused 幂等补上。
-                paused INTEGER NOT NULL DEFAULT 0
+                paused INTEGER NOT NULL DEFAULT 0,
+                -- 统计起点（BUG-1292）：0 = 不限；非 0 = 该频道「重新统计」时刻
+                -- （unix 秒，取库内最大 COALESCE(msg_date, created_at)）。
+                -- 老库没有这列，由 migrate_monitored_channel_stat_origin 幂等补上。
+                stat_from_at INTEGER NOT NULL DEFAULT 0
             );
             -- 文字筛选规则（每条 = 一条虚拟监控，用户 2026-10-19 裁定）。
             CREATE TABLE IF NOT EXISTS monitor_filter (
@@ -1497,6 +1554,9 @@ impl Store {
         migrate_monitored_channel_ingest_target(&conn).await?;
         // BUG-1251 ③：旧库幂等补 paused 列；存量一律正常监控（0）。
         migrate_monitored_channel_paused(&conn).await?;
+        // BUG-1292：旧库幂等补「统计起点」列；存量起点初始化到库内最新一条
+        // （升级后徽标从 0 起算，不再背着累计 4 万余的欠账）。
+        migrate_monitored_channel_stat_origin(&conn).await?;
         // BUG-851：合集打包（模式 B 流畅度轴）需在 `transcode_job` 上挂 kind / item_ids /
         // slice / compress 四列。PRAGMA 探测后 ALTER，避免旧库二次启动 ALTER 报错。
         migrate_transcode_job_collection(&conn).await?;
@@ -1743,7 +1803,11 @@ impl Store {
                 "SELECT c.channel_id, c.title, c.username, c.added_at,
                         (SELECT COUNT(*) FROM media_message m
                           WHERE m.channel_id = c.channel_id
-                            AND m.message_id > c.last_read_message_id),
+                            AND m.message_id > c.last_read_message_id
+                            /* BUG-1292：统计起点窗口。起点之后才算「新活动」，
+                               历史欠账在「重新统计」时一次性销掉。 */
+                            AND (c.stat_from_at = 0
+                                 OR COALESCE(m.msg_date, m.created_at) > c.stat_from_at)),
                         /* BUG-388: COALESCE 必须包住整个标量子查询 —— 空集（该频道还没有
                            sync_cursor 行）的标量子查询返回 NULL，内层 COALESCE
                            包不住「没有行」，r.get::<i64> 读 NULL 即 Null value。 */
@@ -1758,7 +1822,8 @@ impl Store {
                         COALESCE((SELECT MIN(COALESCE(m.msg_date, m.created_at)) FROM media_message m
                           WHERE m.channel_id = c.channel_id), 0),
                         c.ingest_target,
-                        c.paused
+                        c.paused,
+                        c.stat_from_at
                  FROM monitored_channel c ORDER BY c.added_at",
             )
             .await?;
@@ -1777,6 +1842,7 @@ impl Store {
                 oldest_message_date: r.get(8)?,
                 ingest_target: r.get(9)?,
                 paused: r.get::<i64>(10)? != 0,
+                stat_from_at: r.get(11)?,
             });
         }
         Ok(out)
@@ -1789,7 +1855,10 @@ impl Store {
                 "SELECT c.channel_id, c.title, c.username, c.added_at,
                         (SELECT COUNT(*) FROM media_message m
                           WHERE m.channel_id = c.channel_id
-                            AND m.message_id > c.last_read_message_id),
+                            AND m.message_id > c.last_read_message_id
+                            /* BUG-1292：统计起点窗口（同 list_channels）。 */
+                            AND (c.stat_from_at = 0
+                                 OR COALESCE(m.msg_date, m.created_at) > c.stat_from_at)),
                         /* BUG-388: COALESCE 必须包住整个标量子查询 —— 空集（该频道还没有
                            sync_cursor 行）的标量子查询返回 NULL，内层 COALESCE
                            包不住「没有行」，r.get::<i64> 读 NULL 即 Null value。 */
@@ -1803,7 +1872,8 @@ impl Store {
                         COALESCE((SELECT MIN(COALESCE(m.msg_date, m.created_at)) FROM media_message m
                           WHERE m.channel_id = c.channel_id), 0),
                         c.ingest_target,
-                        c.paused
+                        c.paused,
+                        c.stat_from_at
                  FROM monitored_channel c WHERE c.channel_id = ?1",
                 params![channel_id],
             )
@@ -1821,6 +1891,7 @@ impl Store {
                 oldest_message_date: r.get(8)?,
                 ingest_target: r.get(9)?,
                 paused: r.get::<i64>(10)? != 0,
+                stat_from_at: r.get(11)?,
             })),
             None => Ok(None),
         }
@@ -1843,6 +1914,33 @@ impl Store {
             )
             .await?;
         Ok(())
+    }
+
+    /// 「重新统计」= 把**全部**监控频道的统计起点推到各自库内最新一条消息的日期，
+    /// 未读计数随窗口收窄归零（BUG-1292，用户 2026-12-07 裁定 A）。
+    ///
+    /// 与 `mark_channel_read` 的分工：那个是「我点开看过这个频道了」（每频道、按
+    /// `message_id` 游标、随点随清）；这个是「把历史欠账一次性销掉，从现在起重新数」
+    /// （全量、按日期窗口、显式动作）。两者取交，互不替代。
+    ///
+    /// 起点只进不退（`MAX(stat_from_at, …)`）：消息被清理（行删除）后
+    /// `MAX(COALESCE(msg_date, created_at))` 会变小，直接赋值等于把已经销掉的欠账
+    /// 重新算回来 —— 与 `mark_channel_read` 的 `MAX(..., last_read_message_id)` 同坑同解。
+    ///
+    /// 返回被重置的频道行数（0 = 当前没有监控频道）。
+    pub async fn reset_channel_stat_origin(&self) -> libsql::Result<u64> {
+        let n = self
+            .conn
+            .execute(
+                "UPDATE monitored_channel
+                    SET stat_from_at = MAX(stat_from_at, COALESCE(
+                          (SELECT MAX(COALESCE(m.msg_date, m.created_at))
+                             FROM media_message m
+                            WHERE m.channel_id = monitored_channel.channel_id), 0))",
+                (),
+            )
+            .await?;
+        Ok(n)
     }
 
     /// 移除监控频道（保留已入库消息，用户仍可下载/播放）。
@@ -6112,6 +6210,66 @@ mod tests {
             s.get_channel(1).await.unwrap().unwrap().new_count,
             1,
             "点开之后再到的新消息才是「自上次点开以来新增」"
+        );
+    }
+
+    /// BUG-1292：统计起点窗口 —— 重置后历史欠账一次性归零，之后只数起点后的新消息。
+    ///
+    /// 这条判据同时证伪三种假实现：
+    /// - 「重置只清 UI 不动库」⇒ 第二步 `stat_from_at` 仍是 0、第三步计数还是 3；
+    /// - 「起点用墙钟 `now()`」⇒ 造的是过去日期（1000-1002），`now()` 起点会把
+    ///   第三步的新消息也挡在窗口外（得 0），而这里要求得 1；
+    /// - 「起点直接赋值」⇒ 本用例第四步验证只进不退（见下方 900 那条）。
+    #[tokio::test]
+    async fn bug1292_stat_origin_resets_accumulated_count() {
+        let s = store("bug1292_stat_origin").await;
+        s.add_channel(7, "Ch", None).await.unwrap();
+        for (id, date) in [(10_i64, 1000_i64), (11, 1001), (12, 1002)] {
+            s.upsert_message(7, id, Some("x"), None, None, None, Some(date), None, None, None)
+                .await
+                .unwrap();
+        }
+        let before = s.get_channel(7).await.unwrap().unwrap();
+        assert_eq!(before.new_count, 3, "新入库的消息在重置前都算「新活动」");
+        assert_eq!(before.stat_from_at, 0, "新库起点默认 0 = 不限（等价升级前口径）");
+
+        let hit = s.reset_channel_stat_origin().await.unwrap();
+        assert_eq!(hit, 1, "重置必须真的命中监控行，不能只改前端状态");
+
+        let after = s.get_channel(7).await.unwrap().unwrap();
+        assert_eq!(
+            after.stat_from_at, 1002,
+            "起点 = 该频道库内最新一条消息日期，不是墙钟 now()"
+        );
+        assert_eq!(after.new_count, 0, "重置后历史欠账必须一次性归零");
+
+        s.upsert_message(7, 13, Some("y"), None, None, None, Some(2000), None, None, None)
+            .await
+            .unwrap();
+        assert_eq!(
+            s.get_channel(7).await.unwrap().unwrap().new_count,
+            1,
+            "只有起点之后到达的消息才算「重新统计」窗口内的新活动"
+        );
+
+        // 起点只进不退：消息被清理（行删除）后 MAX() 变小，直接赋值会把已销账的
+        // 欠账算回来。第二次重置把起点推到 2000，再删掉那条消息后重置，
+        // 起点必须仍停在 2000（而不是退回 1002）。
+        s.reset_channel_stat_origin().await.unwrap();
+        assert_eq!(
+            s.get_channel(7).await.unwrap().unwrap().stat_from_at,
+            2000,
+            "再次重置应把起点推到库内最新一条（2000）"
+        );
+        s.conn
+            .execute("DELETE FROM media_message WHERE channel_id = 7 AND message_id = 13", ())
+            .await
+            .unwrap();
+        s.reset_channel_stat_origin().await.unwrap();
+        assert_eq!(
+            s.get_channel(7).await.unwrap().unwrap().stat_from_at,
+            2000,
+            "起点只进不退 —— 消息被清理不得把统计起点往回倒"
         );
     }
 

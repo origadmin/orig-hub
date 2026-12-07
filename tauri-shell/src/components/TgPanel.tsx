@@ -66,6 +66,7 @@ import {
   cancelCacheTask,
   setTgMonitorIngestTarget,
   setTgMonitorPaused,
+  resetTgMonitorStat,
 } from '../api/tg'
 import type { TgLinkPreview } from '../api/tg'
 import type {
@@ -373,6 +374,11 @@ interface MiddleChannel {
   pinned?: boolean
   /** 仅监控行有值：自上次点开以来新增条数（未读徽标） */
   newCount?: number
+  /**
+   * 仅监控行有值：统计起点（unix 秒，0/缺省 = 不限）—— BUG-1292。
+   * 徽标文案据此说清「自 X 起」，而不是含糊的「新增 N 条」。
+   */
+  statFromAt?: number
   /** 仅监控行有值：回溯目标日期（unix 秒，0/缺省 = 没有待回溯） */
   backfillUntil?: number
   /**
@@ -676,6 +682,8 @@ export function TgPanel(
   const [monitoredList, setMonitoredList] = useState<TgMonitoredChannel[]>(() => lastKnownMonitored)
   /** 监控列表折叠状态（默认展开） */
   const [monitorOpen, setMonitorOpen] = useState(true)
+  /** 「重新统计」请求在途（BUG-1292）：防连点，也让按钮在无监控时禁用。 */
+  const [statResetBusy, setStatResetBusy] = useState(false)
   /**
    * 详情栏监控下拉的写请求在飞（BUG-543）。
    *
@@ -1266,6 +1274,7 @@ export function TgPanel(
         title: m.title,
         username: m.username,
         newCount: m.newCount,
+        statFromAt: m.statFromAt,
         backfillUntil: m.backfillUntil,
         backfillBeforeId: m.backfillBeforeId,
         lastMessageId: m.lastMessageId,
@@ -2113,6 +2122,26 @@ export function TgPanel(
       await refreshMonitored()
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e))
+    }
+  }
+
+  /**
+   * 「从此重新统计」（BUG-1292，用户 2026-12-07 裁定 A）。
+   *
+   * 与点开归零的分工：点开是「我看过这个频道了」（每频道、随点随清）；这里是
+   * 「把历史欠账一次性销掉，从现在起重新数」（全量、显式动作）。后端把各频道
+   * 统计起点推到库内最新一条消息日期，写完回拉真值 —— 不在前端自己算一个起点，
+   * 否则「界面显示已归零、库里还记着 4 万」的分叉会重现。
+   */
+  const resetStatOrigin = async () => {
+    setStatResetBusy(true)
+    try {
+      await resetTgMonitorStat()
+      await refreshMonitored()
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e))
+    } finally {
+      setStatResetBusy(false)
     }
   }
 
@@ -3012,6 +3041,26 @@ export function TgPanel(
               <h3 className="min-w-0 flex-1 truncate text-[13px] font-semibold text-fg-strong">
                 {t('tg.navMonitor')}
               </h3>
+              {/*
+               * BUG-1292（用户 2026-12-07 裁定 A「手动从此重新统计」）：
+               * +N 原来只有「点开归零」一个复位动作，长期不点开就单调累计到 4 万余，
+               * 只能靠显示封顶 `9999+` 掩盖。这颗按钮是**显式**的销账动作：
+               * 把各频道统计起点推到库内最新一条消息，历史欠账一次性清掉。
+               * 放在节头而不是行内：行内已有暂停/回溯/开关三个动作，第 4 个图标
+               * 会挤压频道标题（BUG-765 前科）；单频道噪声由点开归零覆盖。
+               */}
+              <Button
+                variant="ghost"
+                size="xs"
+                data-testid="tg-monitor-stat-reset"
+                onClick={() => void resetStatOrigin()}
+                disabled={statResetBusy || monitoredList.length === 0}
+                title={t('tg.statResetHint')}
+                aria-label={t('tg.statResetHint')}
+                className="text-[12px]"
+              >
+                {t('tg.statReset')}
+              </Button>
               <Button
                 variant="secondary"
                 size="xs"
@@ -3080,7 +3129,18 @@ export function TgPanel(
                             <span
                               data-testid="tg-monitor-new-badge"
                               data-count={ch.newCount}
-                              title={t('tg.monitorNewHint', { n: ch.newCount })}
+                              /* BUG-1292：把「统计起点」也挂出来 —— 只说「+N」
+                                 用户无法判断这是「今天的」还是「半年的欠账」。
+                                 `data-since` 同时是判据读槽位属性的落点。 */
+                              data-since={ch.statFromAt ?? 0}
+                              title={
+                                (ch.statFromAt ?? 0) > 0
+                                  ? t('tg.monitorNewHintSince', {
+                                      n: ch.newCount,
+                                      date: fmtDateOnly(ch.statFromAt ?? 0),
+                                    })
+                                  : t('tg.monitorNewHint', { n: ch.newCount })
+                              }
                               className="shrink-0 rounded-md border border-accent/40 bg-accent/10 px-1.5 py-0.5 text-[12px] font-semibold tabular-nums text-accent"
                             >
                               {/* 2026-12-03：newCount 累计至 4 万余，徽标宽度随位数增长会

@@ -5258,6 +5258,27 @@ pub async fn mark_monitor_channel_read(
     Ok(Json(json!({"ok": true})))
 }
 
+/// POST /api/tg/monitor/stat-reset — 「从此重新统计」：全部监控频道统计起点推到最新。
+///
+/// BUG-1292（用户 2026-12-07 裁定 A）：`newCount` 原来只有「点开归零」一个复位动作，
+/// 长期不点开就单调累计（实测 4 万余），界面只能靠显示封顶 `9999+` 掩盖。
+/// 本端点给一个**显式**动作：把各频道起点设到该频道库内最新一条消息的日期，
+/// 历史欠账一次性销掉，之后只反映真正的新活动。
+///
+/// 与 `POST /channels/:id/read` 分开：那个是「我看过这个频道了」（每频道、随点随清），
+/// 这个是「从现在起重新数」（全量、显式）。两者取交，互不替代。
+pub async fn reset_monitor_stat_origin(
+    State(st): State<Arc<AppState>>,
+) -> Result<impl IntoResponse, ApiError> {
+    let channels = st
+        .store
+        .reset_channel_stat_origin()
+        .await
+        .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()))?;
+    st.push_log(format!("/monitor stat-reset channels={channels}"));
+    Ok(Json(json!({ "ok": true, "channels": channels })))
+}
+
 #[derive(Deserialize)]
 pub struct AddMonitorFilterReq {
     /// 显示名（= 这条虚拟监控的名字）；缺省用关键词本身。

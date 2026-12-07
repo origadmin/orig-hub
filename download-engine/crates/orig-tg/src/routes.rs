@@ -113,6 +113,11 @@ pub fn router(state: Arc<AppState>) -> axum::Router {
             "/api/tg/monitor/channels/:id/pause",
             axum::routing::post(orig_media::routes::set_monitor_paused),
         )
+        // BUG-1292：全量「从此重新统计」= 各频道统计起点推到库内最新，历史欠账销账。
+        .route(
+            "/api/tg/monitor/stat-reset",
+            axum::routing::post(orig_media::routes::reset_monitor_stat_origin),
+        )
         // 文字筛选规则（每条 = 一条虚拟监控，用户 2026-10-19 裁定）。
         .route(
             "/api/tg/monitor/filters",

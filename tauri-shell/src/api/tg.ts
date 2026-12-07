@@ -297,6 +297,20 @@ export function markTgChannelRead(channelId: number | string): Promise<{ ok: boo
 }
 
 /**
+ * POST /api/tg/monitor/stat-reset — 「从此重新统计」（BUG-1292）。
+ *
+ * `newCount` 原来只有「点开归零」一个复位动作，频道长期不点开就单调累计
+ * （实测 4 万余），界面只能靠显示封顶 `9999+` 掩盖。本端点把**全部**监控频道的
+ * 统计起点推到各自库内最新一条消息的日期，历史欠账一次性销掉。
+ *
+ * 与 `markTgChannelRead` 分开：那个是「我看过这个频道了」（每频道、随点随清），
+ * 这个是「从现在起重新数」（全量、显式）。两者取交，互不替代。
+ */
+export function resetTgMonitorStat(): Promise<{ ok: boolean; channels: number }> {
+  return request('/api/tg/monitor/stat-reset', { method: 'POST' })
+}
+
+/**
  * POST /api/tg/monitor/backfill — 开始（或改期）某监控频道的历史回溯。
  *
  * 只登记目标 + 服务端立刻翻一页；剩下的由后台 tick 慢慢翻（每轮一页）。
