@@ -236,6 +236,20 @@ ON 61 帧 / p99 666.7ms / longtask 1。定位为叠层 `bg-black/80` 半透明 +
 | N3 | 选择题用户确认「切视频仍有残留声音，调试面板持续卡顿，前2条确定，后2条不确定，可能有」 | 收敛为真栈两条确定项：半透明叠层逐帧合成、PiP 绑定旧槽；「起播慢/解码黑屏」本轮不纳入 |
 | N4 | 真栈取证 ON/OFF 帧数与 long task 对比 | 定位持续卡顿为叠层合成成本（非 trace 热路径、非 probe 请求）；落点 `VideoPlayer.tsx` 叠层 className + `verify_bug1277` S7/T4 |
 | N5 | 真栈取证普通切换空闲槽已正确静音 | 推翻「空闲槽漏 pause」的初判，残留改为 PiP 换槽路径；落点换槽 effect + `verify_bug1278` S5/T4 |
+| N6 | 用户裁定 A/B 绝对关联、不接受删槽退预载 | 根因从「多槽设计」收敛为「槽位归属异步追认 + fallback 'a' 的竞态」；改渲染期同步派生，落点 `VideoPlayer.slotPlanRef` + `verify_bug1295` |
+
+### 6.6 A/B 槽位绝对关联：切集不留旧集中间帧（BUG-1295，2026-12-07 用户裁定）
+
+**用户裁定（基础逻辑，不可协商）**：A/B 双槽与当前集**绝对关联** —— 点击第 N 集就加载第 N 集、预载第 N+1 集；不存在「点击 3 却加载 2」。跳点（如在 1、2 之后直接点 5）允许加载延迟：加载 5、预载 6。**不接受删除双槽回退预载**的方案。
+
+**根因**：旧实现 `activeSlot = slots.x === slotTarget ? ... : 'a'` 是渲染期字符串反查 + fallback `'a'`，`slots` 却在 effect 里异步追认。点击下一集那一帧 `props.src` 已变、`slots` 还是旧的，反查落空 ⇒ fallback 到旧集所在槽，该帧活动槽仍指向旧集。高频采样实证（点击第 3 集 2279）：修复前点击后 1–2 帧活动槽仍是第 1 集 3891（约 50–170ms），Webview2 解码慢时窗口更长，用户体感「点了第二集、第一集还在后台播」。
+
+**契约**：
+1. 槽位归属在**渲染期同步派生**（`slotPlanRef` 以 `slotTarget + nextPreloadSrc` 为计划键），不允许活动槽指向旧源的中间帧。
+2. 目标命中已有槽 ⇒ 翻到该槽**热接管**（保留 `readyState`，沿用预载）；未命中 ⇒ 翻到当前活动槽的**对面槽**，旧活动槽立即降级为空闲并 `pause()+muted`。
+3. `activeSlot` 只读派生结果，**禁止**字符串反查 + fallback。
+4. 任何时刻：活动槽 = 当前集，空闲槽 = 严格下一集（A/B 绝对关联）；跳点延迟允许，但目标一旦命中，活动槽恒为目标。
+5. 空闲槽 `pause()+muted` 不回退（BUG-1278）；PiP 换槽归位不回退。
 
 ## 7. 验收判据
 
@@ -243,6 +257,7 @@ ON 61 帧 / p99 666.7ms / longtask 1。定位为叠层 `bg-black/80` 半透明 +
 - **调试叠层零逐帧合成**（BUG-1277 NG）：`verify_bug1277_trace_hotpath.cjs --teeth` 常态 S1–S7 + T1–T4 全绿；S7 断言 `player-debug-overlay` 段内 `bg-black` 不透明且无 `shadow-xl`，装回 `bg-black/80 + shadow-xl` 必红。真栈 `verify_bug1277_debug_panel_live.cjs --live` 4/4：叠层常驻挂载、`bg=rgb(0,0,0)` 无阴影无模糊、播放器存活、无面板逻辑错误。
 - **★ 帧率不作硬判据（2026-12-04 方法论教训，写进来防复发）**：`headless:false` 自动化窗口失焦时 Chromium 节流/暂停 rAF，帧间隔出现 7–11s gap（远超测量窗口）；同期 CPU profile 主线程采样绝大多数在 `(idle)`，无 JS 同步热点。交替测量 ON-2 稳态帧率与 OFF 同量级（125 vs 241 帧）。曾据此误判「持续卡顿未修」，实为窗口焦点状态不是产品代码。以后播放器卡顿判据一律：根因用静态 teeth 锁死（trace 热路径 / 叠层合成），真栈只判可确定事实（叠层样式 / 播放器存活 / 无异常），**禁止**用自动化窗口的 rAF 帧率当代码质量硬判据。
 - **A/B 换槽 PiP 归位**（BUG-1278 NG）：`verify_bug1278_player_idle_slot.cjs --teeth` 常态 S1–S5 + T1–T4 全绿；S5 断言换槽 effect 含 `pictureInPictureElement` 判定与 `exitPictureInPicture`，删掉必红。`--live` 断言同一时刻最多 1 个 `<video>` 未暂停、无非活动槽「未静音仍在播」。
+- **A/B 槽位绝对关联**（BUG-1295）：`verify_bug1295_slot_switch_race.cjs` 静态 S1–S5（渲染期 slotPlan 双条件派生 / activeSlot 只读计划 / 旧异步 effect 已移除 / 未命中翻对面槽 / 空闲槽 pause+muted 不回退）+ 牙齿 T1–T3（activeSlot 改回字符串反查、删 slotPlanRef、删 idle pause 必红）。真栈 `--live` 高频采样点击第 3 集后 600ms：R0 活动槽命中目标、R1 点击后零「旧集占活动槽」帧、R2 目标起播后活动槽恒为目标且仅一个在播。修复版 5/5 + 8/8 + 8/8；装回旧实现 S2/S3 与 R1 必红（已反向证伪）。
 - **播放期零 ffmpeg**：解不动样本 / 倍速 / 悬停进度条 / 深位拖动四场景全过程 `ffmpeg.exe` 恒 0，`/api/media/transcode/active.count` 恒 0；手动生成副本期间允许转码，回放仍 0。反向装回自动 compatSrc 必须判红（BUG-1044 A）。
 - **反向证伪**（必须 FAIL+exit1）：① 装回「在线流也用 12s 一律判死」⇒ 远程首字节慢的用例被判 unsupported；② 装回 `tg.decodeUnsupported` 旧文案（含 HEVC/H.265）⇒ 归因检查判红。脚本 `tauri-shell/verify/accept_online_zero_frame_bug951.cjs --teeth`（从源码副本剥掉三处补丁重新编译成旧模块，并剥掉产品侧接线）。**实测：常态 17/17 exit 0；teeth 11 红（P2/P3/P7/S1–S6/S8/S10）exit 1**。
 - **回归**：BUG-224 的 6 条判据（`verify_bug_224_decode_verdict.cjs`）全部仍通过；真 `MEDIA_ERR_SRC_NOT_SUPPORTED` 仍立即判死；本地文件零帧预算仍为 12000ms。
@@ -268,3 +283,4 @@ ON 61 帧 / p99 666.7ms / longtask 1。定位为叠层 `bg-black/80` 半透明 +
 | 2026-11-27 | 用户定位功能范围（媒体库详情 + 从视频生成所有浏览图），补完整模块规格 `feature-preview-frames.md`；§6.4 收敛为需求簇索引 | 用户「首先是功能位置,我定位是在媒体库或者媒体库详情...评估并补充完整功能,模块和设计,然后修复添加这个问题」；BUG-1201 |
 | 2026-12-04 | BUG-1277 NG：trace 热路径 O(1) 只解决点击卡顿；真栈定位持续卡顿为叠层 `bg-black/80 + shadow-xl` 逐帧合成，改不透明去阴影；§6.5 / §7 / 台账 N1/N2/N3/N4 | 用户「调试面板持续卡顿」确认；真栈 ON 61 帧 p99 666ms vs OFF 481 帧 p99 50ms；`verify_bug1277` S7/T4 |
 | 2026-12-04 | BUG-1278 NG：普通空闲槽已静音，推翻初判；残留来自 PiP 绑定旧 A/B 槽，换槽时若 PiP 不在新活动元素则退出；§6.5 / §7 / 台账 N5 | 用户「切视频仍有残留声音」确认；`verify_bug1278` S5/T4 |
+| 2026-12-07 | BUG-1295：用户裁定 A/B 绝对关联、保留预载；根因是槽位归属用渲染期字符串反查 + fallback 'a'、effect 异步追认，点击下一集那一帧活动槽仍指向旧集。改渲染期同步派生 slotPlan，删旧异步 effect；§6.6 / §7 / 台账 N6 | 用户「点了第二集第一集还在后台播」「点击3加载4，不存在点击3加载2」；`verify_bug1295` 5/5+8/8+8/8，反向证伪 R1 红 |

@@ -1896,7 +1896,47 @@ export function VideoPlayer({
   if (pendingSlotSrcRef.current === activeSrc) pendingSlotSrcRef.current = null
   // 中间帧目标已变、activeSrc 尚未追上时仍必须用新目标，否则槽位被改回去。
   const slotTarget = pendingSlotSrcRef.current ?? activeSrc
-  const activeSlot: 'a' | 'b' = slots.a === slotTarget ? 'a' : slots.b === slotTarget ? 'b' : 'a'
+  /*
+   * BUG-SWITCH（用户 2026-12-07「点击第二集第一集仍在后台播」）：
+   * 旧实现用 `slots.x === slotTarget` 字符串反查活动槽，且带 `fallback 'a'`。
+   * 点击下一集的那一帧，props.src 已变成新集，但 slots 还是上一帧的
+   * {a:旧集, b:旧预载}；slotTarget 不命中任何槽 ⇒ fallback 到 'a'（旧集所在槽），
+   * 于是这一帧活动槽仍指向旧集并 autoPlay=true —— 实测高频采样抓到点击第 3 集后
+   * 前 ~170ms 活动槽仍在播第 1 集（paused=false），WebView2 解码慢时窗口更长，
+   * 用户体感就是「点了第二集，第一集还在后台播」。
+   *
+   * 修法：把槽位归属做成**渲染期同步派生**——目标变化时立即重算 slots 与活动槽，
+   * 让活动槽在目标变化那一帧就承载新目标 src，不允许「活动槽=旧源」的中间帧存在。
+   * 这是 React 官方的 render-phase state 调整模式（同组件、有条件终止），
+   * 不需要等 effect 追认。空闲槽仍按 preloadSrc 预热，A/B 绝对关联不变。
+   */
+  const nextPreloadSrc =
+    !onlineStream && !copyUnavailable && !copyPending && preloadSrc && preloadSrc !== slotTarget
+      ? preloadSrc
+      : null
+  const slotPlanRef = useRef<{
+    target: string
+    preload: string | null
+    active: 'a' | 'b'
+    slots: { a: string | null; b: string | null }
+  } | null>(null)
+  if (!slotPlanRef.current || slotPlanRef.current.target !== slotTarget ||
+      slotPlanRef.current.preload !== nextPreloadSrc) {
+    const prev = slots
+    const prevActive: 'a' | 'b' = slotPlanRef.current?.active ?? 'a'
+    // 命中已有槽则翻到那一槽（热接管，保留 readyState）；否则翻到当前活动槽的**对面**槽，
+    // 让它这一帧就承载 slotTarget —— 旧活动槽立刻降级为空闲并被 attachIdleVideo pause+muted，
+    // 杜绝「活动槽=旧源」的中间帧。A/B 绝对关联：活动=当前集，空闲=严格下一集。
+    const hit: 'a' | 'b' | null =
+      prev.a === slotTarget ? 'a' : prev.b === slotTarget ? 'b' : null
+    const nextActive: 'a' | 'b' = hit ?? (prevActive === 'a' ? 'b' : 'a')
+    const idle = nextActive === 'a' ? 'b' : 'a'
+    const next = { ...prev, [nextActive]: slotTarget, [idle]: nextPreloadSrc }
+    slotPlanRef.current = { target: slotTarget, preload: nextPreloadSrc, active: nextActive, slots: next }
+    // render-phase adjust：同步写回，React 用新值重跑本次渲染，不产生旧源中间帧。
+    if (next.a !== prev.a || next.b !== prev.b) setSlots(next)
+  }
+  const activeSlot: 'a' | 'b' = slotPlanRef.current.active
   const attachActiveVideo = useCallback((el: HTMLVideoElement | null) => {
     if (el) videoRef.current = el
   }, [])
@@ -1914,18 +1954,11 @@ export function VideoPlayer({
     el.muted = true
     if (!el.paused) el.pause()
   }, [])
-  useEffect(() => {
-    setSlots((prev) => {
-      const idle = activeSlot === 'a' ? 'b' : 'a'
-      /* BUG-1207：在线流禁用空闲槽预热——A/B 双槽同时预载两路远程字节，切换时
-         WebView2 不释放旧解码器，堆翻倍并最终 Out of Memory。本地/TG 缓存仍保留预热。 */
-      const nextPreload = !onlineStream && !copyUnavailable && !copyPending && preloadSrc && preloadSrc !== slotTarget
-        ? preloadSrc
-        : null
-      if (prev[activeSlot] === slotTarget && prev[idle] === nextPreload) return prev
-      return { ...prev, [activeSlot]: slotTarget, [idle]: nextPreload }
-    })
-  }, [slotTarget, preloadSrc, activeSlot, copyUnavailable, copyPending, onlineStream])
+  /*
+   * BUG-SWITCH：旧的异步 setSlots effect 已移除 —— 它的职责（含在线流禁预热、
+   * copy 门控清槽）全部上移到上面的渲染期 slotPlan 派生。保留 effect 里的
+   * setSlots 异步追认会让「活动槽=旧源」的中间帧重现，正是后台留声的根因。
+   */
   // BUG-656 / BUG-1048：换源只在**冷源**上回到「从未起播」。接管已缓冲的预热槽时
   // readyState>=2，canplay 早已发生；旧实现无条件 setHasStarted(false) ⇒ 每次换段
   // 都闪一次 player-buffering，正是用户看到的读取进度圈。热槽继承起播态。
