@@ -3506,7 +3506,7 @@ export function TgPanel(
          * （BUG-330 第三次复报：监听链状态条与 ①②③ 漏斗编号为无授权元素，已撤——
          *  元素授权台账见 BUG-330 复报记录；常量计数仍与 API 真值同源。）
          */}
-        <div className="min-h-0 flex-1 overflow-y-auto">
+        <div className="flex min-h-0 flex-1 flex-col">
           {/* ===== ① 收集规则 · 我要监听的关键词（默认展开） ===== */}
           <section id="tg-section-filter" className="flex min-h-0 flex-1 flex-col border-b border-border-subtle/60">
             <div className="flex items-center gap-1.5 px-3 py-1.5">

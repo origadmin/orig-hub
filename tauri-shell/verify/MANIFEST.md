@@ -545,6 +545,7 @@
 | verify_bug1256_live_overlap.cjs | shell/tg（BUG-1256 复报后改几何隔离：真栈 CDP 点开→已读徽标出现→active/常态/hover 各态断言徽标与动作层**矩形永不相交**，不依赖 WebView2 的 CSS `:hover` 时序；三颗按钮 28px 保留；常态 11/11） | S2 |
 
 | verify_bug1284_hit_card_outline.cjs | shell/tg（BUG-1284 命中卡唯一外框：S1 列表 `space-y-1` 4px 间距；S2 单元外壳无 `ring`；S3 新命中底纹只在 `bg-accent/5` / `bg-amber-500/5` 一个槽位；S4 `data-new-hit` / `data-new-since-visit` 机器可读属性保留；S5 内层 `tgCardShell()` 仍提供唯一 `border`；S6 外壳不随命中新旧换色。牙齿 T1–T3 装回无间距/ring/去底纹各自必红 exit 1，常态 9/9） | S2 |
+| verify_bug1285_sticky_filter_section.cjs | shell/tg（BUG-1285 收集规则节头/底栏固定：S1 左栏外层无 `overflow-y-auto`；S2 外层为 flex 列容器；S3 规则节 `border-b` 仍在；S4 `#tg-filter-list-body` 仍是唯一内层滚动体；S5 订阅节 `shrink-0` 恒在底部。牙齿 T1–T2 装回外层滚动/去内层滚动各自必红 exit 1，常态 7/7） | S2 |
 
 ## 随 BUG-866 A 案下线（2026-11-10，不得再作门禁）
 
