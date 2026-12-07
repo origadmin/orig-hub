@@ -547,6 +547,7 @@
 | verify_bug1284_hit_card_outline.cjs | shell/tg（BUG-1284 命中卡唯一外框：S1 列表 `space-y-1` 4px 间距；S2 单元外壳无 `ring`；S3 新命中底纹只在 `bg-accent/5` / `bg-amber-500/5` 一个槽位；S4 `data-new-hit` / `data-new-since-visit` 机器可读属性保留；S5 内层 `tgCardShell()` 仍提供唯一 `border`；S6 外壳不随命中新旧换色。牙齿 T1–T3 装回无间距/ring/去底纹各自必红 exit 1，常态 9/9） | S2 |
 | verify_bug1285_sticky_filter_section.cjs | shell/tg（BUG-1285 收集规则节头/底栏固定：S1 左栏外层无 `overflow-y-auto`；S2 外层为 flex 列容器；S3 规则节 `border-b` 仍在；S4 `#tg-filter-list-body` 仍是唯一内层滚动体；S5 订阅节 `shrink-0` 恒在底部。牙齿 T1–T2 装回外层滚动/去内层滚动各自必红 exit 1，常态 7/7） | S2 |
 | verify_bug1286_new_hits_sort.cjs | shell/tg（BUG-1286 收集规则进入时按 `newHits>0` 置顶：S1 挂载级 `ruleOrderRef` 快照；S2 快照只建一次；S3 排序键为新消息优先；S4 后续取序只读快照不每轮重排；S5 检索过滤沿用快照顺序；S6 点击已读只清 `newHits` 不重排。牙齿 T1–T3 去排序键/每轮重排/去快照取序各自必红 exit 1，常态 9/9） | S2 |
+| verify_bug1288_auto_numbering.cjs | shell/tg + standards（BUG-1288 自动计算第五模式：纯函数 `resolveAutoRule()` 覆盖 11-25 §4.3 七分支（B1 空季连续、B2 区间展开、B3 撞号追加、B3b 截图 EP10–EP110、B4 混合空槽、B5 全无号已有季、B6 全无号空季、B7 不连续歧义、forceAmbiguous）+ 静态 S1–S7（默认 auto、第五选项、规则名可见、歧义阻断、backend enum 映射、标准 D8 五模式）；牙齿 T1–T5 装回默认追加/删第五选项/隐藏推断/标准四选一/去掉区间短路各自必红 exit 1，常态 21/21） | S2 |
 
 ## 随 BUG-866 A 案下线（2026-11-10，不得再作门禁）
 

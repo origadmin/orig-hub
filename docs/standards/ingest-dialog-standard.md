@@ -306,11 +306,13 @@ D3 的「自动推断优先」依赖 `parseEpisodeRange()` 的硬编码正则。
 
 组预览（`TgFilterPanel`）与入库弹窗的 `rowSeeds`/`hintSlots` 必须从同一份原文 `caption/fileName` 派生 `hintSource`。`guessIngestTitle()` / `cleanTitle()` 的输出只用于**显示剧名**：`stripEpisodeMarkers()` 会剥掉 `EP16`，拿它再解析必然得到「标题无集号」。批量路径把 `hintSource` 经 `IngestGroupDesc.videos[].hintSource → FeedItem.episodeHintSource` 传进弹窗；单条/相册路径无 `episodeHintSource` 时回落到原始 `caption`。
 
-### D8 生效模式只有一个，自动推断只做推荐
+### D8 生效模式只有一个，自动计算是可见的第一模式（BUG-1288 修订）
 
-`numberingMode`（四选一）是唯一生效值；`inferredNumbering` 只负责在用户未手改时给出推荐值，目标季集号异步就绪后可更新推荐。禁止 `numberingExpanded ? numberingMode : inferredNumbering` 这类隐藏切换；标签必须区分「推荐」与「已选」，「需确认」必须带可执行下一步。目标季已有集号未加载完成时不得用 `epMaxInSeason=0` 静默推断并提交。
+`numberingMode` 五选一：`auto` / `append` / `byTitle` / `fromStart` / `custom`。用户 2026-12-07 选 A 落实 11-25 裁定：`auto` 是默认且**可见**的模式，`resolveAutoRule()` 按 `ingest-numbering-auto-evaluation-2026-11-25.md §4.3` 优先级链解析成一条严格规则，弹窗显示「自动计算·<规则名>」。禁止退回四选一 + 隐藏 `inferredNumbering` 的旧口径（BUG-1288 根因）；显式选择后自动规则不再覆盖用户值。
 
-反向判据：`verify_bug1219_ingest_numbering.cjs --teeth` 把清理标题推断、隐藏切换、无下一步的「需确认」或季号 0 兜底装回时，对应断言必须 FAIL 且 exit 1。
+歧义（提示不连续 / 上下文不足 / 判据 7）必须强制展开手动三选并阻断提交，禁止静默落号。`ambiguous` 的 `fromStart` 仅供预览，不进提交通道。目标季已有集号未加载完成时不得用 `epMaxInSeason=0` 静默推断并提交。
+
+反向判据：`verify_bug1219_ingest_numbering.cjs --teeth` 继续守卫单一真源；`verify_bug1288_auto_numbering.cjs` 把四选一、隐藏推断、默认追加、提示与生效规则相反装回时，对应断言必须 FAIL 且 exit 1。
 
 ## 讨论节点台账
 

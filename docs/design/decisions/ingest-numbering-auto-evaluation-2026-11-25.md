@@ -5,7 +5,7 @@ module: engine+shell
 date: 2026-11-25
 decided-by: 用户（2026-11-25「除了『按标题集号』,应该有一个自动计算选项…选了追加等等就应该使用严格规则,不应该既要又要…后续就是自动功能,评估下当前的内容,列出可能性文档分支,给出匹配方案」）
 decided-at: 2026-11-25
-landed-in: 评估/裁定档（本轮只出规则与分支方案，不改产品代码；实现按 §7 任务表另批）
+landed-in: 评估/裁定档 + 2026-12-07 BUG-1288 用户选 A 后 T1–T5 落地（实现见 §9）
 superseded-by: —
 scope: 缓存入库编号口径：A/B 二选一的撤销、四种显式模式的严格语义、新增「自动计算」的优先级链、内容形态→规则匹配分支
 enforced-by: 后续改 `ingestLanding.ts` / `TgPanel.tsx` 编号与落位读数前，先对齐 §4 严格规则与 §5 分支表；同一弹窗不得再出现三套 EP
@@ -143,3 +143,17 @@ ref: docs/design/decisions/ingest-decision-tree-current-2026-11-21.md；docs/des
 4. 自动模式在 B6 歧义场景静默落号 ⇒ 判红。
 5. 仅文档本轮不改产品代码；实现前先把本档 §4/§5 落到 `ingest-dialog-standard.md`。
 6. 手改 EP 后上下移再触发编号重算，出现撞号或手改标记错位 ⇒ 判红（BUG-1180 R2/R3）。
+
+## 9. T1–T5 落地留痕（2026-12-07，BUG-1288 用户选 A）
+
+| 任务 | 落地 |
+|---|---|
+| T1 | `IngestNumberingMode` 增加 `'auto'`；`TgPanel.tsx` 编号区五选一并默认 `auto`；`data-testid="tg-filter-cache-num-auto"` |
+| T2 | `ingestLanding.ts::resolveAutoRule()` 实现 §4.3 七分支；`buildLandingRows()` 先解析 auto 再算落位 |
+| T3 | 四种显式模式保持严格语义；`auto` 解析成具体规则后整批只用一条；提示文案与生效规则同源 |
+| T4 | 行徽标 / 顶部读数 / 提交 wire 全部读 `landingRows`；弹窗标签显示「自动计算·<规则名>」 |
+| T5 | `verify_bug1288_auto_numbering.cjs` 覆盖七分支 + 反面证伪；`ingest-dialog-standard.md §7 D8` 已改为五模式口径 |
+
+`docs/standards/ingest-dialog-standard.md §7 D8` 的旧「四选一 + 隐藏推断」口径本轮按本档 §3/§4.3 修订，不再是独立裁定；本档保持 `decided`。
+
+判据 B3b 按 `collectHintSlots()` 的真实语义输入：截图标题 EP10–EP110 展开为 10..110 共 101 个槽位（跨度 101），而不是只取首尾两个号；T5 动态证伪确认删掉区间短路后该场景必判 `append`，优先级链本身未被削弱。

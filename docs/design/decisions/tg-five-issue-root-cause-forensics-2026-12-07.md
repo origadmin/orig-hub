@@ -83,6 +83,10 @@ ref: docs/design/decisions/ingest-numbering-auto-evaluation-2026-11-25.md；docs
 - `scripts/check-copy-redundancy.py` 增 R4 检查与三组反向证伪；作用范围 `zh-CN` / `en-US`（其余 locale 为存量英文镜像，不纳入本轮）。
 - 该节是脚本改动的同行设计档依据，满足 `docs/rules/gate-scope.md §1` T5 行。
 
+### P5 裁定（用户 2026-12-07 回 `A`）
+
+保 11-25 裁定的第五模式：把 `ingest-dialog-standard.md §7 D8` 改为五选一口径并引用 `ingest-numbering-auto-evaluation-2026-11-25.md`，补 T1–T5 实现与判据；不把 11-25 档标 `superseded`。BUG-1288 按此裁定执行。
+
 ## §5 变更记录
 
 - 2026-12-07：五点报障根因取证，F1–F6 落档；未修代码、未提交。

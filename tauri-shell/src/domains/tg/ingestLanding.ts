@@ -19,7 +19,10 @@
  * - 手改第 k 行 ⇒ 后续未手改行从新值 +1 续，已手改行保留；
  * - 异常（落位 <1 或 (集号,分集) 撞车）⇒ 调方面给「需修正」标记。
  */
-export type IngestNumberingMode = 'append' | 'fromStart' | 'custom' | 'byTitle'
+export type IngestNumberingMode = 'auto' | 'append' | 'fromStart' | 'custom' | 'byTitle'
+/** 自动计算从严格规则里选出的具体规则；ambiguous 必须展开手动三选，不静默落号。 */
+export type AutoNumberingRule = 'byTitle' | 'append' | 'fromStart' | 'ambiguous'
+export type ConcreteNumberingMode = Exclude<IngestNumberingMode, 'auto'>
 
 export interface IngestRowLandingInput {
   /** 编号方式（与 TgPanel `effNumbering` 同源）。 */
@@ -169,6 +172,54 @@ export function collectHintSlots(seeds: LandingSeed[]): number[] {
 }
 
 /**
+ * BUG-1288：11-25 裁定 §4.3 的「自动计算」优先级链。
+ * 输入只用已解析出的集号提示与上下文；命中 ambiguous 时调用方必须展开手动三选并阻断提交。
+ */
+export interface AutoRuleInput {
+  /** collectHintSlots 展开后的集号槽位（升序）。 */
+  hints: number[]
+  /** 本批视频条数（图片不占集号）。 */
+  videoCount: number
+  /** 标题能解析出集号的视频条数。 */
+  hintedVideoCount: number
+  /** 目标季内已有最大集号（0 = 空季）。 */
+  epMaxInSeason: number
+  /** 是否已选剧集。 */
+  hasChosenSeries: boolean
+  /** 批内存在区间标题（EP1-5 这类）。 */
+  hasRange: boolean
+  /** 调用方已识别的歧义（跨频道同名 / 无归档键等），强制不静默。 */
+  forceAmbiguous?: boolean
+}
+
+export function resolveAutoRule(input: AutoRuleInput): AutoNumberingRule {
+  const { hints, videoCount, hintedVideoCount, epMaxInSeason, hasChosenSeries, hasRange } = input
+  if (input.forceAmbiguous || videoCount === 0) return 'ambiguous'
+  const min = hints.length > 0 ? hints[0] : 0
+  const max = hints.length > 0 ? hints[hints.length - 1] : 0
+  const span = max - min + 1
+  const contiguous = hints.length === videoCount && span === videoCount
+  const allNoHints = hintedVideoCount === 0
+  const rangeOk = hasRange && videoCount > 0 && videoCount <= span && min >= 1
+  const collision = hints.length > 0 && epMaxInSeason > 0 && min <= epMaxInSeason
+
+  // 1/2：空季连续标题号、单组区间标题 ⇒ 按标题绝对号（区间展开仍属 byTitle）。
+  if (rangeOk) return 'byTitle'
+  if (contiguous && epMaxInSeason === 0) return 'byTitle'
+  // 3：撞目标季已有集 ⇒ 整批追加，标题号只作相对顺序。
+  if (collision) return 'append'
+  // 4：混合有号/无号，空槽可填 ⇒ 按标题 + 空槽；不连续仍转歧义。
+  if (hintedVideoCount > 0 && hintedVideoCount < videoCount) {
+    return span <= videoCount && min >= 1 ? 'byTitle' : 'ambiguous'
+  }
+  // 5/6：全无标题号 ⇒ 已选剧/非空季续尾，全新建空季从 1 起。
+  if (allNoHints) return hasChosenSeries || epMaxInSeason > 0 ? 'append' : 'fromStart'
+  // 7：其余不连续形态不静默，交给手动三选。
+  if (!contiguous) return 'ambiguous'
+  return 'byTitle'
+}
+
+/**
  * 按种子 + 编号上下文构建全部落位行（图片恒 0、不占集号）。
  *
  * BUG-1066：编号模式互斥，标题集号只在 `byTitle` 下是绝对落位：
@@ -179,6 +230,21 @@ export function collectHintSlots(seeds: LandingSeed[]): number[] {
  */
 export function buildLandingRows(seeds: LandingSeed[], opt: LandingOptions): LandingRow[] {
   const videos = seeds.filter((s) => s.kind === 'video')
+  /* BUG-1288：auto 不是第五套算法，而是解析成一条严格规则后再算；ambiguous 调用方会阻断提交，
+     这里给 fromStart 仅用于生成预览，不产生可提交的落位真值。 */
+  const numbering: ConcreteNumberingMode = opt.numbering === 'auto'
+    ? (() => {
+        const rule = resolveAutoRule({
+          hints: collectHintSlots(videos),
+          videoCount: videos.length,
+          hintedVideoCount: videos.filter((s) => s.hint != null).length,
+          epMaxInSeason: opt.epMaxInSeason,
+          hasChosenSeries: opt.hasChosenSeries,
+          hasRange: videos.some((s) => s.hint != null && s.hintEnd != null && s.hintEnd > s.hint),
+        })
+        return rule === 'ambiguous' ? 'fromStart' : rule
+      })()
+    : opt.numbering
   const hintOf = (s: LandingSeed) => s.hint ?? null
   const isRange = (s: LandingSeed) => {
     const h = hintOf(s)
@@ -207,15 +273,15 @@ export function buildLandingRows(seeds: LandingSeed[], opt: LandingOptions): Lan
     sameHint.set(h, arr)
   }
 
-  const byTitle = opt.numbering === 'byTitle'
+  const byTitle = numbering === 'byTitle'
   const sequentialBase =
-    opt.numbering === 'append'
+    numbering === 'append'
       ? opt.epMaxInSeason > 0
         ? opt.epMaxInSeason + 1
         : hasHints
           ? minHint
           : 1
-      : opt.numbering === 'custom'
+      : numbering === 'custom'
         ? Math.max(1, opt.startNo)
         : 1
   // BUG-1145：保留旧锚点的计算式仅供反向证伪脚本（--teeth）装回旧错法使用；
