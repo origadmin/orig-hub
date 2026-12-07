@@ -48,6 +48,31 @@ import { seriesLabel } from '../lib/displayTitle'
  * 这条跳转是**一次应用级意图**，生命周期就该跟应用走，不跟某个面板实例走。
  */
 let consumedFocusToken: string | null = null
+
+/**
+ * BUG-456：「已入库但 seriesId 为空」的剧集内容，落点必须仍进剧集详情。
+ *
+ * TG 缓存落字节链路历史上没补归档（02d391e4 给启动自愈加字节闸后，那批
+ * 「登记时无字节、落盘后无人归档」的 video 永久 seriesId=null）。它们带着
+ * 剧集标题与剧集标签，`by-ref` 也命中，用户点「去媒体库查看」看到的却是
+ * 单项详情框 —— 与「内容明显入库了」的预期冲突。
+ *
+ * 这里按**剧集标题唯一精确命中**兜底：只认剧集目录（loadSeriesCatalog 唯一
+ * 真源）里 title 完全相等且命中数 === 1 的那一部。0 部或 >1 部一律不猜，
+ * 交回原 setDetailItem 行为 —— 绝不把「一个常见标题」猜成某部剧。
+ */
+async function resolveUnfiledSeriesId(item: MediaItem): Promise<number | null> {
+  if (item.kind !== 'video') return null
+  const title = (item.sourceTitle || item.title || '').trim()
+  if (!title) return null
+  try {
+    const catalog = await loadSeriesCatalog()
+    const hits = catalog.filter((s) => (s.title || '').trim() === title)
+    return hits.length === 1 ? hits[0].id : null
+  } catch {
+    return null
+  }
+}
 import { resolveDisplayName } from '../lib/displayName'
 import { PLAYBACK_COMPAT_REMINDER_KEY, readPlaybackCompatReport } from '../lib/playbackCompat'
 import { revealItemPath, openPathInSystem } from '../lib/reveal'
@@ -1375,6 +1400,15 @@ export function MediaLibraryPanel({ mode, onModeChange, onCounts, onOpenTg }: Pr
         if (item.kind === 'video' && item.seriesId) {
           await openSeriesRef.current(item.seriesId, item.id)
           return
+        }
+        // BUG-456：已入库但 seriesId 空（TG 落字节未补归档）的剧集内容，
+        // 按剧集标题唯一命中兜底到剧集详情并聚焦该集；不唯一则不猜。
+        if (!item.seriesId) {
+          const sid = await resolveUnfiledSeriesId(item)
+          if (sid != null) {
+            await openSeriesRef.current(sid, item.id)
+            return
+          }
         }
         // BUG-553 复报：非剧集条目不能只切到列表页，必须落到该 ref 对应的内容详情。
         // 先切回内容列表作为背景，再开覆盖层；关闭详情后用户正好站在库里。
