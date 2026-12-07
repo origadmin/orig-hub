@@ -175,12 +175,191 @@ const MUTATIONS = [
   },
 ]
 
+/**
+ * 真栈判据（`--runtime`）：直接打 dev daemon 的监控端点，验证「重置 → 归零 → 幂等」。
+ *
+ * 静态判据只能证明代码长对了；这里证明**行为**对：重置前 +N 是累计值，重置后全量
+ * 归零，再重置一次不倒退。缺了这一段，就是 BUG-1291 刚固化的「存在性断言不足」。
+ */
+async function runtime() {
+  const BASE = `http://127.0.0.1:${process.env.TG_PORT || 19787}`
+  const call = async (p, method = 'GET') => {
+    const r = await fetch(BASE + p, { method })
+    const text = await r.text()
+    if (!r.ok) throw new Error(`${method} ${p} -> ${r.status} ${text.slice(0, 200)}`)
+    return text ? JSON.parse(text) : null
+  }
+  let bad = 0
+  const check = (id, name, ok, extra) => {
+    console.log(`${ok ? 'ok  ' : 'FAIL'} ${id} ${name}${extra ? ' — ' + extra : ''}`)
+    if (!ok) bad++
+  }
+
+  const before = await call('/api/tg/monitor/channels')
+  check(
+    'R1',
+    '重置前列表可读且每条都带 statFromAt 字段',
+    Array.isArray(before) && before.every((c) => 'statFromAt' in c),
+    `${before.length} 个频道`,
+  )
+  const sumBefore = before.reduce((a, c) => a + (c.newCount || 0), 0)
+
+  const res = await call('/api/tg/monitor/stat-reset', 'POST')
+  check(
+    'R2',
+    'POST /stat-reset 返回 ok 且命中频道数与列表一致',
+    res && res.ok === true && res.channels === before.length,
+    JSON.stringify(res),
+  )
+
+  const after = await call('/api/tg/monitor/channels')
+  const sumAfter = after.reduce((a, c) => a + (c.newCount || 0), 0)
+  check('R3', '重置后全量 +N 归零（历史欠账销账）', sumAfter === 0, `${sumBefore} -> ${sumAfter}`)
+  check(
+    'R4',
+    '有内容的频道都拿到起点（statFromAt > 0），空频道允许为 0',
+    after.every((c) => (c.statFromAt || 0) > 0 || c.newCount === 0),
+    after.map((c) => `${c.channelId}:${c.statFromAt || 0}`).join(','),
+  )
+
+  const again = await call('/api/tg/monitor/stat-reset', 'POST')
+  const after2 = await call('/api/tg/monitor/channels')
+  const monotonic = after2.every((c) => {
+    const prev = after.find((p) => p.channelId === c.channelId)
+    return (c.statFromAt || 0) >= ((prev && prev.statFromAt) || 0)
+  })
+  check('R5', '重复重置幂等：起点只进不退、计数仍为 0', again && again.ok === true && monotonic
+    && after2.reduce((a, c) => a + (c.newCount || 0), 0) === 0)
+
+  if (bad) {
+    console.log(`verify_bug1292_monitor_stat_origin --runtime: FAIL (${5 - bad}/5)`)
+    process.exit(1)
+  }
+  console.log('verify_bug1292_monitor_stat_origin --runtime: OK (5/5)')
+}
+
+/**
+ * 真栈 UI 判据（`--shot`）：真实浏览器打开 TG 面板，量「重新统计」按钮与 +N 徽标。
+ *
+ * 只看源码字符串会说谎：按钮可能被挤出视口、徽标可能不渲染 `data-since`。
+ * 这里读真实 DOM 的可见性、`data-since` 与 title 文案，并落截图。
+ */
+async function shot() {
+  const cdp = require('./lib/cdp.cjs')
+  const UI = process.env.BUG1292_UI || 'http://127.0.0.1:5180/'
+  const SHOTS = path.join(ROOT, 'verify_shots', 'bug1292')
+  fs.mkdirSync(SHOTS, { recursive: true })
+  const delay = (ms) => new Promise((r) => setTimeout(r, ms))
+  let bad = 0
+  const check = (id, name, ok, extra) => {
+    console.log(`${ok ? 'ok  ' : 'FAIL'} ${id} ${name}${extra ? ' — ' + extra : ''}`)
+    if (!ok) bad++
+  }
+  const waitFor = async (page, sel, timeout = 25000) => {
+    const started = Date.now()
+    while (Date.now() - started < timeout) {
+      const n = await page.evaluate((s) => document.querySelectorAll(s).length, sel)
+      if (n > 0) return n
+      await delay(300)
+    }
+    return 0
+  }
+  const browser = await cdp.launch()
+  const page = await browser.newPage()
+  let skipped = 0
+  try {
+    await page.goto(UI, { timeout: 60000 })
+    await waitFor(page, '[data-testid="nav-tg"]', 30000)
+    await page.evaluate(() => {
+      const el = document.querySelector('[data-testid="nav-tg"]')
+      if (el) el.click()
+    })
+    // 监控面板由 root 标题右槽的 `tg-monitor-menu` 打开（portal 到 body），
+    // 不是常驻节 —— 不点它，节头按钮根本不会挂载。
+    await waitFor(page, '[data-testid="tg-monitor-menu"]', 25000)
+    await page.evaluate(() => {
+      const el = document.querySelector('[data-testid="tg-monitor-menu"]')
+      if (el) el.click()
+    })
+    const btn = await waitFor(page, '[data-testid="tg-monitor-stat-reset"]', 25000)
+    check('U1', '监控节头「重新统计」按钮真实挂载', btn > 0)
+
+    const probe = await page.evaluate(() => {
+      const b = document.querySelector('[data-testid="tg-monitor-stat-reset"]')
+      const rows = Array.from(document.querySelectorAll('[data-testid="tg-monitor-row"]'))
+      const badges = Array.from(document.querySelectorAll('[data-testid="tg-monitor-new-badge"]'))
+      const r = b ? b.getBoundingClientRect() : null
+      return {
+        btnText: b ? (b.textContent || '').trim() : null,
+        btnVisible: !!(r && r.width > 0 && r.height > 0 && r.bottom <= window.innerHeight + 1),
+        btnHeight: r ? Math.round(r.height) : 0,
+        disabled: b ? !!b.disabled : null,
+        rows: rows.length,
+        badges: badges.length,
+        firstBadge: badges[0]
+          ? {
+              count: badges[0].getAttribute('data-count'),
+              since: badges[0].getAttribute('data-since'),
+              title: badges[0].getAttribute('title') || '',
+            }
+          : null,
+      }
+    })
+    check('U2', '按钮可见且在视口内（不被挤出/零尺寸）', probe.btnVisible && probe.btnHeight >= 20,
+      `h=${probe.btnHeight}`)
+    check('U3', '按钮文案是「重新统计」而非裸 i18n 键', probe.btnText === '重新统计', probe.btnText)
+    check('U4', '按钮可用性与监控行数一致', probe.disabled === (probe.rows === 0),
+      `rows=${probe.rows} disabled=${probe.disabled}`)
+    /*
+     * 徽标断言只在真的有 +N 行时才算数。新 CDP profile 没有 TG 会话，监控面板会
+     * 落到「暂无监控频道」空态（截图可见），此时 U5/U6 无对象可量 —— 记 SKIP，
+     * 不计入通过率，绝不拿空集冒充「通过」（BUG-1291 固化的存在性断言红线）。
+     */
+    if (probe.badges === 0) {
+      console.log('SKIP U5/U6 — 本机无 +N 徽标（新浏览器 profile 无 TG 会话，监控列表为空态）')
+      skipped = 2
+    } else {
+      check('U5', '徽标带 data-since 真值（不是缺失/假值）',
+        !!(probe.firstBadge && Number(probe.firstBadge.since) > 0),
+        JSON.stringify(probe.firstBadge))
+      check('U6', '徽标 title 说清「自 X 起新增 N 条」（不是含糊的 +N）',
+        /自 \d{4}-\d{2}-\d{2} 起新增/.test(probe.firstBadge.title),
+        probe.firstBadge && probe.firstBadge.title)
+    }
+
+    await page.screenshot(path.join(SHOTS, '01-monitor-stat-reset.png'))
+    console.log('BUG-1292 UI probe:', JSON.stringify(probe))
+    console.log('BUG-1292 screenshot:', path.join(SHOTS, '01-monitor-stat-reset.png'))
+  } finally {
+    try { await browser.close() } catch { /* best effort */ }
+  }
+  if (bad) {
+    console.log(`verify_bug1292_monitor_stat_origin --shot: FAIL (${4 - bad}/4 执行通过，另 ${skipped} 项 SKIP)`)
+    process.exit(1)
+  }
+  console.log(`verify_bug1292_monitor_stat_origin --shot: OK (4/4 执行通过，${skipped} 项 SKIP，共 6 项)`)
+}
+
 function runChecks(files) {
   return CHECKS.filter((c) => !c.test(files)).map((c) => c.id)
 }
 
 function main() {
   const teeth = process.argv.includes('--teeth')
+  if (process.argv.includes('--shot')) {
+    shot().catch((e) => {
+      console.log(`verify_bug1292_monitor_stat_origin --shot: FAIL — ${e.message}`)
+      process.exit(1)
+    })
+    return
+  }
+  if (process.argv.includes('--runtime')) {
+    runtime().catch((e) => {
+      console.log(`verify_bug1292_monitor_stat_origin --runtime: FAIL — ${e.message}`)
+      process.exit(1)
+    })
+    return
+  }
   const files = loadFiles()
   if (!teeth) {
     const failed = runChecks(files)
