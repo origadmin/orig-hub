@@ -41,6 +41,23 @@ UI_ECHO = [
 MIN_LEN = 3          # 太短的文案不判重合（「取消」「确定」这类）
 JACCARD_RED = 0.75
 
+# R4（BUG-1287）：开关标签不写「只看 / Only」这类操作前缀；hint 不许与互斥契约冲突。
+# 只检查项目维护的双语（其余 locale 为存量英文镜像，不纳入本轮范围）。
+R4_LOCALES = {"zh-CN", "en-US"}
+TOGGLE_PREFIX = [
+    (re.compile(r"^只看"), "中文「只看」前缀"),
+    (re.compile(r"^仅显示"), "中文「仅显示」前缀"),
+    (re.compile(r"^Only\s+", re.I), "英文「Only」前缀"),
+]
+CONTRACT_BAD = [
+    (re.compile(r"可与.{0,12}叠加"), "中文「可与…叠加」与互斥契约冲突"),
+    (re.compile(r"combinable\s+with", re.I), "英文 combinable with 与互斥契约冲突"),
+]
+CONTRACT_GOOD = [
+    re.compile(r"互斥"),
+    re.compile(r"mutually\s+exclusive", re.I),
+]
+
 
 def jaccard(a: str, b: str) -> float:
     sa, sb = set(a.strip()), set(b.strip())
@@ -102,6 +119,28 @@ def check_ui_echo(data: dict) -> list[str]:
     return out
 
 
+def check_toggle_copy(data: dict) -> list[str]:
+    """R4：开关标签去操作前缀；hint 与互斥契约一致。"""
+    out: list[str] = []
+    for k, v in data.items():
+        if not isinstance(v, str) or "filterOnly" not in k:
+            continue
+        if k.endswith("Hint") or k.endswith("hint"):
+            continue
+        for rx, why in TOGGLE_PREFIX:
+            if rx.search(v.strip()):
+                out.append(f"R4 {why} :: {k} = 「{v[:40]}」")
+        hint = data.get(k + "Hint") or data.get(k + "hint")
+        if not isinstance(hint, str) or not hint.strip():
+            continue
+        for rx, why in CONTRACT_BAD:
+            if rx.search(hint):
+                out.append(f"R4 {why} :: {k}Hint = 「{hint[:60]}」")
+        if not any(rx.search(hint) for rx in CONTRACT_GOOD):
+            out.append(f"R4 hint 缺互斥契约声明 :: {k}Hint = 「{hint[:60]}」")
+    return out
+
+
 def check_reason_dedup(src: str) -> list[str]:
     """R3：状态/原因去重机制仍在。"""
     out = []
@@ -123,7 +162,10 @@ def run() -> int:
     errors: list[str] = []
     for code in codes:
         data = load(code)
-        for e in check_pairs(data) + check_ui_echo(data):
+        rules = check_pairs(data) + check_ui_echo(data)
+        if code in R4_LOCALES:
+            rules += check_toggle_copy(data)
+        for e in rules:
             errors.append(f"[{code}] {e}")
     src = DETAIL.read_text(encoding="utf-8") if DETAIL.exists() else ""
     errors.extend(check_reason_dedup(src))
@@ -206,6 +248,33 @@ def self_test() -> int:
     cases.append((
         "R3 漏 reasonNotGenerated 必须红",
         bool(check_reason_dedup("REDUNDANT_REASON_KEYS = ['other']\nclassifySpriteReason(x)")),
+        "",
+    ))
+    # R4 正例：结果名词 + 互斥 hint
+    cases.append((
+        "R4 结果名词标签应通过",
+        not check_toggle_copy({
+            "tg.filterOnlyMissing": "缺失",
+            "tg.filterOnlyMissingHint": "按字节态筛。与「已入库」互斥。",
+        }),
+        "",
+    ))
+    # R4 反例：操作前缀必须红
+    cases.append((
+        "R4 只看前缀必须红",
+        bool(check_toggle_copy({
+            "tg.filterOnlyMissing": "只看缺失",
+            "tg.filterOnlyMissingHint": "按字节态筛。与「已入库」互斥。",
+        })),
+        "",
+    ))
+    # R4 反例：hint 契约冲突必须红
+    cases.append((
+        "R4 可与叠加必须红",
+        bool(check_toggle_copy({
+            "tg.filterOnlyRegistered": "已入库",
+            "tg.filterOnlyRegisteredHint": "按登记态筛；可与「缺失」叠加",
+        })),
         "",
     ))
 

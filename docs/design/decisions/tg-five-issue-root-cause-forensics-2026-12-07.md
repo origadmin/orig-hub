@@ -77,6 +77,12 @@ ref: docs/design/decisions/ingest-numbering-auto-evaluation-2026-11-25.md；docs
 - P1–P4 是纯前端/规范缺陷，修复路径明确，但仍按用户「先要根因」的要求停在建档。
 - P5 是治理级根因：必须先裁 11-25 档与 12-01 D8 的冲突（保第五模式则 D8 改并补 T1–T5；保四模式则 11-25 档标 `superseded-by` 并写明推翻理由），再谈任何默认值或提示改动。
 
-## §4 变更记录
+## §4 R4 文案规则基线（BUG-1287 修复落点）
+
+- `docs/standards/dev.md §7.6` 增 R4：筛选/开关标签只写结果集合名词，禁止「只看 / 仅显示 / Only」操作前缀；hint 只讲不可见口径差异，且必须与互斥/叠加契约一致。
+- `scripts/check-copy-redundancy.py` 增 R4 检查与三组反向证伪；作用范围 `zh-CN` / `en-US`（其余 locale 为存量英文镜像，不纳入本轮）。
+- 该节是脚本改动的同行设计档依据，满足 `docs/rules/gate-scope.md §1` T5 行。
+
+## §5 变更记录
 
 - 2026-12-07：五点报障根因取证，F1–F6 落档；未修代码、未提交。
