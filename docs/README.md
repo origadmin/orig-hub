@@ -368,6 +368,7 @@
 | `docs/design/decisions/media-episode-image-handover-2026-09-28.md` | media-episode | engine+shell | draft | 2026-09-28 | 否 | 无 |
 | `docs/design/decisions/media-library-layout-design-2026-09-28.md` | media-library | engine+shell | draft | 2026-09-28 | 否 | 无 |
 | `docs/design/decisions/media-special-videos-design-2026-10-31.md` | governance | docs | draft | 2026-10-31 | 否 | 无 |
+| `docs/design/decisions/monitor-counter-disk-io-and-poster-forensics-2026-12-07.md` | governance | engine+shell | decided | 2026-12-07 | 否 | 取证档（本轮只做查重、根因定位、判据回溯与建号；不补丁、不自选起点语义、不改产品代码） |
 | `docs/design/decisions/nine-point-ux-and-logic-ruling-2026-11-20.md` | ux | shell | decided | 2026-11-20 | 否 | 2026-11-21 复审撤回「全部 9 点已落地」——M2/M3 可证落地；M1/M5 卡片布局最初「源码已改但用户端旧插件未重装」，已于同日 BUG-1130 重装 v0.2.1 到用户端并对齐过期规格（待 GUI 终验）；M4/M6/M7 需 CDP 真渲染复核；M8 防新增只堵精确同名，存量 11 条未并、标题变体未覆盖，属未修复。详见 §8。 |
 | `docs/design/decisions/ohc-binary-layout-ruling-2026-11-26.md` | delivery | engine+shell | draft | 2026-11-26 | 否 | 规格已落入 docs/standards/ohc-format.md §2–§4；M12/M13 已改为自包含多视频容器（完整可播 payload 必在 .ohc 内，音视频格式字段在 80 B 记录里，不存标题/来源/路径）；代码未实现 |
 | `docs/design/decisions/ohc-capability-evaluation-2026-11-26.md` | delivery | engine+shell | draft | 2026-11-26 | 否 | 本档（需求评估，不改产品代码） |
