@@ -29,6 +29,7 @@ const REL = {
   zh: 'tauri-shell/src/i18n/locales/zh-CN.json',
   en: 'tauri-shell/src/i18n/locales/en-US.json',
   doc: 'docs/design/decisions/ohc-visible-layer-recovery-2026-11-30.md',
+  slots: 'docs/standards/status-slots.json',
 }
 
 function loadFiles() {
@@ -44,7 +45,7 @@ const CHECKS = [
     test: (f) => {
       const s = f[REL.schema]
       return /CREATE TABLE IF NOT EXISTS media_ohc_membership/.test(s)
-        && /"media_ohc_membership"/.test(s)
+        && /^\s*"media_ohc_membership",\s*$/m.test(s)
         && /MEDIA_TABLES\.contains\(&"media_ohc_membership"\)/.test(s)
     },
   },
@@ -110,6 +111,26 @@ const CHECKS = [
       return /map_err\(\|e\| ApiError::new\(StatusCode::INTERNAL_SERVER_ERROR/.test(tail)
     },
   },
+  {
+    id: 'C8',
+    name: 'BUG-1289：槽位可见文本恒为产品标 OHC（只查存在的旧判据必须升级）',
+    test: (f) => {
+      const sd = codeStrip(f[REL.sd])
+      const m = sd.match(/data-testid="series-ohc-packed-badge"[\s\S]*?>([\s\S]*?)<\/span>/)
+      return !!m && m[1].trim() === 'OHC'
+    },
+  },
+  {
+    id: 'C9',
+    name: 'BUG-1289：OHC 固定状态位先在 status-slots.json 登记',
+    test: (f) => {
+      try {
+        const cfg = JSON.parse(f[REL.slots])
+        return (cfg.slots || []).some((s) => s.id === 'series-ohc-ownership'
+          && s.verifier === 'tauri-shell/verify/verify_bug1289_ohc_badge_slot.cjs')
+      } catch (_) { return false }
+    },
+  },
 ]
 
 function codeStrip(s) {
@@ -159,8 +180,22 @@ const MUTATIONS = [
     name: 'M5 归属登记失败静默吞掉',
     rel: REL.routes,
     from: '            .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()))?;\n    }\n    Ok(Json(serde_json::json!({ "id": id, "path": path.to_string_lossy() })))',
-    to: '            .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()))\n            .ok();\n    }\n    Ok(Json(serde_json::json!({ "id": id, "path": path.to_string_lossy() })))',
+    to: '            .ok();\n    }\n    Ok(Json(serde_json::json!({ "id": id, "path": path.to_string_lossy() })))',
     mustRed: ['C7'],
+  },
+  {
+    name: 'M6 装回长文案「已入 OHC 合集 · 1」（BUG-1289 复报形态）',
+    rel: REL.sd,
+    from: '                  OHC\n',
+    to: "                  {t('media.series.packedInOhc')} · {ohcIds.size}\n",
+    mustRed: ['C8'],
+  },
+  {
+    name: 'M7 删 OHC 状态位登记（回到先编码后登记）',
+    rel: REL.slots,
+    from: '"id": "series-ohc-ownership"',
+    to: '"id": "series-ohc-ownership-retired"',
+    mustRed: ['C9'],
   },
 ]
 
