@@ -7251,13 +7251,15 @@ pub async fn sprite_dir(st: &AppState) -> std::path::PathBuf {
         .unwrap_or_else(|| pd.join("../sprites"))
 }
 
-/// 雪碧图单格尺寸：**长边 160，宽高比随源**（取偶数，JPEG 网格对齐）。
+/// 雪碧图单格尺寸：**长边 384，宽高比随源**（取偶数，JPEG 网格对齐）。
 ///
 /// BUG-784：旧实现把 tile 写死 160×90，竖版素材被横向拉伸 3.16 倍。
+/// BUG-1301：长边 160 在 Lightbox 里放大就是马赛克 ⇒ 提到 384（2.4× 线性），
+/// 仍保持 10×10 网格体积可控。
 /// 这里只做几何推导（纯函数，单测钉住横/竖/方形三种输入）；`None` = 输入不可用
 /// （探针失败/无宽高）⇒ 调用方退回 16:9 常量并由 decrease+pad 兜底。
 fn sprite_tile_dims(w: i64, h: i64) -> Option<(u32, u32)> {
-    const LONG: f64 = 160.0;
+    const LONG: f64 = 384.0;
     if w <= 0 || h <= 0 {
         return None;
     }
@@ -7279,7 +7281,9 @@ fn sprite_tile_dims(w: i64, h: i64) -> Option<(u32, u32)> {
 ///
 /// BUG-784：`v2` 是滤镜修复（不再强制拉伸）的产物版本；旧版图是变形的，
 /// 只改滤镜不换名 ⇒ 磁盘上的旧图继续被投递。雪碧图是可再生产物，换名即失效。
-const SPRITE_REV: &str = "v3";
+/// BUG-1301：`v4` 是 384px 单格 + 高质量编码；v3 的 160px 旧产物必须自动失效，
+/// 否则用户「改了清晰度没生效」。
+const SPRITE_REV: &str = "v4";
 
 fn sprite_files(dir: &std::path::Path, key: &str) -> (std::path::PathBuf, std::path::PathBuf) {
     (
@@ -7317,8 +7321,10 @@ fn encode_poster_jpeg(tile: &image::RgbaImage) -> Result<Vec<u8>, String> {
         ]);
     }
     let mut out = Vec::new();
-    image::DynamicImage::ImageRgb8(rgb)
-        .write_to(&mut std::io::Cursor::new(&mut out), image::ImageFormat::Jpeg)
+    // BUG-1301：显式质量 88（image crate 默认 75 会让放大后的帧图发糊）。
+    // 这里与 `/sprite/frame/N` 共用同一出口，浏览图与换图帧同一口径。
+    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 88)
+        .encode(&rgb, w, h, image::ColorType::Rgb8.into())
         .map_err(|e| format!("encode browse poster: {e}"))?;
     Ok(out)
 }
@@ -7553,8 +7559,8 @@ pub async fn ensure_sprite_manifest(
     let cols: u32 = 10;
     let rows: u32 = count.div_ceil(cols);
 
-    // ★ BUG-784：单格尺寸**按素材方向推出**，不再常量 160×90。
-    // 竖版（1152×2048）⇒ 90×160，横版（1920×1080）⇒ 160×90：格子里画面占满，
+    // ★ BUG-784：单格尺寸**按素材方向推出**，不再写死常量（旧值 160×90）。
+    // BUG-1301：长边提到 384 —— 竖版（1152×2048）⇒ 216×384，横版（1920×1080）⇒ 384×216：格子里画面占满，
     // 不拉伸也不留无用的黑边（用户：「这是纵向视频」，预览却按 16:9 呈现）。
     // ffprobe 是可依赖（BUG-573）；缺失/失败时退回 16:9 常量，并由下面的
     // decrease + pad 兜底 —— **降级也绝不允许变形**。
@@ -7570,7 +7576,7 @@ pub async fn ensure_sprite_manifest(
                 v.get("height").and_then(|x| x.as_i64()).unwrap_or(0),
             )
         })
-        .unwrap_or((160, 90));
+        .unwrap_or((384, 216));
 
     // 落 `.part` 再 rename：并发/中途死掉都不留半张图冒充成品
     let part = dir.join(format!("{key}.{}.part", uuid::Uuid::new_v4()));
@@ -7601,7 +7607,8 @@ pub async fn ensure_sprite_manifest(
         "-frames:v",
         "1",
         "-q:v",
-        "7",
+        // BUG-1301：7 → 4，保留单格细节；旧默认让放大后的帧图发糊。
+        "4",
         // 输出落 `.part`（并发安全），ffmpeg 无法从该扩展名推断封装 ⇒ 显式给 image2
         "-f",
         "image2",
@@ -7666,7 +7673,7 @@ pub async fn ensure_sprite_manifest(
 /// GET /api/media/items/:id/sprite —— 进度条悬停预览的**位置帧雪碧图清单**。
 ///
 /// BUG-657B：前跳/后跳 ±10s 是盲猜，选段/选点的地基是「看到那个位置的画面」。
-/// 服务端用内置 ffmpeg 每隔 interval 秒抽一帧（160×90）拼成 10 列网格图并落盘缓存；
+/// 服务端用内置 ffmpeg 每隔 interval 秒抽一帧（长边 384，宽高比随源）拼成 10×10 网格图并落盘缓存；
 /// 前端进度条悬停时按 `时间 → (行, 列)` 取格显示。可再生产物，删除零风险。
 pub async fn media_item_sprite(
     State(st): State<Arc<AppState>>,
@@ -15448,11 +15455,28 @@ mod tests {
         let dir = std::path::PathBuf::from("sprites");
         assert_eq!(
             super::sprite_poster_marker(&dir, "hash-abc"),
-            dir.join("hash-abc.v3.poster.done")
+            dir.join("hash-abc.v4.poster.done")
         );
         assert_eq!(super::sprite_poster_tile_index(1), 0);
         assert_eq!(super::sprite_poster_tile_index(10), 5);
         assert_eq!(super::sprite_poster_tile_index(11), 5);
+    }
+
+    /// BUG-1301：清晰度三项必须同时成立 —— 384 单格 / rev v4 / 高质量 JPEG。
+    /// 静态门防止「只改 helper、产物生成参数没换」造成 160px 旧图继续投递。
+    #[test]
+    fn sprite_clarity_contract_bug1301() {
+        let src = include_str!("routes.rs");
+        assert!(src.contains("const LONG: f64 = 384.0"), "tile long edge must be 384");
+        assert!(src.contains("const SPRITE_REV: &str = \"v4\""), "rev must invalidate v3 files");
+        assert!(
+            src.contains("JpegEncoder::new_with_quality(&mut out, 88)"),
+            "browse poster JPEG must use explicit quality 88"
+        );
+        assert!(
+            src.contains("\"-q:v\",\n        // BUG-1301：7 → 4"),
+            "ffmpeg mjpeg quality must be 4"
+        );
     }
 
     /// BUG-1206：两种产物事实不能被单一状态吞掉。反向证伪：把只读状态改回
@@ -16533,20 +16557,21 @@ mod tests {
         }
     }
 
-    /// BUG-784：单格尺寸随源宽高比 —— 竖版 5:9 落到 90×160，横版 16:9 落到 160×90，
-    /// 方形 160×160；不可用输入返回 None（调用方退 16:9 常量 + decrease/pad 兜底）。
-    /// 这条单测钉的是「tile 不再常量」这个根因，改回常量必 FAIL。
+    /// BUG-784 + BUG-1301：单格尺寸随源宽高比 —— 竖版 5:9 落到 216×384，
+    /// 横版 16:9 落到 384×216，方形 384×384；不可用输入返回 None（调用方退
+    /// 16:9 常量 + decrease/pad 兜底）。这条单测同时钉住「不常量」与「长边 384」，
+    /// 改回旧 160 或写死常量都必 FAIL。
     #[test]
     fn sprite_tile_dims_follow_source_aspect() {
-        assert_eq!(sprite_tile_dims(1152, 2048), Some((90, 160)));
-        assert_eq!(sprite_tile_dims(1920, 1080), Some((160, 90)));
-        assert_eq!(sprite_tile_dims(1000, 1000), Some((160, 160)));
+        assert_eq!(sprite_tile_dims(1152, 2048), Some((216, 384)));
+        assert_eq!(sprite_tile_dims(1920, 1080), Some((384, 216)));
+        assert_eq!(sprite_tile_dims(1000, 1000), Some((384, 384)));
         assert_eq!(sprite_tile_dims(0, 1080), None);
         assert_eq!(sprite_tile_dims(1920, -1), None);
-        // 长边恒为 160，且不会出现 0/奇数
+        // 长边恒为 384，且不会出现 0/奇数
         for (w, h) in [(1080, 1920), (3840, 2160), (720, 1280), (4, 3)] {
             let (tw, th) = sprite_tile_dims(w, h).expect("dims");
-            assert_eq!(tw.max(th), 160, "{w}x{h} => {tw}x{th}");
+            assert_eq!(tw.max(th), 384, "{w}x{h} => {tw}x{th}");
             assert_eq!(tw % 2, 0);
             assert_eq!(th % 2, 0);
         }

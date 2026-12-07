@@ -293,9 +293,9 @@ function SpriteThumb(props: {
   cbRef.current = { onReady, onFrameIndex, onFail }
   const [frame, setFrame] = useState<{
     image: string
-    pos: string
-    w: number
-    h: number
+    cols: number
+    index: number
+    ratio: string
   } | null>(null)
   useEffect(() => {
     // BUG-1057：用本次挂载专属的 AbortController 判活，不用共享的 alive 布尔。
@@ -323,14 +323,15 @@ function SpriteThumb(props: {
           return
         }
         const idx = Math.max(0, Math.floor(m.count / 2))
-        const col = idx % m.cols
-        const row = Math.floor(idx / m.cols)
+        // BUG-1301：背景映射交给唯一 helper（百分比 + cols 分母），不再按原生像素
+        // 定位 —— 弹性槽里那种写法会把单格切掉一截。
         const image = m.image.startsWith('/') ? `${daemonBase()}${m.image}` : m.image
         setFrame({
           image,
-          pos: `-${col * m.tile_w}px -${row * m.tile_h}px`,
-          w: m.tile_w,
-          h: m.tile_h,
+          cols: m.cols,
+          index: idx,
+          // BUG-1301：槽必须跟随单格宽高比，竖版不能被 16:9 容器拉伸。
+          ratio: `${m.tile_w} / ${m.tile_h}`,
         })
         // BUG-1240：预览就是第 idx 帧；把它交回父层，选中时同号写入 posterFrameIndex，
         // 否则渲染层退到异步抽帧 + 旧图 fallback（用户「换了没反应」）。
@@ -348,21 +349,19 @@ function SpriteThumb(props: {
   }, [itemId])
   return (
     <span
-      className={`relative flex h-24 w-full items-center justify-center bg-surface-2 ${className}`}
+      className={`relative flex min-h-24 w-full items-center justify-center bg-surface-2 ${className}`}
       data-testid="series-cover-option-sprite"
       data-item-id={itemId}
       data-ready={frame ? '1' : '0'}
     >
       {frame ? (
         <span
-          className="block max-h-full max-w-full"
+          className="block w-full"
           style={{
-            width: frame.w,
-            height: frame.h,
-            backgroundImage: `url(${frame.image})`,
-            backgroundPosition: frame.pos,
-            backgroundRepeat: 'no-repeat',
+            ...spriteTileBackground(frame.image, frame.cols, frame.index),
+            aspectRatio: frame.ratio,
           }}
+          data-frame-index={frame.index}
         />
       ) : (
         <Film className="h-5 w-5 text-muted" aria-hidden="true" />
@@ -436,6 +435,7 @@ import {
   requestVideoPoster,
 } from '../../lib/poster'
 import { seriesFramePlan, seriesFrameTarget } from '../../lib/seriesFrame'
+import { spriteTileBackground } from '../../lib/spriteFrame'
 import { Deck, type DeckFrame } from './Deck'
 import { EpisodeEditPanel } from './EpisodeEditPanel'
 import { SeriesEditPanel } from './SeriesEditPanel'
@@ -5859,13 +5859,12 @@ export function SeriesDetail(props: {
                   const imgUrl = frameMeta.image.startsWith('/')
                     ? `${daemonBase()}${frameMeta.image}`
                     : frameMeta.image
-                  const col = i % frameMeta.cols
-                  const row = Math.floor(i / frameMeta.cols)
                   return (
                     <button
                       key={i}
                       type="button"
-                      className="aspect-video w-full overflow-hidden rounded border border-border-subtle hover:border-accent"
+                      className="w-full overflow-hidden rounded border border-border-subtle hover:border-accent"
+                      style={{ aspectRatio: `${frameMeta.tile_w} / ${frameMeta.tile_h}` }}
                       data-testid="frame-pick-cell"
                       data-index={i}
                       title={`${i + 1}/${frameMeta.count}`}
@@ -5902,11 +5901,7 @@ export function SeriesDetail(props: {
                     >
                       <span
                         className="block h-full w-full"
-                        style={{
-                          backgroundImage: `url(${imgUrl})`,
-                          backgroundPosition: `-${col * frameMeta.tile_w}px -${row * frameMeta.tile_h}px`,
-                          backgroundRepeat: 'no-repeat',
-                        }}
+                        style={spriteTileBackground(imgUrl, frameMeta.cols, i)}
                       />
                     </button>
                   )

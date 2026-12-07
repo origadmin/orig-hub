@@ -40,7 +40,7 @@ ref: docs/standards/module-spec.md；docs/design/specs/feature-playback.md §6.1
   - 不改投递形态、不改 `/raw` 直投默认、不改换图器 C2 候选层序。
 - **单一真源**：
   - 生成：`ensure_sprite_manifest()`（`routes.rs:7141`）；批量端点只逐条调用它。
-  - 生成完成存储：`persist_browse_poster()` 只从已落盘的雪碧图裁剪，不 spawn ffmpeg；写 `media_item.poster` 与 `{content_key}.v3.poster.done` 完成标记。
+  - 生成完成存储：`persist_browse_poster()` 只从已落盘的雪碧图裁剪，不 spawn ffmpeg；写 `media_item.poster` 与 `{content_key}.v4.poster.done` 完成标记（BUG-1301：`v3` 属于 160px 低清产物，rev 升级让旧缓存自动失效）。
   - 产物命名：`sprite_files()` + `SPRITE_REV`（`routes.rs:7131-7138`）。
   - 失败退避：`SPRITE_FAIL_SUFFIX` / `SPRITE_BACKOFF_SECS` / `SPRITE_MAX_AUTO_ATTEMPTS`（`routes.rs:7950-7957`）。
   - 前端抽帧候选渲染：换图器 `SpriteThumb`（`SeriesDetail.tsx:246-339`），只读 `/sprite/meta` + `/sprite.jpg`，`data-ready=0` 不可点。
@@ -99,7 +99,7 @@ ref: docs/standards/module-spec.md；docs/design/specs/feature-playback.md §6.1
 - **实现约束**：
   - 逐条串行调用 `ensure_sprite_manifest(&st, id).await`；`Ok(Some(_)) → ready`，`Ok(None) → not_applicable`，`Err(e) → classify_sprite_error(e)`；**返回前统一回读两种产物事实**（M8）：雪碧图在盘 ⇒ `has_sprite=true`，浏览图落库 ⇒ `poster`/`has_poster` 非空。
   - `ensure_sprite_manifest()` 命中已有 json+jpg 或新生成完成后，都必须调用 `persist_browse_poster()`：从雪碧图中间帧裁剪并写 `media_item.poster` + 完成标记；缺标记时缓存命中也要补写，不 spawn ffmpeg。
-  - **M7 JPEG 色彩类型契约**：源雪碧图可能是带 alpha 的 PNG，`load_from_memory()` 得到 `Rgba8`；JPEG 编码器不接受 alpha，禁止把 `crop_imm().to_image()` 直接 `write_to(Jpeg)`。必须先经唯一出口 `encode_poster_jpeg()`：把 tile 按 alpha **合成到白底**再转 `Rgb8` 后编码。禁止 `to_rgb8()` 直接丢弃 alpha（透明像素会变黑，浏览图失真）。
+  - **M7 JPEG 色彩类型契约**：源雪碧图可能是带 alpha 的 PNG，`load_from_memory()` 得到 `Rgba8`；JPEG 编码器不接受 alpha，禁止把 `crop_imm().to_image()` 直接 `write_to(Jpeg)`。必须先经唯一出口 `encode_poster_jpeg()`：把 tile 按 alpha **合成到白底**再转 `Rgb8` 后编码。禁止 `to_rgb8()` 直接丢弃 alpha（透明像素会变黑，浏览图失真）。BUG-1301 追加：该出口用显式 JPEG 质量 88（不再依赖编码器默认 75），`/sprite/frame/N` 与浏览图共用同一出口。
   - 批量全局互斥（`SPRITE_BATCH_LOCK`），同键并发仍由 `SPRITE_LOCKS` 单飞兜底；同一内容键已有 json+jpg ⇒ `ensure_sprite_manifest` 直接返回缓存，**不重复 spawn**。
   - 仍过 `transcode_slots().acquire()`（在 `ensure_sprite_manifest` 内部，不另开闸门）；生成结束 permit 由 RAII 释放，ffmpeg 回 0。
 - **失败语义**：端点自身 500 只表示整体处理失败；单条失败一律通过 `results[].status/reason` 如实返回，**不折叠成整体失败**。浏览图落库失败但雪碧图已在盘 ⇒ `sprite_only` + 原文原因；雪碧图不在盘才是 `failed`，原因原文保留。两种情况下已存产物都必须按事实显示。
@@ -159,6 +159,13 @@ ref: docs/standards/module-spec.md；docs/design/specs/feature-playback.md §6.1
 - 覆盖层文案为「点此生成本集帧图」/「生成中…」，不得只报「无缩略图」而不给出路。
 - 雪碧图缩略图由 `h-10`（实测 77×46px 装 1600×900 原图）提到 `h-24`（实测 177×102px），点开仍走 Lightbox 看整张原图。
 - 34 个「本体在盘但未生成」的集按用户裁定**按需生成**：点到哪一集才生成那一集，不自动后台排队。
+
+### 4.10 单格显示几何与分辨率（BUG-1301 M15）
+
+- **背景定位唯一实现**：`tauri-shell/src/lib/spriteFrame.ts::spriteTileBackground(image, cols, index)` 返回 `backgroundImage` / `backgroundSize` / `backgroundPosition` / `backgroundRepeat`。`backgroundSize = ${cols*100}% ${cols*100}%`，位置按 `col/(cols-1)`、`row/(cols-1)` 百分比取值（`cols===1` 取 `0%`）。**分母恒是 `cols`**，不是 `manifest.rows` —— ffmpeg 恒生成 `tile=10x10`，`rows` 只是有效帧行数。
+- **消费点**：换图器候选 `SpriteThumb` 与逐帧面板 `frame-pick-cell` 必须都调该 helper；禁止各自写 `-col*tile_w px` 原生像素定位（`max-h-full` / 弹性槽会把单格截掉一截）。两处显示槽还必须按 manifest 的 `tile_w / tile_h` 设 `aspectRatio`，竖版单格不能被固定 16:9 槽拉伸。
+- **生成参数**：`sprite_tile_dims()` 长边 384（横 384×216 / 竖 216×384 / 方 384×384，均为偶数）；ffmpeg `-q:v 4`；`SPRITE_REV = v4`。旧 v3 产物不再命中，显式生成后自然换新。
+- **真源边界**：仍只有 `ensure_sprite_manifest()` 一处 ffmpeg，浏览图继续从同一张雪碧图裁中间帧；本条只改显示几何与同一产物的分辨率/编码质量。
 
 ---
 
@@ -319,3 +326,4 @@ M5 裁定后的收敛（2026-11-30）：三项不再当作独立 UI 补丁，而
 | `M12` | 2026-12-02「1.换图边框出现回退样式问题. 2.换图功能失效. 2个换图功能1个有效1个无效. 3.浏览图无法正常在集中显示,集无图.」+「更换主图」按钮截图 | 已定位：两颗换图按钮当前源码仍共用 `POSTER_PICK_BTN_CLASS`，本轮无样式回退提交，局部截图不足以做几何判定；**功能失效根因**是逐帧面板 onClick 无条件写 episode，不读 `pickTarget`，cover 目标选帧后封面不变；**集无图**是封面只认 `media_item.poster`，`poster_frame_index` 只在 episode，运行时抽帧不落库。修法边界：P0 逐帧遵守受体（最小收窄入口或新增 `cover_frame_index`），P1 集无图认已落盘产物，样式必须几何判据。未改产品代码 | 本文件 §10；`tauri-shell/src/components/media/SeriesDetail.tsx`；`tauri-shell/src/lib/episodePresentation.ts`；`download-engine/crates/orig-media/src/media.rs` |
 | `M13` | 2026-12-02「从图片来看,底部是脱离整体框的,所有导致移动上去底部框圆角被破坏.我感觉需要重新设计这个组件,让点击按钮不在超出规格.」 | 确认不是“样式回退”，而是全宽贴片依赖父级裁切 + `backdrop-blur` 合成层导致底部方角露出。裁定：收口为唯一 `PosterPickButton`，按钮自带 `rounded-b-lg` 与父框对齐，去掉 `backdrop-blur`，聚焦环改 inset；仍保持全宽底部贴片，不改成图外按钮。已落地并加静态判据 | 本文件 §3 / §10.4；`tauri-shell/src/components/media/SeriesDetail.tsx`；`tauri-shell/verify/verify_poster_pick_geometry.cjs` |
 | `M14` | 2026-12-02 六条复报（红框错误筛选 / 换图逻辑 / 浏览图大小再发 / 次工具栏 px / TG 点击卡死 / TG 只看缺失） | **① 红框错误筛选**：文件域「全部水印判定」是恒空壳 —— 真栈 2210 条 `media_item` 仅 3 条非零判定（全 =2），且全在 `.blobs/<hash>`，而 `/api/files` 跳过一切 `.` 开头目录 ⇒ 文件域 `verdictOf()` 恒 0 ⇒「未标注」≡「全部」、「原厂·优质」恒 0 行、「脏水印」恒 0 行（全库 0 条）。按域界限 + 存在≠可用 + BUG-467 三条同向裁定：**撤销文件域次工具栏整行**，水印判定唯一落点回到网格分类视图（服务端过滤真收敛）；并移除文件域行集的 `watermarkVerdict` 过滤，杜绝「网格选了判定→切文件域整页 0 行」的跨视图污染。**② 换图受体**：逐帧入口只对 `pickTarget==='episode'` 开放 + onClick 受体守卫（`media_series` 无 `cover_frame_index`，cover 目标没有帧号可写）。**③ 浏览图大小**：两类图外框统一 `h-24 w-24` 固定槽 + 内图 `object-contain`（M11 的 P1 落地）。**④ 次工具栏 px**：三个下拉去掉 `h-7 text-[11px]` 覆写，回到 `NativeSelect` 默认 `h-8` + `text-xs`(12px) —— 11px 不在 `style.md` §3 的 13/12/10 三档里，h-7 与工具栏 h-8 同屏不齐。**⑤ TG 点击卡死**：频道/分组/监控三个 state 用模块级 last-known 初始化，数据 effect 去掉 `alive` 门槛（旧链路 health→3 页串行 fetchDialogs，538 频道期间纯空白）。**⑥ TG 只看缺失**：加 `onlyMissing` 开关，显示口径收敛到与 `ingest()` 同一个 `!m.downloaded` 判据 | 本文件 §3 / §9；`MediaLibraryPanel.tsx`；`SeriesDetail.tsx`；`TgPanel.tsx`；`TgFilterPanel.tsx`；判据 `verify_media_filter_surface.cjs` / `verify_poster_pick_target.cjs` / `verify_preview_frame_slots.cjs` / `verify_tg_panel_first_paint.cjs` / `verify_tg_filter_only_missing.cjs` |
+| `M15` | 2026-12-08「选帧的浏览图显示有问题,被不正常截取了. 生成图的清晰度也有问题,需要稍微再清晰点,现在打开就是马赛克.」 | 两项根因分离：① 选帧格按原生像素定位背景、显示槽却是弹性的 ⇒ 单格被切；统一改百分比背景映射（分母 `cols`，因为 ffmpeg 恒 10×10），两处消费点共用同一 helper。② 单格长边 160 + mjpeg `-q:v 7` + 默认 JPEG 75 ⇒ 放大即马赛克；长边提到 384、`-q:v 4`、JPEG 88，并升 `SPRITE_REV v4` 让旧低清缓存失效。守 BUG-1201 M5「唯一 ffmpeg 真源」不变 | 本文件 §4.1 / §4.10；`docs/design/decisions/sprite-frame-clarity-2026-12-08.md`；`download-engine/crates/orig-media/src/routes.rs`；`tauri-shell/src/lib/spriteFrame.ts` / `components/media/SeriesDetail.tsx`；git-bug BUG-1301 `5100ecd` |
