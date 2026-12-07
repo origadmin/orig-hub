@@ -18,6 +18,25 @@
       "forbiddenSiblingTestIds": ["mark-picked-inline"],
       "verifier": "tauri-shell/verify/verify_bug1279_mark_verdict_exclusive.cjs",
       "verifierSlotAssertions": ["episode-source-verdict", "data-mark-ids"]
+    },
+    {
+      "id": "series-ohc-ownership",
+      "testIds": ["series-ohc-packed-badge"],
+      "renderer": "tauri-shell/src/components/media/SeriesDetail.tsx",
+      "rendererSlotToken": "data-testid=\"series-ohc-packed-badge\"",
+      "rendererIdsToken": "data-ohc-count={ohcIds.size}",
+      "mount": "tauri-shell/src/components/media/SeriesDetail.tsx",
+      "mountAnchor": "data-testid=\"series-ohc-packed-badge\"",
+      "minMounts": 1,
+      "valueSource": "download-engine/crates/orig-media/src/media.rs",
+      "requiredValueTokens": ["packed_ohc_ids", "media_ohc_membership"],
+      "forbiddenValueTokens": ["size_as_ohc_membership"],
+      "writeSource": "download-engine/crates/orig-media/src/routes.rs",
+      "notifier": "record_ohc_membership(",
+      "minNotifierCalls": 1,
+      "forbiddenSiblingTestIds": ["ohc-badge-bypass-summary"],
+      "verifier": "tauri-shell/verify/verify_bug1289_ohc_badge_slot.cjs",
+      "verifierSlotAssertions": ["series-ohc-packed-badge", "data-ohc-count", "OHC"]
     }
   ]
 }

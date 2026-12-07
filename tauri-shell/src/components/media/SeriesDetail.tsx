@@ -3295,7 +3295,9 @@ export function SeriesDetail(props: {
               {detail.title}
             </h3>
             {/* BUG-1208：OHC 归属标记 —— 判据取后端 episode.packedOhcIds（落库事实），
-                无归属绝不渲染（零视觉回归）；同类徽标样式，不新增红框/黄框。 */}
+                无归属绝不渲染（零视觉回归）；同类徽标样式，不新增红框/黄框。
+                BUG-1289：这是固定状态位，槽位可见文本恒为产品标「OHC」；说明句只留 tooltip，
+                归属数量只留 data-ohc-count 属性，禁止长文案/计数进入槽位文本。 */}
             {(() => {
               const ohcIds = new Set<string>()
               for (const ep of detail.episodes) {
@@ -3309,7 +3311,7 @@ export function SeriesDetail(props: {
                   data-ohc-count={ohcIds.size}
                   title={`${t('media.series.packedInOhc')} (${ohcIds.size})`}
                 >
-                  {t('media.series.packedInOhc')} · {ohcIds.size}
+                  OHC
                 </span>
               )
             })()}
