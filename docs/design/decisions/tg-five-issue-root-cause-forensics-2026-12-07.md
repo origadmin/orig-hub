@@ -1,7 +1,7 @@
 ---
 status: decided
 topic: tg
-module: shell + engine + governance
+module: engine+shell
 date: 2026-12-07
 decided-by: 用户（2026-12-07 五点报障；第 5 点明确「现在我需要知道到底哪里有问题,而不是改这个问题」）
 decided-at: 2026-12-07
@@ -24,6 +24,9 @@ ref: docs/design/decisions/ingest-numbering-auto-evaluation-2026-11-25.md；docs
 | F4 | 新消息未置顶 = 后端 `ORDER BY id`、前端 `shownRules` 无 sort；点击已读不重排那半是对的，但「进入时置顶」从未实现 | 本文 §2-P3；`store.rs:2356-2361`、`TgPanel.tsx:2209-2230/3829-3837` | 用户第 3 点 + 源码走查 |
 | F5 | 「只看XXX」是规则缺口：文案标准禁止二次说明，但门禁只覆盖 base/hint 同值、固定 UI 复述句式、状态-原因并列三类，覆盖不到开关标签前缀与 hint 契约冲突 | 本文 §2-P4；`dev.md:104-112`、`check-copy-redundancy.py`、`zh-CN.json:1550-1554` | 用户第 4 点 + 门禁源码 |
 | F6 | 编号反复错的根因是 11-25 已裁定的「自动计算」第五模式从未实现、12-01 D8 改为四选一未走推翻流程、母缺陷 BUG-1052 在任务表未完成时被批量关闭 | 本文 §2-P5；`ingest-numbering-auto-evaluation-2026-11-25.md §3/§4.3/§7`、`ingest-dialog-standard.md §7 D8`、`TgPanel.tsx:5526/5813-5825/6831`、BUG-1052 评论 #8/#11/#12 | 用户第 5 点 + 裁定/代码/ Git 评论交叉核对 |
+| `M4` | 外部代号（BUG-1211 / `specs/tg-panel-layout-regression-2026-11-30.md`）：第二次交付后复报「问题没任何修复」，根因是 `children` 改造只覆盖 `TgFilterPanel` 一处；裁定四处调用点全改 + 检索框移出滚动体 | 本文 §2-P2 引用；原档 `tg-panel-layout-regression-2026-11-30.md:75` | BUG-1211 复报评论；本文引用外部结论，不重开裁定 |
+| `M13` | 外部代号（BUG-1280 / `specs/feature-tg.md`）：「只看已入库」按 `media_item` 登记态过滤，原定与字节态开关正交可叠加；该「可叠加」部分已被 M17 推翻 | 本文 §2-P4 引用；原档 `feature-tg.md:315` | 2026-12-04 22:16 用户「需要添加过滤已入库」；本文引用外部结论，不重开裁定 |
+| `M17` | 外部代号（BUG-1280 / `specs/feature-tg.md`）：用户 bin 验收 NG「两个开关是否排他」，裁定两筛选开关互斥排他，推翻 M13「可叠加」；并定位「筛选空」根因为旧 sidecar 返回无 `registered` 字段 | 本文 §2-P4 引用；原档 `feature-tg.md:316` | 2026-12-04 23:08 用户 NG 原话；本文引用外部结论，不重开裁定 |
 
 ## §1 五点原文与映射
 
@@ -60,7 +63,7 @@ ref: docs/design/decisions/ingest-numbering-auto-evaluation-2026-11-25.md；docs
 ### P4 — 开关文案规则与门禁缺口（BUG-1287）
 
 - `zh-CN.json:1550/1553`：`只看缺失` / `只看已入库`；筛选开关的结果集合本身就是「缺失 / 已入库」，`只看` 可由 `aria-pressed`/`data-active` 表达。
-- `zh-CN.json:1551/1554` 的 hint 再复述按钮语义，违反 `dev.md:109-110`；`tg.filterOnlyRegisteredHint` 还写「可与『只看缺失』叠加」，与 BUG-1280/M17 的互斥裁定直接矛盾。
+- `zh-CN.json:1551/1554` 的 hint 再复述按钮语义，违反 `dev.md:109-110`；`tg.filterOnlyRegisteredHint` 还写「可与『只看缺失』叠加」，与 BUG-1280 的 M13/M17 互斥裁定直接矛盾（M13 原始「可叠加」口径已被 M17 推翻）。
 - `scripts/check-copy-redundancy.py` 只有 R1（base/hint 值完全相同）、R2（固定 UI 复述句式）、R3（状态词与 reason 同义并列）；没有 R4 检查开关标签的操作前缀，也没有 hint 与交互契约（互斥/叠加）冲突检测，所以同类问题持续判绿。
 
 ### P5 — 自动计算第五模式悬空（BUG-1288）
