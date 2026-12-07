@@ -23,6 +23,9 @@ const SOURCE_URL = 'https://t.me/bug1269src/100'
    标题按后端 clean_title 口径 ⇒ "BUG1269深内容剧名EP7 原档无二次水印"。 */
 const DEEP_CAPTION = '剧情简介：\n🌟🔥《BUG1269深内容剧名》EP7 原档无二次水印 ⭐⭐⭐\n标签： #BUG1269短剧 #BUG1269'
 const DEEP_TITLE = 'BUG1269深内容剧名EP7 原档无二次水印'
+/* M10：真实收藏形态 = 说明在上 + 帖子链接在下，前面不一定有说明也要能识别。 */
+const SOURCE_CAPTION = 'BUG1269收藏说明剧名 EP3 原档\n' + SOURCE_URL
+const LEAD_TITLE = 'BUG1269收藏说明剧名 EP3 原档'
 
 let pass = 0
 let fail = 0
@@ -72,11 +75,15 @@ const hasPlainRuleKeyword = (s) =>
   !/sourceLinkUrl: sourceUrl/.test(s) &&
   /const ruleKeywordDefault = finalSegments\.length <= 1 \? finalTitle : ''/.test(s) &&
   /previewCacheItems\(p\)/.test(s)
+/* M10：正文含唯一帖子链接即深链，不再要求「正文恰好是链接」。 */
+const hasWideLinkRecognition = (s) =>
+  /const found = Array\.from\(new Set\(text\.match\(TME_LINK_RE\) \?\? \[\]\)\)/.test(s) &&
+  /found\.length === 1 \? found\[0\] : undefined/.test(s)
 const hasDeepTitle = (s) =>
   /function cleanCardTitle/.test(s) &&
   /const TITLE_LEAD_RE/.test(s) &&
-  /function deepCardTitle/.test(s) &&
-  /title: deepCardTitle\(p\)/.test(s) &&
+  /function titleFromCaption/.test(s) &&
+  /title: linkTitle/.test(s) &&
   /const deepTitle = useMemo/.test(s) &&
   /view\.title = deep\.deepTitle/.test(s) &&
   /const hitView = deep\.deepTitle/.test(s)
@@ -124,6 +131,8 @@ function staticChecks() {
     hasPlainRuleKeyword(panel))
   check('S9 深内容剧名按 clean_title 口径，折叠行与展开态同源',
     hasDeepTitle(panel))
+  check('S10 带说明文字的收藏消息也识别为深链（唯一帖子链接）',
+    hasWideLinkRecognition(panel))
 
   /* 反向证伪：同一谓词必须翻红，否则判据只是字符串游戏。 */
   const shallowOuter = panel.replace('onClick={handleCacheIngest}',
@@ -143,13 +152,17 @@ function staticChecks() {
     "const ruleKeywordDefault = finalSegments.length <= 1 ? finalTitle : ''",
     'const ruleKeywordDefault = props.ruleKeywordSource?.trim() || finalTitle')
   check('T6 牙齿：关键词塞回收藏链接 ⇒ S8 必红', !hasPlainRuleKeyword(legacyKeyword))
-  const legacyTitle = panel.replace('title: deepCardTitle(p)',
+  const legacyTitle = panel.replace('title: linkTitle',
     'title: hitTitleOf({ caption: p.item.caption, fileName: p.item.fileName, messageId: p.messageId })')
   check('T7 牙齿：标题退回裸取首行 ⇒ S9 必红', !hasDeepTitle(legacyTitle))
+  const narrowLink = panel.replace(
+    'return found.length === 1 ? found[0] : undefined',
+    'return undefined')
+  check('T8 牙齿：识别退回窄正则 ⇒ S10 必红', !hasWideLinkRecognition(narrowLink))
 }
 
 function installStub(page) {
-  return page.evaluate((sourceUrl, deepCaption) => {
+  return page.evaluate((sourceUrl, deepCaption, sourceCaption) => {
     const native = window.fetch.bind(window)
     window.__bug1269 = { calls: [] }
     const json = (body, status = 200) => new Response(JSON.stringify(body), {
@@ -159,7 +172,7 @@ function installStub(page) {
     const message = {
       channelId: 424242,
       messageId: 9001,
-      caption: sourceUrl,
+      caption: sourceCaption,
       type: 'text',
       hasMedia: false,
       date: 1765000000,
@@ -202,7 +215,7 @@ function installStub(page) {
             ...message,
             id: 9102,
             messageId: 9002,
-            caption: sourceUrl,
+            caption: sourceCaption,
           }],
           hasMore: false,
         })
@@ -219,7 +232,7 @@ function installStub(page) {
       }
       return native(input, init)
     }
-  }, SOURCE_URL, DEEP_CAPTION)
+  }, SOURCE_URL, DEEP_CAPTION, SOURCE_CAPTION)
 }
 
 async function openChannel(page) {
@@ -288,7 +301,7 @@ async function runLive() {
       dom.detailCount === 1 && dom.deepInDetail && dom.shallowCount === 0 &&
       dom.nestedReplacement === 0, JSON.stringify(dom))
     check('R8 标题=深内容剧名且只渲染一次，浅 URL / 引导行零出现',
-      dom.bubbleTitle === DEEP_TITLE && dom.titleCount === 1 && dom.shallowCount === 0 &&
+      dom.bubbleTitle === LEAD_TITLE && dom.titleCount === 1 && dom.shallowCount === 0 &&
       !dom.bubbleTitle.includes(SOURCE_URL) && !dom.bubbleTitle.includes('剧情简介'),
       JSON.stringify(dom))
     check('R3 深卡既有动作仍在（整组入库 / 应用内定位）',
@@ -329,7 +342,7 @@ async function runLive() {
       bodies[0].chatId === -100777 &&
       JSON.stringify([...bodies[0].messageIds].sort((a, b) => a - b)) === '[100,101]' &&
       !bodies[0].messageIds.includes(9001) && bodies[0].chatId !== 424242,
-      JSON.stringify(bodies))
+      bodies[0].titleHint === LEAD_TITLE, JSON.stringify(bodies))
     await page.screenshot(path.join(SHOTS, '02-deep-ingest.png'))
 
     /* 规则命中面（收集规则 / 查询命中共用 TgHitDetail）：同一条单链接必须同形态、同目标。 */
@@ -372,7 +385,7 @@ async function runLive() {
       ruleDom.shallowCount === 0 && ruleDom.deepInDetail &&
       ruleDom.nestedReplacement === 0 && ruleDom.ingest, JSON.stringify(ruleDom))
     check('R9 规则面标题同为深内容剧名，浅 URL 零出现',
-      ruleDom.hitTitle === DEEP_TITLE && ruleDom.shallowCount === 0 &&
+      ruleDom.hitTitle === LEAD_TITLE && ruleDom.shallowCount === 0 &&
       !ruleDom.hitTitle.includes(SOURCE_URL), JSON.stringify(ruleDom))
     await page.evaluate(() => document.querySelector('[data-testid="tg-hit-cache-ingest"]')?.click())
     if (!await waitFor(page, () => !!document.querySelector('[data-testid="tg-filter-cache-dialog"]'))) {

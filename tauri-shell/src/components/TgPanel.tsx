@@ -4971,26 +4971,36 @@ function cleanCardTitle(raw: string): string {
 /** 「剧情简介：」「标签：」等固定引导行不是剧名，跳过。 */
 const TITLE_LEAD_RE = /^(剧情简介|简介|标签|备注|说明|关键词)[:：]?$/
 
-/** 深内容剧名：跳过引导行后第一条清洗结果；兜底文件名，再兜底 #消息号。 */
-function deepCardTitle(p: TgLinkPreview): string {
-  for (const line of (p.item.caption ?? '').split('\n')) {
+/**
+ * 从任意 caption 取标题：逐行按 clean_title 口径清洗，跳过引导行，取第一条有效行。
+ * 收藏正文与被引用正文共用这一份口径，杜绝「来源不同就两套标题算法」。
+ */
+function titleFromCaption(caption?: string): string | undefined {
+  for (const line of (caption ?? '').split('\n')) {
     const cleaned = cleanCardTitle(line)
     if (!cleaned || TITLE_LEAD_RE.test(cleaned)) continue
     return cleaned
   }
-  return cleanCardTitle(p.item.fileName ?? '') || `#${p.messageId}`
+  return undefined
+}
+
+/** 深内容剧名：先取被引用正文，再兜底文件名 / #消息号。 */
+function deepCardTitle(p: TgLinkPreview): string {
+  return titleFromCaption(p.item.caption) ||
+    cleanCardTitle(p.item.fileName ?? '') || `#${p.messageId}`
 }
 
 /**
- * BUG-1269：只有「正文本身就是一个 t.me/<user>/<id> 帖子链接」的消息才算深链收藏。
- * 普通 caption 里夹带链接的消息继续走既有嵌套链接卡，动作集逐字不变。
+ * BUG-1269 M10：正文里出现**唯一一条**可解析 t.me 帖子链接就是深链收藏，
+ * 前面有没有剧名/说明都不影响（用户 04:50「t.me 帖子链接有，前面的不一定有」）。
+ * 旧版要求「正文恰好就是一条链接」是我自己加的窄限制，把大量带说明的真实收藏
+ * 消息漏在深链路径外 —— 它们仍按普通消息入库浅层链接，后续剧名/集号/规则全错。
+ * 多条链接仍退回原嵌套链接卡，避免一条消息挂多张卡。
  */
 function singleTmeLinkOf(text?: string): string | undefined {
   if (!text) return undefined
-  const trimmed = text.trim()
-  return /^https?:\/\/(?:www\.)?(?:t|telegram)\.me\/[A-Za-z0-9_]{2,}\/\d+$/i.test(trimmed)
-    ? trimmed
-    : undefined
+  const found = Array.from(new Set(text.match(TME_LINK_RE) ?? []))
+  return found.length === 1 ? found[0] : undefined
 }
 
 /** BUG-1269：深链入库目标（被引用媒体），`group` 决定是否复用整组入库弹窗。 */
@@ -5000,7 +5010,7 @@ interface DeepIngestTarget {
 }
 
 /** preview → FeedItem[]：只有带媒体附件的成员才允许入队（BUG-726 的门禁不放宽到纯文本）。 */
-function previewCacheItems(p: TgLinkPreview): FeedItem[] {
+function previewCacheItems(p: TgLinkPreview, ingestTitle?: string): FeedItem[] {
   const members: TgMediaItem[] = p.album && p.album.length > 1
     ? p.album
     : [{ ...p.item, id: p.messageId }]
@@ -5010,19 +5020,19 @@ function previewCacheItems(p: TgLinkPreview): FeedItem[] {
      收集规则筛选（用户原话「破坏性的链接错误进入筛选」）。 */
   return members
     .filter((m) => m.hasMedia === true || Boolean(m.type))
-    .map((m) => Object.assign(fromLive(p.chatId, m), { channelTitle, ingestTitle: deepCardTitle(p) }))
+    .map((m) => Object.assign(fromLive(p.chatId, m), { channelTitle, ingestTitle: ingestTitle ?? deepCardTitle(p) }))
 }
 
 /** 单条入库保持「被引用帖子本身」优先；它无媒体时退回同组第一条有字节的成员。 */
-function previewCacheSingle(p: TgLinkPreview): FeedItem | undefined {
+function previewCacheSingle(p: TgLinkPreview, ingestTitle?: string): FeedItem | undefined {
   if (p.item.hasMedia === true || Boolean(p.item.type)) {
     const channelTitle = p.title || (p.username ? `@${p.username}` : p.url)
     return Object.assign(fromLive(p.chatId, { ...p.item, id: p.messageId }), {
       channelTitle,
-      ingestTitle: deepCardTitle(p),
+      ingestTitle: ingestTitle ?? deepCardTitle(p),
     })
   }
-  return previewCacheItems(p)[0]
+  return previewCacheItems(p, ingestTitle)[0]
 }
 
 /**
@@ -5066,18 +5076,32 @@ function useDeepLinkIngestTarget(
   const sourceUrl = useMemo(() => singleTmeLinkOf(text), [text])
   const deep = useTmeLinkPreviews(sourceUrl)
   const [hint, setHint] = useState<string | null>(null)
+  /* BUG-1269 M9/M10：折叠行、展开详情、入库标题三者共用同一个标题真源。
+     M10：收藏正文自带说明时它就是标题（用户写在前、链接在后）；只有纯链接消息
+     才退回被引用帖子的 caption。两处共用 titleFromCaption，不另造算法。 */
+  const deepTitle = useMemo(() => {
+    const lead = titleFromCaption(text)
+    if (lead) return lead
+    for (const url of deep.links) {
+      const p = deep.previews[url]
+      if (p && !(p.chatId === selfChatId && p.messageId === selfMessageId)) {
+        return deepCardTitle(p)
+      }
+    }
+    return undefined
+  }, [text, deep.links, deep.previews, selfChatId, selfMessageId])
   const deepTarget = useMemo<DeepIngestTarget | undefined>(() => {
     if (!sourceUrl) return undefined
     for (const url of deep.links) {
       const p = deep.previews[url]
       if (!p || (p.chatId === selfChatId && p.messageId === selfMessageId)) continue
-      const items = previewCacheItems(p)
+      const items = previewCacheItems(p, deepTitle)
       if (items.length > 1) return { items, group: true }
-      const single = previewCacheSingle(p)
+      const single = previewCacheSingle(p, deepTitle)
       if (single) return { items: [single], group: false }
     }
     return undefined
-  }, [sourceUrl, deep.links, deep.previews, selfChatId, selfMessageId])
+  }, [sourceUrl, deep.links, deep.previews, selfChatId, selfMessageId, deepTitle])
   /* preview 尚未回来时点击再解析一次：不把「还没回来」误判成「无媒体」，
      也不静默入队浅层消息。 */
   const resolve = useCallback(async (): Promise<DeepIngestTarget | undefined> => {
@@ -5086,25 +5110,14 @@ function useDeepLinkIngestTarget(
     try {
       const p = await fetchTgLinkPreview(sourceUrl)
       if (!p || (p.chatId === selfChatId && p.messageId === selfMessageId)) return undefined
-      const items = previewCacheItems(p)
+      const items = previewCacheItems(p, deepTitle)
       if (items.length > 1) return { items, group: true }
-      const single = previewCacheSingle(p)
+      const single = previewCacheSingle(p, deepTitle)
       return single ? { items: [single], group: false } : undefined
     } catch {
       return undefined
     }
-  }, [deepTarget, sourceUrl, selfChatId, selfMessageId])
-  /* BUG-1269 M9：折叠行与展开详情共用同一个深内容剧名。
-     两态都取自这里，禁止一处显示浅层 URL、另一处显示正文引导行。 */
-  const deepTitle = useMemo(() => {
-    for (const url of deep.links) {
-      const p = deep.previews[url]
-      if (p && !(p.chatId === selfChatId && p.messageId === selfMessageId)) {
-        return deepCardTitle(p)
-      }
-    }
-    return undefined
-  }, [deep.links, deep.previews, selfChatId, selfMessageId])
+  }, [deepTarget, sourceUrl, selfChatId, selfMessageId, deepTitle])
 
   return {
     sourceUrl,
@@ -5191,8 +5204,10 @@ const LinkEmbeds = memo(function LinkEmbeds({
         /* BUG-1003 P1-①：preview 后端顺带解出的相册整组成员（含本帖）。仅当 ≥2 条时才算
            「组」，否则退化为单条入库（与后端 album 字段的口径一致，不假装有组）。 */
         const album = p.album && p.album.length > 1 ? p.album : undefined
-        const cacheItems = previewCacheItems(p)
-        const cacheSingle = previewCacheSingle(p)
+        /* M10：收藏正文有说明 ⇒ 它就是标题/入库名；纯链接 ⇒ 退回被引用内容。 */
+        const linkTitle = titleFromCaption(text) ?? deepCardTitle(p)
+        const cacheItems = previewCacheItems(p, linkTitle)
+        const cacheSingle = previewCacheSingle(p, linkTitle)
         const cacheGroup = album ? cacheItems : undefined
         const channelTitle = p.title || (p.username ? `@${p.username}` : p.url)
         /* ★ BUG-1003 终局：链接卡与入库面**同一个视图模型 + 同一套模板**。
@@ -5202,9 +5217,9 @@ const LinkEmbeds = memo(function LinkEmbeds({
           channelId: p.chatId,
           messageId: p.messageId,
           type: p.item.type,
-          /* BUG-1269 M9：深内容剧名 = 后端 clean_title 同口径结果；
-             不再用 hitTitleOf 裸取首行（会露出 URL / 「剧情简介：」）。 */
-          title: deepCardTitle(p),
+          /* BUG-1269 M9/M10：标题 = 后端 clean_title 同口径结果；收藏正文有说明时
+             优先用它，纯链接才退回被引用正文。绝不再裸取首行露出 URL。 */
+          title: linkTitle,
           fileName: p.item.fileName,
           caption: p.item.caption,
           captionSegments: p.item.captionSegments,

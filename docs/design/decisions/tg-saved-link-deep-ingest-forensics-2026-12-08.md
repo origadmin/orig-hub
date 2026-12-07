@@ -28,6 +28,7 @@ ref: docs/design/specs/feature-tg.md §9.2/§9.3（频道入库三入口与唯�
 | T7 | 展开复现时浅 URL 仍出现 2 次：第 2 次来自深卡新加的「来源 URL」行，而外层折叠行标题本身就是那一条 URL。撤掉来源行，保留折叠行标题这**唯一一次**出现；深内容卡仍一步展开 | `TgPanel.tsx::LinkEmbeds` 的 `belowCaption`；判据 R2 `shallowCount === 1` | 真栈 CDP 首轮 `shallowCount=2` FAIL，撤行后 14/14 PASS |
 | T8 | 用户追问「之前范围的问题仍然没有解决吧? 现在又多了预览. 这些在规则上怎么入库?」⇒ 复核坐实**规则命中面漏改**：`TgHitDetail` 仍是浅层入库 + `belowCaption` 嵌套展开。补 `HitDetailPane` 与频道流共用 `useDeepLinkIngestTarget`。**本节点末尾的「规则关键词改取原收藏链接」结论已被 `M9` 推翻，禁止再按它改代码** | `TgPanel.tsx::HitDetailPane`；本文 §7；判据 S7/S8/T5/T6/R5–R7 | 用户 2026-12-08 02:48 质疑 |
 | `M9` | **用户裁定标题与规则关键词都要回到普通内容口径**：① 标题取深内容剧名（后端 `clean_title` 同口径），不是浅层 URL、不是「剧情简介：」引导行，折叠行与展开态共用同一个标题且只渲染一次；② 收集规则关键词禁止塞收藏链接——`sourceLinkUrl`/`ruleKeywordSource` 全部移除，回到 `finalTitle` 拆分词（多段⇒空=不建规则）；③ 入库 `titleHint`/`seriesHint` 用清洗后的剧名，不得把整段 caption 带进剧集名。T7 的「浅 URL 保留 1 次」同步作废，改为 **0 次** | `TgPanel.tsx::cleanCardTitle`/`deepCardTitle`/`FeedItem.ingestTitle`/`HitRowWithDeep`，`TgMediaCard.tsx::hideTitle`；本文 §8；判据 S8/S9/T6/T7/R2/R4–R9 | 用户 04:32「链接的标题显示有问题…和普通内容规则一样,而不是破坏性的链接错误进入筛选.这是基础逻辑吧?」；25/25 PASS |
+| `M10` | **用户 04:50 再次否定提问方式并给出真因**：t.me 帖子链接确实在收藏正文里、前面的说明「不一定有」，格式来源从未更新——是我自己把 `singleTmeLinkOf` 写成「正文恰好一条链接」的窄正则，把带说明的真实收藏消息漏出深链路径，它们仍按普通消息入库浅层链接，于是剧名/集号/规则全错。放宽为「正文含唯一可解析帖子链接」即深链；标题真源 = 收藏说明（`titleFromCaption`），无说明才退回被引用正文；入库 `ingestTitle` / 展开标题 / 折叠标题 / 规则关键词四者同源 | `TgPanel.tsx::singleTmeLinkOf`/`titleFromCaption`/`useDeepLinkIngestTarget`/`previewCache*`，`verify_bug1269_deep_link_ingest.cjs` S10/T8/R4/R8/R9；本文 §9 | 用户原话「t.me 帖子链接有, 前面的不一定有,中间没有更新过. 也许是你中间的变更」；27/27 PASS |
 
 ## §1 首报种属
 
@@ -154,3 +155,17 @@ if ch.ingest_target != 0 {
 - `previewCacheItems` / `previewCacheSingle` 移除 `sourceLinkUrl` 注入，改带 `ingestTitle`；`FilterCacheDialog` 删除 `ruleKeywordSource` prop。
 
 **判据反转**：S8 从「关键词=原链接」反转为「关键词只取标题拆分词且无链接污染」；R2/R5 从「浅 URL 1 次」改为「0 次」；R4/R6 捕获 POST body 断言 `titleHint`/`seriesHint` = `BUG1269深内容剧名EP7 原档无二次水印`（原为整段 caption）；新增 R8/R9 读真实 DOM 标题与标题元素数量。静态 16 + 真栈 9 = **25 passed / 0 failed**。
+
+## §9 深链识别过窄：真正让后续规则全错的根因（`M10`，2026-12-08 04:50）
+
+用户原话：「t.me 帖子链接有，前面的不一定有，中间没有更新过。也许是你中间的变更。」并明确反对继续追问格式——格式、来源、内容本来就清楚。
+
+**根因**：前端 `singleTmeLinkOf` 被我写成 `/^https?:\/\/...\/<id>$/` —— 只有「正文恰好是一条链接」才算深链。真实收藏消息里链接存在，但前面可能带说明、也可能不带。带说明的那些全部落到普通入库路径：入队收藏消息自身（浅层），于是标题是 URL、剧名错、集号错、收集规则关键词也跟着错。后端 `login.rs::first_tme_deep_link` 一直是在正文任意位置查找 marker，只有前端漏了这一半。
+
+**修正**：
+1. `singleTmeLinkOf` 改为取正文中**唯一一条**可解析帖子链接（`TME_LINK_RE` 去重后 `length === 1`）；多条链接仍退回原嵌套链接卡。
+2. 新增 `titleFromCaption()`：逐行按后端 `clean_title` 口径清洗、跳过引导行、取第一条有效行。收藏正文与被引用正文共用它，不另造算法。
+3. 标题真源优先级：`titleFromCaption(收藏正文)` → `deepCardTitle(被引用 preview)` → 文件名 / `#id`。`useDeepLinkIngestTarget().deepTitle` 同时供折叠行、展开卡；`ingestTitle` 随 `previewCacheItems/Single` 下传给 `FilterCacheDialog.defaultName` → `titleHint`/`seriesHint`。判断与入库走同一份。
+4. 收集规则关键词保持 M9 的普通口径（标题拆分词），不再随链接形态分叉。
+
+**判据**：S10 + T8 锁住识别放宽；R4/R6 捕获 POST 断言 `titleHint` = 收藏说明剧名而非 URL；R8/R9 断言两态标题同源。静态 18 + 真栈 9 = **27 passed / 0 failed**。
