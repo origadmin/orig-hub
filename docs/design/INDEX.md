@@ -113,7 +113,7 @@
 | 数据刷新模型 | `standards/data-refresh.md` | 现行标准 | ❌ 待补 |
 | 媒体库 / 文件域 | `prd/media-library-layout-prd-2026-09-28.md` + `prd/media-library-management-prd-2026-09-22.md` | PRD | ❌ 待补 |
 | 剧集域 | `architecture/series-module-boundary.md` + `architecture/episode-binding-model-decision-2026-09-29.md` + `architecture/episode-segment-model-2026-09-29.md` | 架构 / 模型 | ❌ 待补 |
-| TG / 来源域 | `prd/tg-ux-requirements.md` + `decisions/tg-media-ux-confusion-assessment-2026-09-22.md` + `architecture/tg-plugin-decoupling-2026-10-30.md` | PRD + 评估 + 架构 | ❌ 待补 |
+| TG / 来源域 | `prd/tg-ux-requirements.md` + `decisions/tg-media-ux-confusion-assessment-2026-09-22.md` + `architecture/tg-plugin-decoupling-2026-10-30.md` + `decisions/tg-five-issue-root-cause-forensics-2026-12-07.md`（五点报障根因：命中卡双描边 / 收集规则滚动 / 新消息排序 / 开关文案规则 / 自动计算模式悬空） | PRD + 评估 + 架构 + 取证档 | ⚠️ 取证档已定根因，修复项分列 BUG-1284~1288；改 TG 列表/编号前先对齐 |
 | 入库流水线 | `specs/feature-ingest.md` + `architecture/ingest-fact-layer-2026-10-13.md` + `decisions/ingest-pipeline-boundary-2026-10-17.md` | 功能设计书 + 架构 + 边界 | ✅ 功能设计书已补；架构档仍有效 |
 | 播放 / 投递 | `architecture/play-to-ingest-design.md` + `architecture/playback-delivery-optimal-2026-10-13.md` | 架构 | ❌ 待补 |
 | 插件系统（含格式转换） | `architecture/plugin-standalone-and-db-separation-2026-10-30.md` + `decisions/plugin-system-roadmap-2026-10-29.md` + `decisions/plugin-page-template-and-transcode-redesign-2026-11-08.md`；开发现状/路线见 `decisions/plugin-development-status-roadmap-2026-11-26.md`，作者入口见 `docs/PLUGIN_DEV_GUIDE.md` | 架构 + 路线图 + 开发路线档 | ❌ 待补 |
