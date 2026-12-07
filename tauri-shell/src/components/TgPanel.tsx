@@ -744,6 +744,8 @@ export function TgPanel(
    * 这不是恢复 doneAt 显示过滤：doneAt 仍是停止监听控制态，不参与显示。
    */
   const [readFilterIds, setReadFilterIds] = useState<Set<number>>(() => new Set())
+  /* BUG-1286：进入时排序快照只建一次；点击已读只清 newHits，不改顺序。 */
+  const ruleOrderRef = useRef<number[] | null>(null)
   // 唯一快照回写点：所有 setFilters 写入口（打开快照 / 更新后回拉 / 点击已读）都
   // 经这一条，避免六处各写一份快照而对不上（数据唯一性）。
   useEffect(() => {
@@ -2220,8 +2222,21 @@ export function TgPanel(
      */
     const q = filterQuery.trim().toLowerCase()
     const active = filters.filter((f) => !(f.doneAt && f.doneAt > 0))
-    if (q === '') return active
-    return active.filter(
+    if (ruleOrderRef.current == null && active.length > 0) {
+      ruleOrderRef.current = [...active]
+        .sort((a, b) => Number((b.newHits ?? 0) > 0) - Number((a.newHits ?? 0) > 0))
+        .map((f) => f.id)
+    }
+    const snap = ruleOrderRef.current
+    const ordered = snap
+      ? [...active].sort((a, b) => {
+          const ai = snap.indexOf(a.id)
+          const bi = snap.indexOf(b.id)
+          return (ai < 0 ? Number.MAX_SAFE_INTEGER : ai) - (bi < 0 ? Number.MAX_SAFE_INTEGER : bi)
+        })
+      : active
+    if (q === '') return ordered
+    return ordered.filter(
       (f) =>
         f.label.toLowerCase().includes(q) || f.keyword.toLowerCase().includes(q),
     )
