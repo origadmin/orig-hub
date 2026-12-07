@@ -88,7 +88,7 @@ supersedes: 旧 `context-actions.md` §2 把 `files` 标为「媒体库」的 `f
 
 ---
 
-## 6. 跨视图焦点信号的消费生命周期（BUG-1296，2026-12-07）
+## 6. 跨视图焦点信号的消费生命周期（BUG-1296 / 1298，2026-12-07）
 
 > 用户裁定：「跳转 → 媒体库 → 剧集详情」是一条完整意图，只到媒体库墙 = 没完成。
 > 这条出口被反复关闭、反复复报，根因不在落点分支，而在**消费信号的生命周期**。
@@ -108,6 +108,23 @@ supersedes: 旧 `context-actions.md` §2 把 `files` 标为「媒体库」的 `f
    `setDetail`。旧实例的设置落不到新实例，mode 回流只设视图与 id。
 
 判据：`verify_bug1296_go_library_landing.cjs`（静态 / 反向牙齿 / 真栈落点）。
+
+### 6.1 同构推广：`pendingTgFocus`（BUG-1298）
+
+上述四条对**所有** `store` 承载的跨视图一次性焦点信号一视同仁。仓库里第二处是
+`pendingTgFocus`（"在 TG 中查看" ⇒ `TgPanel`），旧实现踩的是同一坑：
+
+- effect body 里 `setPendingTgFocus(null)`（该值正是自身依赖）；
+- `channels` / `monitoredSet` 也在依赖里 —— 首次跳转要先 `addTgMonitoredChannel` +
+  `refreshMonitored`，这次异步**必然**改动 `monitoredSet` ⇒ 依赖 churn 触发 cleanup ⇒
+  `cancelled=true` ⇒ `if (cancelled) return` 把"选中频道 + 定位消息"丢弃。
+
+修法与四条契约一致：模块级 token（按 `chatId:messageId` 键一次性消费）、
+effect 不返回 cleanup、信号只在异步结束后由本轮清、`channels` 未加载时不占 token
+（等依赖到位重跑）。判据：`verify_bug1298_tg_focus_landing.cjs`（静态 / 反向牙齿）。
+
+**防复发扫描口径**：新增任何 `pending*Focus` / 跨视图信号时，必须逐条对照 §6 四条；
+验收判据必须含"恢复旧实现必红"的反向牙齿，而不是只断言新代码长什么样。
 
 ---
 

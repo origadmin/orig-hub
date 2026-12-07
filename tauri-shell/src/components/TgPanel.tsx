@@ -209,6 +209,23 @@ let lastKnownFolders: TgFolder[] = []
 let lastKnownMonitored: TgMonitoredChannel[] = []
 let lastKnownFilters: TgMonitorFilter[] = []
 
+/**
+ * BUG-1298：「在 TG 中查看」跳转焦点的一次性消费标记（模块级，跨实例/跨重挂载）。
+ *
+ * 与 `MediaLibraryPanel` 的 `consumedFocusToken`（BUG-1296）同源同构：
+ * 旧实现在本 effect 的异步 body 里 `setPendingTgFocus(null)`，而 `pendingTgFocus`
+ * 正是本 effect 自己的依赖 —— 依赖突变触发 cleanup 把 `cancelled` 置 true，
+ * 随后「选中频道 + 定位消息」的落地语句 `if (cancelled) return` 被丢弃。
+ * 更隐蔽的是 `channels` / `monitoredSet` 也在依赖里：首次点「在 TG 中查看」
+ * 时频道未监控 ⇒ `await addTgMonitoredChannel` + `refreshMonitored()` 会改
+ * `monitoredSet`，依赖变化再次触发 cleanup ⇒ 这次跳转**必然**被取消。
+ * 表现就是「点了弹框/详情里的按钮，却没落到正确的消息位置」。
+ *
+ * 契约：跳转意图一旦发出必须走完，不受面板实例生命周期与异步依赖churn影响；
+ * 一次性由 token 保证（同一坐标不重复消费），信号只在异步结束后由本轮清。
+ */
+let consumedTgFocusToken: string | null = null
+
 /** cache/tasks 等值短路签名（单一真源；首屏快照与显式刷新共用）。 */
 function cacheTasksSignature(task: TgCacheTask | null, queued: TgQueuedTask[]): string {
   const queuedSig = queued.map((q) => q.id).join(',')
@@ -2353,40 +2370,46 @@ export function TgPanel(
   useEffect(() => {
     const focus = pendingTgFocus
     if (!focus) return
+    const key = `${focus.chatId}:${focus.messageId}`
+    if (consumedTgFocusToken === key) return
     const { chatId, messageId } = focus
-    let cancelled = false
-    void (async () => {
-      if (!monitoredSet.has(chatId)) {
-        const ch = channels.find((c) => c.id === chatId)
-        if (!ch) {
-          if (channels.length > 0) {
-            setPendingTgFocus(null)
-            setError(t('tg.locateNoChannel'))
-          }
-          return
+    if (!monitoredSet.has(chatId)) {
+      const ch = channels.find((c) => c.id === chatId)
+      if (!ch) {
+        // channels 还没加载完 ⇒ 不判失败、不占 token：等 channels 到位由 deps 重跑。
+        // 只有列表已加载却仍无该频道，才是坐标无效的既成事实（清信号 + 报错）。
+        if (channels.length > 0) {
+          consumedTgFocusToken = null
+          setPendingTgFocus(null)
+          setError(t('tg.locateNoChannel'))
         }
-        try {
+        return
+      }
+    }
+    // 到这里要么频道已监控、要么目标频道已在列表里（可加监控）——跳转意图成立，占 token。
+    consumedTgFocusToken = key
+    void (async () => {
+      try {
+        if (!monitoredSet.has(chatId)) {
+          const ch = channels.find((c) => c.id === chatId)!
           await addTgMonitoredChannel({ channelId: ch.id, title: ch.title, username: ch.username })
           await refreshMonitored()
-        } catch (e) {
-          if (!cancelled) {
-            setPendingTgFocus(null)
-            setError(e instanceof Error ? e.message : String(e))
-          }
-          return
+        }
+        // TGM-03：定位焦点 = 互斥切入 `channel:<chatId>`（单一写面）
+        cameFromListRef.current = null
+        onTgModeChange(`channel:${chatId}`)
+        setHighlightKey(null)
+        setLocateReq({ chatId, messageId })
+      } catch (e) {
+        setError(e instanceof Error ? e.message : String(e))
+      } finally {
+        // 只有本轮仍是当前消费者时才清信号与 token：后来点的另一个坐标不能被旧轮清掉。
+        if (consumedTgFocusToken === key) {
+          consumedTgFocusToken = null
+          setPendingTgFocus(null)
         }
       }
-      if (cancelled) return
-      // TGM-03：定位焦点 = 互斥切入 `channel:<chatId>`（单一写面）
-      cameFromListRef.current = null
-      onTgModeChange(`channel:${chatId}`)
-      setHighlightKey(null)
-      setLocateReq({ chatId, messageId })
-      setPendingTgFocus(null)
     })()
-    return () => {
-      cancelled = true
-    }
   }, [pendingTgFocus, monitoredSet, channels, refreshMonitored, setError, setPendingTgFocus, t])
 
   /**

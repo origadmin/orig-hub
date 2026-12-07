@@ -168,7 +168,7 @@ export function TaskRow({
 
         {/* 名称 + 状态徽标 + 附加徽标 / 次级来源行 */}
         <div className="min-w-0 flex-1">
-          <div className="flex min-w-0 items-center gap-2">
+          <div className="flex h-8 min-w-0 items-center gap-2">
             {/* M15：`min-w-0` 是这里的关键。flex item 默认 `min-width:auto`，
                 长标题不会收缩到内容以下 ⇒ `truncate` 形同虚设，被挤掉的是右边的
                 状态徽章（用户实测「完成」被压成竖排）。`flex-1` 让标题吃掉
@@ -177,13 +177,17 @@ export function TaskRow({
               {name}
             </p>
             {/*
-             * BUG-1297：状态徽标与右侧动作按钮必须同高、同中线。
-             * Badge 自身 `py-0.5 text-[11px] leading-4` 算出来 22px，而动作区
-             * `Button size="sm"` 是 `h-8` = 32px；外层 `items-start` 让两者顶部
-             * 对齐却留下 5px 中线错位，用户实测「完成和右边三个按钮不是一条线」。
-             * 这里把徽标抬到与动作按钮同一高度（不是改按钮），状态语义与变体不变。
+             * BUG-1297 NG 回滚（2026-12-07 用户：「完成外框样式变圆了，破坏样式」）：
+             * 上一版用 `className="h-8"` 从外部把 Badge 拉到 32px —— Badge 是
+             * `rounded-full` 定尺寸原子（badge.tsx M15 注释明写「任何父容器都不许
+             * 把它压窄/变形」），外部强加 h-8 会把 22px 胶囊撑成大圆角外框，破坏
+             * 既有视觉。这是典型的「对齐问题用拉伸元素解决」反模式。
+             *
+             * 正解：徽标保持自身契约（22px 紧凑胶囊），由**容器**承担对齐 ——
+             * 标题行 `h-8 items-center` 与右侧 Button(size="sm"=h-8) 等高，
+             * 徽标在行内垂直居中，两者中线自然重合。改容器不改原子。
              */}
-            <Badge variant={badge.variant} className="h-8">{badge.text}</Badge>
+            <Badge variant={badge.variant}>{badge.text}</Badge>
             {badgesExtra}
           </div>
           <div
