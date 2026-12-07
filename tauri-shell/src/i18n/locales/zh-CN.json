@@ -1688,6 +1688,7 @@
   "tg.linkIngestGroup": "整组入库",
   "tg.linkAlbumGroupCount": "相册组 · {n}",
   "tg.linkIngestHint": "只入库当前预览的这一条；若属于相册，改用「整组入库」",
+  "tg.linkNoMedia": "链接指向的内容没有可缓存媒体",
   "tg.monitorToggleHint": "打开＝跟踪这个频道的新内容；关闭＝不再跟踪",
   "tg.navAll": "全部订阅",
   "tg.navChannels": "订阅分组",

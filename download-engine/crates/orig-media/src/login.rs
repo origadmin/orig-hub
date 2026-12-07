@@ -202,6 +202,89 @@ pub struct LinkPreview {
     pub album: Option<Vec<MediaItem>>,
 }
 
+/// BUG-1269：正文里可解析的 `t.me/<username>/<id>` 深链。
+///
+/// 与 `TgClient::link_preview` 的形状边界逐字对齐：只认公开频道/用户的
+/// `<username>/<消息号>`；`t.me/c/...`（私有频道缺 access_hash）、`t.me/s/...`
+/// （预览页）、邀请链接与 `?start=` bot 链接都**不算深链**。这样自动归档
+/// 只需在 `has_media=false` 的消息里对这一小类开例外，普通纯文本继续被
+/// BUG-726 门禁拦住。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TmeDeepLink {
+    pub username: String,
+    pub message_id: i64,
+    /// 规范化链接，直接喂 `TgClient::link_preview`。
+    pub url: String,
+}
+
+/// 取正文里第一条可解析的 t.me 深链；没有就返回 `None`。
+pub fn first_tme_deep_link(text: &str) -> Option<TmeDeepLink> {
+    let lower = text.to_ascii_lowercase();
+    // 长的放前面，避免 `telegram.me/` 被 `t.me/` 的短匹配抢先。
+    let markers = ["telegram.me/", "t.me/"];
+    let mut from = 0usize;
+    while from < lower.len() {
+        let mut best: Option<(usize, usize)> = None;
+        for marker in markers {
+            if let Some(rel) = lower[from..].find(marker) {
+                let pos = from + rel;
+                if best.map(|(p, _)| pos < p).unwrap_or(true) {
+                    best = Some((pos, marker.len()));
+                }
+            }
+        }
+        let (pos, mlen) = best?;
+        let after = pos + mlen;
+        // 前面若紧贴字母/数字/下划线/连字符，说明是 `xt.me/...` 之类的伪域名。
+        let boundary_ok = pos == 0 || {
+            let c = text.as_bytes()[pos - 1];
+            !(c.is_ascii_alphanumeric() || c == b'_' || c == b'-')
+        };
+        if boundary_ok {
+            if let Some(link) = parse_tme_deep_link_tail(&text[after..]) {
+                return Some(link);
+            }
+        }
+        from = after;
+    }
+    None
+}
+
+fn parse_tme_deep_link_tail(rest: &str) -> Option<TmeDeepLink> {
+    let mut parts = rest.splitn(2, '/');
+    let username = parts.next()?.trim();
+    let tail = parts.next()?;
+    if username.len() < 2 || username.len() > 32 {
+        return None;
+    }
+    if !username
+        .bytes()
+        .all(|c| c.is_ascii_alphanumeric() || c == b'_')
+    {
+        return None;
+    }
+    // 私有频道 / 预览页 / 邀请与 sticker 快捷路径都不是「帖子深链」。
+    if matches!(
+        username.to_ascii_lowercase().as_str(),
+        "c" | "s" | "joinchat" | "addstickers"
+    ) {
+        return None;
+    }
+    let digits: String = tail.chars().take_while(|c| c.is_ascii_digit()).collect();
+    if digits.is_empty() || digits.len() > 10 {
+        return None;
+    }
+    let id: i64 = digits.parse().ok()?;
+    if id <= 0 || id > i32::MAX as i64 {
+        return None;
+    }
+    Some(TmeDeepLink {
+        username: username.to_string(),
+        message_id: id,
+        url: format!("https://t.me/{username}/{id}"),
+    })
+}
+
 /// 一次媒体下载的落盘结果。
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DownloadOutcome {
@@ -545,6 +628,41 @@ pub enum ClientError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// BUG-1269：只认公开帖深链，普通文本与私有/邀请/预览链接一律不触发转换。
+    #[test]
+    fn first_tme_deep_link_scope_is_narrow_bug1269() {
+        let cases = [
+            ("https://t.me/mychannel/20945", Some(("mychannel", 20945i64))),
+            ("http://www.t.me/mychannel/20945", Some(("mychannel", 20945))),
+            ("t.me/mychannel/20945", Some(("mychannel", 20945))),
+            ("看这个 https://telegram.me/mychannel/20945 谢谢", Some(("mychannel", 20945))),
+            ("https://t.me/mychannel/20945?start=abc", Some(("mychannel", 20945))),
+        ];
+        for (text, want) in cases {
+            let got = first_tme_deep_link(text);
+            assert_eq!(
+                got.as_ref().map(|l| (l.username.as_str(), l.message_id)),
+                want,
+                "深链解析漂移: {text}"
+            );
+            if let Some(link) = got {
+                assert_eq!(link.url, format!("https://t.me/{}/{}", link.username, link.message_id));
+            }
+        }
+        for text in [
+            "普通文本没有链接",
+            "https://t.me/mychannel",              // 只有用户名
+            "https://t.me/c/100123/20945",         // 私有频道缺 access_hash
+            "https://t.me/s/mychannel",            // 网页预览页
+            "https://t.me/+abcdef",                // 邀请链接
+            "https://t.me/mychannel?start=abc",    // bot 深链，不是帖子
+            "https://xt.me/mychannel/20945",       // 伪域名
+            "https://t.me/mychannel/0",            // 非法消息号
+        ] {
+            assert_eq!(first_tme_deep_link(text), None, "不该触发深链转换: {text}");
+        }
+    }
 
     /// BUG-194 策略钉子（纯函数层）：空标题永不落空，且按 id 可辨识。
     ///

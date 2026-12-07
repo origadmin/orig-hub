@@ -4992,12 +4992,82 @@ function extractTmeLinks(text: string): string[] {
   return Array.from(new Set(found)).slice(0, 2)
 }
 
+/**
+ * BUG-1269：只有「正文本身就是一个 t.me/<user>/<id> 帖子链接」的消息才算深链收藏。
+ * 普通 caption 里夹带链接的消息继续走既有嵌套链接卡，动作集逐字不变。
+ */
+function singleTmeLinkOf(text?: string): string | undefined {
+  if (!text) return undefined
+  const trimmed = text.trim()
+  return /^https?:\/\/(?:www\.)?(?:t|telegram)\.me\/[A-Za-z0-9_]{2,}\/\d+$/i.test(trimmed)
+    ? trimmed
+    : undefined
+}
+
+/** BUG-1269：深链入库目标（被引用媒体），`group` 决定是否复用整组入库弹窗。 */
+interface DeepIngestTarget {
+  items: FeedItem[]
+  group: boolean
+}
+
+/** preview → FeedItem[]：只有带媒体附件的成员才允许入队（BUG-726 的门禁不放宽到纯文本）。 */
+function previewCacheItems(p: TgLinkPreview): FeedItem[] {
+  const members: TgMediaItem[] = p.album && p.album.length > 1
+    ? p.album
+    : [{ ...p.item, id: p.messageId }]
+  const channelTitle = p.title || (p.username ? `@${p.username}` : p.url)
+  return members
+    .filter((m) => m.hasMedia === true || Boolean(m.type))
+    .map((m) => Object.assign(fromLive(p.chatId, m), { channelTitle }))
+}
+
+/** 单条入库保持「被引用帖子本身」优先；它无媒体时退回同组第一条有字节的成员。 */
+function previewCacheSingle(p: TgLinkPreview): FeedItem | undefined {
+  if (p.item.hasMedia === true || Boolean(p.item.type)) {
+    const channelTitle = p.title || (p.username ? `@${p.username}` : p.url)
+    return Object.assign(fromLive(p.chatId, { ...p.item, id: p.messageId }), { channelTitle })
+  }
+  return previewCacheItems(p)[0]
+}
+
+/**
+ * BUG-1269：链接预览的唯一取数处。频道流气泡与链接卡共用同一份结果，
+ * 避免出现「外层入库看一个目标、展开卡看另一个目标」的第二套真相源。
+ */
+function useTmeLinkPreviews(text: string | undefined, enabled = true) {
+  const links = useMemo(
+    () => (enabled && text ? extractTmeLinks(text) : []),
+    [text, enabled],
+  )
+  const [previews, setPreviews] = useState<Record<string, TgLinkPreview | null>>({})
+  /* BUG-1003：StrictMode 双挂载下不能再「发一次就被 cleanup 永久拦掉」。
+     响应无条件落盘，inFlight 只负责同轮去重；硬失败按「解不出」降级。 */
+  const inFlight = useRef<Set<string>>(new Set())
+  useEffect(() => {
+    if (!enabled) return
+    for (const url of links) {
+      if (url in previews || inFlight.current.has(url)) continue
+      inFlight.current.add(url)
+      const settle = (p: TgLinkPreview | null) => {
+        inFlight.current.delete(url)
+        setPreviews((prev) => (url in prev ? prev : { ...prev, [url]: p }))
+      }
+      void fetchTgLinkPreview(url).then(settle, () => settle(null))
+    }
+  }, [links, previews, enabled])
+  return { links, previews }
+}
+
 const LinkEmbeds = memo(function LinkEmbeds({
   text,
   onOpen,
   onIngest,
   onIngestGroup,
   onReingest,
+  variant = 'nested',
+  fallback,
+  links: linksProp,
+  previews: previewsProp,
 }: {
   text?: string
   /** §5 应用内跳转：切到该频道并定位这条消息。必填，杜绝「APP 内跳整块消失」。 */
@@ -5017,51 +5087,53 @@ const LinkEmbeds = memo(function LinkEmbeds({
   /** BUG-1267：修正归属是模板恒定动作，调用方必须提供同一条写路径；入口存在与否
    *  不读登记/字节/异步结果。返回 Promise 的宿主回调可直接传入（void 契约兼容）。 */
   onReingest: (items: FeedItem[], channelTitle?: string) => void
+  /**
+   * BUG-1269：`nested` = 旧行为（塞进外层详情的 belowCaption）；`replacement`
+   * = 单链接消息展开时直接用深内容卡替换外层浅层详情，浅 URL 不再出现两遍。
+   */
+  variant?: 'nested' | 'replacement'
+  /** replacement 模式下 preview 未回 / 解不出时的兜底详情（普通浅层内容），避免展开空白。 */
+  fallback?: ReactNode
+  /** BUG-1269：调用方（频道流气泡）已取过 preview 时直接复用，禁止二次请求与双目标。 */
+  links?: string[]
+  previews?: Record<string, TgLinkPreview | null>
 }) {
   const { t } = useTranslation()
-  const links = useMemo(() => (text ? extractTmeLinks(text) : []), [text])
-  const [previews, setPreviews] = useState<Record<string, TgLinkPreview | null>>({})
+  const owned = useTmeLinkPreviews(text, previewsProp === undefined)
+  const links = previewsProp === undefined ? owned.links : (linksProp ?? [])
+  const previews = previewsProp ?? owned.previews
   /* BUG-1003：链接卡与入库面共用「可展开」能力 —— 展开态由模板 TgCardDetail 渲染，
      不再是「只有截断正文、点不进去」的第二套形态。 */
   const [openKeys, setOpenKeys] = useState<Record<string, boolean>>({})
-  /**
-   * ★ BUG-1003 附带真缺陷（活库实证）：此前用 `cancelled` + `asked` 双保险，
-   *   在 React StrictMode 双挂载下必然**永久空白** —— 首次 effect 发出请求后
-   *   cleanup 把 `cancelled` 置真，响应到达时 `setPreviews` 被拦掉；二次挂载
-   *   `asked` 里已有该 URL ⇒ 不再重发。实测 CDP：7 个 `/api/tg/link` 全部 200，
-   *   页面里 `[data-testid=tg-link-embed]` 仍为 0，链接卡整块看不见。
-   *
-   *   现改为「在飞集合 + 结果落盘」：响应**无条件**写入 previews（React 18 卸载后
-   *   setState 是 no-op，不警告），由 `url in previews` 与 inFlight 共同幂等。
-   *   硬失败同样按「解不出」处理，降级为纯链接，不弹错。
-   */
-  const inFlight = useRef<Set<string>>(new Set())
   /* BUG-1263：修正归属属于 TG 消息自身，绑定 TG ref/组，是 TG 卡片模板的恒定动作。
    * 显示不依赖 by-refs 登记态、downloaded、缓存任务或任何异步响应：同一模板只有一种
    * 显示结果。登记态只在点击后的写路径里读取，绝不反向决定入口是否存在。 */
 
-  useEffect(() => {
-    for (const url of links) {
-      if (url in previews || inFlight.current.has(url)) continue
-      inFlight.current.add(url)
-      const settle = (p: TgLinkPreview | null) => {
-        inFlight.current.delete(url)
-        setPreviews((prev) => (url in prev ? prev : { ...prev, [url]: p }))
-      }
-      void fetchTgLinkPreview(url).then(settle, () => settle(null))
-    }
-  }, [links, previews])
-
-  if (links.length === 0) return null
+  /* BUG-1269：replacement 只允许一条深链；preview 未回或解不出时把调用方给的浅层
+     详情原样还回去，不产生空白展开区，也不把浅 URL 渲染成两张卡。 */
+  const renderedLinks = variant === 'replacement' ? links.slice(0, 1) : links
+  const replacementFallback =
+    variant === 'replacement' &&
+    renderedLinks.every((url) => {
+      const p = previews[url]
+      return !p || previewCacheItems(p).length === 0
+    })
+  if (renderedLinks.length === 0) {
+    return variant === 'replacement' ? <>{fallback}</> : null
+  }
+  if (replacementFallback) return <>{fallback}</>
 
   return (
     <div className="mt-1.5 flex flex-col gap-1.5">
-      {links.map((url) => {
+      {renderedLinks.map((url) => {
         const p = previews[url]
         if (!p) return null // 未回 / 解不出 ⇒ 正文里的链接就是唯一呈现
         /* BUG-1003 P1-①：preview 后端顺带解出的相册整组成员（含本帖）。仅当 ≥2 条时才算
            「组」，否则退化为单条入库（与后端 album 字段的口径一致，不假装有组）。 */
         const album = p.album && p.album.length > 1 ? p.album : undefined
+        const cacheItems = previewCacheItems(p)
+        const cacheSingle = previewCacheSingle(p)
+        const cacheGroup = album ? cacheItems : undefined
         const channelTitle = p.title || (p.username ? `@${p.username}` : p.url)
         /* ★ BUG-1003 终局：链接卡与入库面**同一个视图模型 + 同一套模板**。
            此前这里把「@会话名」当标题、正文 line-clamp-3 截断、meta 全无，
@@ -5086,12 +5158,14 @@ const LinkEmbeds = memo(function LinkEmbeds({
           albumCount: album?.length,
           groupId: p.item.groupId,
         }
-        const open = !!openKeys[url]
+        // replacement = 一步深内容：进来就是展开态，浅层 URL 不再需要第二次点击。
+        const open = variant === 'replacement' ? openKeys[url] !== false : !!openKeys[url]
         return (
           <div
             key={url}
             data-testid="tg-link-embed"
             data-origin="link"
+            data-variant={variant === 'replacement' ? 'replacement' : undefined}
             /* BUG-994-a：被引用帖子属于相册时带上组主键（后端 link_preview 已填 group_id）。 */
             data-group-id={p.item.groupId ?? undefined}
           >
@@ -5154,33 +5228,23 @@ const LinkEmbeds = memo(function LinkEmbeds({
                     <>
                       {/* BUG-769 处置 2：不跳转就能入库。fromLive 是与频道消息流同一个视图模型
                           转换函数；id 用 preview.messageId 钉死（不信任 item.id 是否回填）。 */}
-                      {onIngest ? (
+                      {onIngest && cacheSingle ? (
                         <TgCardActionButton
                           action="ingest"
                           label={t('tg.linkIngest')}
                           testId="tg-link-ingest"
                           title={t('tg.linkIngestHint')}
-                          onClick={() =>
-                            onIngest({
-                              ...fromLive(p.chatId, { ...p.item, id: p.messageId }),
-                              channelTitle,
-                            })
-                          }
+                          onClick={() => onIngest(cacheSingle)}
                         />
                       ) : null}
                       {/* BUG-1003 P1-①：整组入库（仅当后端解出了 album）。复用 onAlbumCacheIngest
                           走 album 入队链路；成员以 preview.chatId 为归属，channelTitle 用被引用会话标题。 */}
-                      {onIngestGroup && album ? (
+                      {onIngestGroup && cacheGroup && cacheGroup.length > 1 ? (
                         <TgCardActionButton
                           action="ingestGroup"
-                          label={t('tg.linkIngestGroup', { n: album.length })}
+                          label={t('tg.linkIngestGroup', { n: cacheGroup.length })}
                           testId="tg-link-ingest-group"
-                          onClick={() => {
-                            const items = album.map((m) =>
-                              Object.assign(fromLive(p.chatId, m), { channelTitle }),
-                            )
-                            onIngestGroup(items)
-                          }}
+                          onClick={() => onIngestGroup(cacheGroup)}
                         />
                       ) : null}
                       {/* BUG-1267：此处的 reingest 已上移到共享模板 TgCardRow 固定尾槽；
@@ -5239,6 +5303,56 @@ const MessageBubble = memo(function MessageBubble(props: {
   /** 展开能力由唯一模板提供，与入库面、链接卡完全同构。 */
   const [open, setOpen] = useState(false)
   const view = feedItemToCardView(m)
+  /* BUG-1269：收藏消息正文恰好是一条 t.me 帖子链接时，外层「缓存入库」必须改为
+     入队被引用媒体的消息号；普通消息（含 caption 夹带链接）继续走原路径。 */
+  const sourceUrl = useMemo(() => singleTmeLinkOf(m.caption), [m.caption])
+  const deep = useTmeLinkPreviews(sourceUrl)
+  const [deepHint, setDeepHint] = useState<string | null>(null)
+  const deepTarget = useMemo<DeepIngestTarget | undefined>(() => {
+    if (!sourceUrl) return undefined
+    for (const url of deep.links) {
+      const p = deep.previews[url]
+      if (!p || (p.chatId === m.chatId && p.messageId === m.messageId)) continue
+      const items = previewCacheItems(p)
+      if (items.length > 1) return { items, group: true }
+      const single = previewCacheSingle(p)
+      if (single) return { items: [single], group: false }
+    }
+    return undefined
+  }, [sourceUrl, deep.links, deep.previews, m.chatId, m.messageId])
+  /* preview 未回时点击再解析一次：不把「还没回来」误判成「无媒体」，也不静默入队浅层消息。 */
+  const resolveDeepTarget = useCallback(async (): Promise<DeepIngestTarget | undefined> => {
+    if (deepTarget) return deepTarget
+    if (!sourceUrl) return undefined
+    try {
+      const p = await fetchTgLinkPreview(sourceUrl)
+      if (!p || (p.chatId === m.chatId && p.messageId === m.messageId)) return undefined
+      const items = previewCacheItems(p)
+      if (items.length > 1) return { items, group: true }
+      const single = previewCacheSingle(p)
+      return single ? { items: [single], group: false } : undefined
+    } catch {
+      return undefined
+    }
+  }, [deepTarget, sourceUrl, m.chatId, m.messageId])
+  const handleCacheIngest = () => {
+    if (!sourceUrl) {
+      onCacheIngest?.(m)
+      return
+    }
+    setDeepHint(null)
+    void resolveDeepTarget().then((target) => {
+      if (!target) {
+        setDeepHint(t('tg.linkNoMedia'))
+        return
+      }
+      if (target.group && onLinkIngestGroup) onLinkIngestGroup(target.items)
+      else onCacheIngest?.(target.items[0])
+    })
+  }
+  /* 链接消息自身登记的只是浅层 URL，不等于被引用媒体已入库 ⇒ 入口仍给深链入库；
+     与修正归属保持互斥，不出现「已入库标记 + 入库按钮」并存。 */
+  const registeredForCard = sourceUrl ? false : m.registered === true
   const statusNode =
     state === 'cached' ? <Chip tone="success">{t('tg.downloaded')}</Chip>
       : state === 'bytesMissing' ? <Chip tone="warn">{t('tg.bytesMissing')}</Chip>
@@ -5252,7 +5366,7 @@ const MessageBubble = memo(function MessageBubble(props: {
   /* ★ 2026-11-24 裁定 M3 / 2026-12-05 BUG-1280 NG 排他化：入库与修正归属按登记态二选一。
      已登记留状态痕迹 + 尾槽修正归属；未登记只有入库动作，无修正归属。 */
   const ingestPrimary =
-    m.registered === true ? (
+    registeredForCard ? (
       <span className="shrink-0 text-[12px] text-success" data-testid="bubble-ingested-mark">
         {t('tg.downloaded')}
       </span>
@@ -5265,7 +5379,7 @@ const MessageBubble = memo(function MessageBubble(props: {
         action="ingest"
         label={zh ? '缓存入库' : 'Cache & ingest'}
         testId="bubble-cache-ingest"
-        onClick={() => onCacheIngest(m)}
+        onClick={handleCacheIngest}
       />
     ) : null
   /* 视频点开进播放器，图片走 TgThumb 默认 Lightbox；"在 TG 中查看"降级到展开详情兜底。 */
@@ -5291,32 +5405,62 @@ const MessageBubble = memo(function MessageBubble(props: {
         onOpenContent={onOpenLink}
         /* BUG-1267 / BUG-1280 NG：走共享模板固定尾槽，与入库动作按登记态互斥。 */
         onReingest={() => onLinkReingest([m])}
-        showReingest={m.registered === true}
+        showReingest={registeredForCard}
         reingestTestId="tg-bubble-reingest"
       >
         {/* BUG-1211 M4：频道流展开详情同样收进唯一模板外壳，
             与查询命中 / 收集命中 / 链接卡四处同构，不再有按钮掉到卡片外。 */}
         {open ? (
-          <TgCardDetail
-            view={view}
-            caption={m.caption}
-            status={statusNode}
-            progress={progressNode}
-            onMediaActivate={mediaActivate}
-            onOpenContent={onOpenLink}
-            openTestId="tg-link-open-app"
-            belowCaption={
-              <LinkEmbeds
-                text={m.caption}
-                onOpen={onOpenLink}
-                onIngest={onLinkIngest}
-                onIngestGroup={onLinkIngestGroup}
-                onReingest={onLinkReingest}
-              />
-            }
-          />
+          sourceUrl ? (
+            /* BUG-1269：单链接消息一步展开到被引用内容；浅层 URL 只在深卡里出现一次。 */
+            <LinkEmbeds
+              text={m.caption}
+              variant="replacement"
+              links={deep.links}
+              previews={deep.previews}
+              fallback={
+                <TgCardDetail
+                  view={view}
+                  caption={m.caption}
+                  status={statusNode}
+                  progress={progressNode}
+                  onMediaActivate={mediaActivate}
+                  onOpenContent={onOpenLink}
+                  openTestId="tg-link-open-app"
+                />
+              }
+              onOpen={onOpenLink}
+              onIngest={onLinkIngest}
+              onIngestGroup={onLinkIngestGroup}
+              onReingest={onLinkReingest}
+            />
+          ) : (
+            <TgCardDetail
+              view={view}
+              caption={m.caption}
+              status={statusNode}
+              progress={progressNode}
+              onMediaActivate={mediaActivate}
+              onOpenContent={onOpenLink}
+              openTestId="tg-link-open-app"
+              belowCaption={
+                <LinkEmbeds
+                  text={m.caption}
+                  onOpen={onOpenLink}
+                  onIngest={onLinkIngest}
+                  onIngestGroup={onLinkIngestGroup}
+                  onReingest={onLinkReingest}
+                />
+              }
+            />
+          )
         ) : null}
       </TgCardRow>
+      {deepHint ? (
+        <p className="px-2 pb-1 text-[12px] text-warn" data-testid="tg-link-no-media">
+          {deepHint}
+        </p>
+      ) : null}
     </div>
   )
 })

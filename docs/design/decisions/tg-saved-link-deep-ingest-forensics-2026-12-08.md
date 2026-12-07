@@ -24,6 +24,8 @@ ref: docs/design/specs/feature-tg.md §9.2/§9.3（频道入库三入口与唯�
 | T4 | 自动归档纯链接仍被 BUG-726 门禁挡住；但门禁原本覆盖**所有** `has_media=false` 消息，不是只为 t.me 设计。按「可解析 t.me 深链」单独开一条窄通道，不影响普通文本 | 本文 §2-F1 / §4；`monitor.rs:184-186`、BUG-726 原文 | 用户 02:14「726边界是什么? …这部分链接转换只影响t.me/xxx消息,且无额外影响」 |
 | `M3` | 旧档结论：链接预览与手动按钮接线实测仍在；自动归档纯链接不入队是历史门禁；A/B 未分清前不动代码。本次新事实把 A/B 扩展为「自动缺失 + 手动外层浅层 + 展开重复」，但冻结纪律继续有效 | `regression-freeze-expansion-2026-12-04.md` §一 M3；本文 §2-F1/F3 | 2026-12-04 03:23 用户 Q2「TG 收藏里的链接现在无法透传缓存」 |
 | T5 | **用户推翻 A/B/C 排序**：目标必须一步到位；折中只允许在 Full 真栈触发明确失败条件时采用。原「推荐最小 A」的写法与需求相反，作废 | 本文 §4（Full 为首选 / Fallback 为退化）；本文 §5 退化条件 | 用户 02:14「我要做的肯定一步到位,但是到位如果引起问题,肯定选折中. 你给我的方案完全和需求反着来.」 |
+| T6 | Full 落地：前端新增 `singleTmeLinkOf` / `useTmeLinkPreviews` / `previewCacheItems`，外层入库改走被引用媒体；后端新增 `first_tme_deep_link` 与自动归档窄分支。`cargo check -p orig-media`、`tsc --noEmit`、14 项静态/牙齿/真栈判据全绿 ⇒ 不触发 §5.6 退化条件，Full 保持生效 | `login.rs`、`monitor.rs`、`TgPanel.tsx`、`verify_bug1269_deep_link_ingest.cjs`；本文 §6 | 2026-12-08 实现与验收 |
+| T7 | 展开复现时浅 URL 仍出现 2 次：第 2 次来自深卡新加的「来源 URL」行，而外层折叠行标题本身就是那一条 URL。撤掉来源行，保留折叠行标题这**唯一一次**出现；深内容卡仍一步展开 | `TgPanel.tsx::LinkEmbeds` 的 `belowCaption`；判据 R2 `shallowCount === 1` | 真栈 CDP 首轮 `shallowCount=2` FAIL，撤行后 14/14 PASS |
 
 ## §1 首报种属
 
@@ -105,3 +107,17 @@ if ch.ingest_target != 0 {
 5. 反向牙齿：把目标改回收藏消息 id、把 `LinkEmbeds` 塞回 `belowCaption`、或删掉普通文本的 `has_media` 门禁，判据必须 FAIL + exit 1。
 6. **退化条件（触发任一即转 Fallback）**：preview 连续失败率 >0（在测试夹具上）；被引用消息无媒体成员却产出任务；自指链接造成重复任务；普通纯文本被入队。
 7. 真栈：用用户提供的一条实际 t.me 链接在 bin 上复核，静态字符串不算。
+
+## §6 落地与证据（2026-12-08）
+
+- **前端**（`tauri-shell/src/components/TgPanel.tsx`）：
+  - `singleTmeLinkOf()` 只认正文恰好是一条 `t.me/<user>/<id>` 的收藏消息；普通 caption 夹带链接继续走原嵌套链接卡。
+  - `useTmeLinkPreviews()` 是预览唯一取数处，气泡与链接卡共用同一份 `previews`，外层入库与展开卡不可能出现两个目标。
+  - `previewCacheItems()` / `previewCacheSingle()` 过滤无媒体成员；单条入库优先「被引用帖子本身」，album 才走整组。
+  - 外层「缓存入库」的 `onClick={handleCacheIngest}` 改为 `resolveDeepTarget()` → 被引用媒体；preview 未回时点击再解析一次，仍解不出只显示 `tg.linkNoMedia`，不静默入队浅层消息。
+  - `LinkEmbeds` 新增 `variant='replacement'`：单链接消息展开默认就是深内容展开态，不再把同一 caption 塞进 `belowCaption` 形成第二次展开；浅层 URL 只在折叠行标题出现一次（T7）。
+  - 自指链接（`p.chatId === m.chatId && p.messageId === m.messageId`）不产目标；`tg-link-ingest` / `tg-link-ingest-group` / `tg-link-open-app` / `tg-bubble-reingest` 入口保留。
+- **后端**（`download-engine/crates/orig-media/src/{login.rs,monitor.rs}`）：`first_tme_deep_link()` 只认公开帖深链，`t.me/c/...`、预览页、邀请与 bot 链接都不触发；`monitor.rs` 保留 `it.has_media` 总闸，只在 `has_media=false` 且命中深链时 preview 并入队被引用媒体，自指 / 无媒体 / 解析失败均只记日志不产任务。
+- **判据**（`tauri-shell/verify/verify_bug1269_deep_link_ingest.cjs`）：静态 S1–S6 + 牙齿 T1–T4 + 真栈 R1–R4，共 **14 passed / 0 failed**。R4 捕获的真实 POST body 为 `chatId=-100777`、`messageIds=[100,101]`，不含收藏消息 `424242:9001`。首轮 R2 曾因新增来源行出现 `shallowCount=2`（T7），撤行后复跑全绿。
+- 编译：`cargo check --manifest-path download-engine/Cargo.toml -p orig-media --lib` 与 `tauri-shell/node_modules/.bin/tsc --noEmit --project tauri-shell/tsconfig.json` 均无错误（仅有仓库既有 warning）。
+- 未触发 §5.6 任一退化条件 ⇒ **Full 保持生效，不启用 Fallback**；用户按编号在 bin 上签收后再 close。

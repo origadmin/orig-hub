@@ -33,6 +33,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use crate::login::first_tme_deep_link;
 use crate::state::AppState;
 
 /// 每频道每轮增量同步拉取的最大**媒体**条数（增量窗口，受 messages clamp 上限 100 约束）。
@@ -119,6 +120,36 @@ impl SyncOutcome {
     }
 }
 
+/// BUG-1269：自动归档的入队请求只有「目标 chat/messages/group」不同，
+/// 其余字段必须与既有自动路径逐字一致 —— 不在这里分叉编号/季/键口径。
+fn auto_enqueue_req(
+    chat_id: i64,
+    message_ids: Vec<i64>,
+    group_id: Option<i64>,
+) -> crate::routes::EnqueueCacheReq {
+    crate::routes::EnqueueCacheReq {
+        chat_id,
+        message_ids,
+        group_id,
+        dir: None,
+        title_hint: None,
+        series_key: None,
+        series_hint: None,
+        series_id: None,
+        // 自动归档 = 自动路径（BUG-766）：编号恒 append、季恒 1。
+        numbering_mode: None,
+        numbering_start: None,
+        season_no: None,
+        // BUG-883：自动归档没有入库弹窗 ⇒ 不产生内容类型。
+        content_type: None,
+        episode_overrides: None,
+        task_key: None,
+        landing_rows: Vec::new(),
+        photo_targets: None,
+        explicit_numbering: false,
+    }
+}
+
 /// 真正执行一轮同步（调用方**必须**已持有 [`crate::state::SyncGuard`]）。
 ///
 /// 独立成函数，是为了让「单飞判定」与「同步本体」在代码上分开：任何新增触发源
@@ -180,44 +211,76 @@ async fn run_sync_pass(state: &Arc<AppState>) -> Result<u64, String> {
                 // BUG-545：自动归档——监控同步直接驱动既有入库路径，零新增组件。
                 // ingest_target != 0 表示开启自动归档：新出现的媒体直接入队缓存任务，
                 // 由同一套 cache worker 完成「下载 = 入库」落媒体库。收藏夹只是记账坐标，不是中转站。
-                //
-                // BUG-726：`has_media` 为假的（纯文本 / 纯链接）**只入库、不入队** ——
-                // 它们没有字节可下，入队只会产出一堆必然失败的任务。
-                if ch.ingest_target != 0 && it.has_media {
-                    let req = crate::routes::EnqueueCacheReq {
-                        chat_id: ch.channel_id,
-                        message_ids: vec![it.id],
-                        group_id: it.group_id,
-                        dir: None,
-                        title_hint: None,
-                        series_key: None,
-                        series_hint: None,
-                        series_id: None,
-                        // 自动归档 = 自动路径（BUG-766）：编号恒 append、季恒 1，
-                        // 三方案只由用户在入库弹窗显式选择。
-                        numbering_mode: None,
-                        numbering_start: None,
-                        season_no: None,
-                        // BUG-883：自动归档没有入库弹窗 ⇒ 不产生内容类型，
-                        // 落库走 media_item 列缺省 `main`。
-                        content_type: None,
-                        // BUG-902-B：自动归档无弹窗 ⇒ 不产生每行集号覆盖。
-                        episode_overrides: None,
-                        // BUG-903 R1：自动归档不是引擎内部转发，键沿既有推导。
-                        task_key: None,
-                        // BUG-1051：自动归档无弹窗 ⇒ 三种显式计划字段全空。
-                        landing_rows: Vec::new(),
-                        photo_targets: None,
-                        explicit_numbering: false,
-                    };
-                    if let Err(e) =
-                        crate::routes::enqueue_cache_task_core(state.clone(), req).await
+                if ch.ingest_target != 0 {
+                    if it.has_media {
+                        let req = auto_enqueue_req(ch.channel_id, vec![it.id], it.group_id);
+                        if let Err(e) =
+                            crate::routes::enqueue_cache_task_core(state.clone(), req).await
+                        {
+                            state.push_log(format!(
+                                "auto-archive enqueue failed for {}:{}: {:?}",
+                                ch.channel_id, it.id, e
+                            ));
+                        }
+                    } else if let Some(link) =
+                        it.caption.as_deref().and_then(first_tme_deep_link)
                     {
-                        state.push_log(format!(
-                            "auto-archive enqueue failed for {}:{}: {:?}",
-                            ch.channel_id, it.id, e
-                        ));
+                        // BUG-1269：BUG-726 原门禁覆盖**所有** `has_media=false` 消息，
+                        // 这里只给「可解析 t.me/<user>/<id> 深链」开一条窄例外：目标改为
+                        // 被引用消息的媒体成员，其它纯文本继续只入库、不入队。
+                        match state.client.link_preview(&link.url).await {
+                            Ok(Some(p)) => {
+                                if p.chat_id == ch.channel_id && p.message_id == it.id {
+                                    // 自指链接不得产生「自己引用自己」的重复任务。
+                                    state.push_log(format!(
+                                        "auto-archive skip self t.me link {}:{}",
+                                        ch.channel_id, it.id
+                                    ));
+                                    continue;
+                                }
+                                let album: Vec<_> = p
+                                    .album
+                                    .unwrap_or_default()
+                                    .into_iter()
+                                    .filter(|m| m.has_media)
+                                    .collect();
+                                let (chat_id, ids, group_id) = if !album.is_empty() {
+                                    (
+                                        p.chat_id,
+                                        album.iter().map(|m| m.id).collect::<Vec<_>>(),
+                                        album.first().and_then(|m| m.group_id),
+                                    )
+                                } else if p.item.has_media {
+                                    (p.chat_id, vec![p.item.id], p.item.group_id)
+                                } else {
+                                    // 被引用帖子本身也没有字节 ⇒ 不产任务，避免必然失败。
+                                    state.push_log(format!(
+                                        "auto-archive skip t.me link {}:{} -> no media member",
+                                        ch.channel_id, it.id
+                                    ));
+                                    continue;
+                                };
+                                let req = auto_enqueue_req(chat_id, ids, group_id);
+                                if let Err(e) =
+                                    crate::routes::enqueue_cache_task_core(state.clone(), req).await
+                                {
+                                    state.push_log(format!(
+                                        "auto-archive deep-link enqueue failed for {}:{}: {:?}",
+                                        ch.channel_id, it.id, e
+                                    ));
+                                }
+                            }
+                            Ok(None) => state.push_log(format!(
+                                "auto-archive t.me link unresolved for {}:{} ({})",
+                                ch.channel_id, it.id, link.url
+                            )),
+                            Err(e) => state.push_log(format!(
+                                "auto-archive t.me link preview failed for {}:{}: {:?}",
+                                ch.channel_id, it.id, e
+                            )),
+                        }
                     }
+                    // 其余 has_media=false（普通纯文本 / 非帖子链接）继续按 BUG-726 不入队。
                 }
             }
         }
