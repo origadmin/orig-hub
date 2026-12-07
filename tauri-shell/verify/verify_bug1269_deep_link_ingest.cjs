@@ -44,7 +44,7 @@ async function waitFor(page, fn, timeoutMs = 10000) {
 const hasDeepOuter = (s) =>
   /const handleCacheIngest = \(\) =>/.test(s) &&
   /onClick=\{handleCacheIngest\}/.test(s) &&
-  /void resolveDeepTarget\(\)\.then/.test(s) &&
+  /void deep\.resolve\(\)\.then/.test(s) &&
   !/onClick=\{\(\) => onCacheIngest\(m\)\}/.test(s)
 const hasReplacement = (s) =>
   /variant="replacement"/.test(s) &&
@@ -63,6 +63,21 @@ const hasParserNarrow = (l) =>
   /pub fn first_tme_deep_link/.test(l) &&
   /"c" \| "s" \| "joinchat" \| "addstickers"/.test(l) &&
   /digits\.parse\(\)\.ok\(\)\?/.test(l)
+const hasRuleKeyword = (s) =>
+  /sourceLinkUrl\?: string/.test(s) &&
+  /previewCacheItems\(p, sourceUrl\)/.test(s) &&
+  /ruleKeywordSource\?: string/.test(s) &&
+  /const ruleKeywordDefault = props\.ruleKeywordSource\?\.trim\(\)/.test(s) &&
+  /ruleKeywordSource=\{/.test(s)
+const hasRuleFace = (s) => {
+  const start = s.indexOf('const HitDetailPane = memo')
+  const block = start >= 0 ? s.slice(start, start + 4200) : ''
+  return /<HitDetailPane/.test(s) &&
+    /useDeepLinkIngestTarget\(caption, item\.chatId, item\.messageId\)/.test(block) &&
+    /variant="replacement"/.test(block) &&
+    /testId="tg-hit-cache-ingest"/.test(block) &&
+    /onClick=\{handleIngest\}/.test(block)
+}
 
 function staticChecks() {
   const panel = read('src/components/TgPanel.tsx')
@@ -81,7 +96,7 @@ function staticChecks() {
     /previews=\{deep\.previews\}/.test(panel))
   check('S3 无媒体成员不入队，单条优先被引用帖子本身', hasMediaFilter(panel))
   check('S4 自指链接不产任务；既有五面动作 testid 保留',
-    /p\.chatId === m\.chatId && p\.messageId === m\.messageId/.test(panel) &&
+    /p\.chatId === selfChatId && p\.messageId === selfMessageId/.test(panel) &&
     /reingestTestId="tg-bubble-reingest"/.test(panel) &&
     /testId="tg-link-ingest"/.test(panel) &&
     /testId="tg-link-ingest-group"/.test(panel) &&
@@ -91,18 +106,29 @@ function staticChecks() {
   check('S6 i18n 十二语种齐备 + 决策档登记 Full/失败条件',
     locales.every((l) => /"tg\.linkNoMedia"/.test(read(`src/i18n/locales/${l}.json`))) &&
     /### Full（首选/.test(specs) && /退化条件/.test(specs))
+  check('S7 收集规则命中面复用同一深链目标（不是第二套浅层入库）',
+    hasRuleFace(panel))
+  check('S8 深链入库的默认规则关键词取原收藏链接（规则只匹配正文）',
+    hasRuleKeyword(panel))
 
   /* 反向证伪：同一谓词必须翻红，否则判据只是字符串游戏。 */
   const shallowOuter = panel.replace('onClick={handleCacheIngest}',
     'onClick={() => onCacheIngest(m)}')
   check('T1 牙齿：外层退回浅层入口 ⇒ S1 必红', !hasDeepOuter(shallowOuter))
-  const nested = panel.replace('variant="replacement"', 'variant="nested"')
+  const nested = panel.split('variant="replacement"').join('variant="nested"')
+    .split('data-variant={variant === \'replacement\'').join('data-variant={variant === \'nested\'')
   check('T2 牙齿：展开退回 belowCaption 嵌套 ⇒ S2 必红', !hasReplacement(nested))
   const noFilter = panel.replace(
     'filter((m) => m.hasMedia === true || Boolean(m.type))', '')
   check('T3 牙齿：删掉媒体成员过滤 ⇒ S3 必红', !hasMediaFilter(noFilter))
   const noBranch = monitor.replace('} else if let Some(link) =', '} else if false { let link =')
   check('T4 牙齿：删掉自动归档深链分支 ⇒ S5 必红', !hasBackendNarrow(noBranch))
+  const legacyHit = panel.replace('<HitDetailPane', '<LegacyHitDetail')
+  check('T5 牙齿：规则面退回旧命中详情 ⇒ S7 必红', !hasRuleFace(legacyHit))
+  const legacyKeyword = panel.replace(
+    'const ruleKeywordDefault = props.ruleKeywordSource?.trim() ||',
+    'const ruleKeywordDefault = (')
+  check('T6 牙齿：规则关键词退回深内容标题 ⇒ S8 必红', !hasRuleKeyword(legacyKeyword))
 }
 
 function installStub(page) {
@@ -152,6 +178,17 @@ function installStub(page) {
       if (method === 'GET' && /\/api\/tg\/monitor\/filters(?:\?|$)/.test(url)) return json([])
       if (method === 'GET' && /\/api\/tg\/monitor\/messages(?:\?|$)/.test(url)) {
         return json({ items: [message], hasMore: false })
+      }
+      if (method === 'GET' && /\/api\/tg\/monitor\/search(?:\?|$)/.test(url)) {
+        return json({
+          items: [{
+            ...message,
+            id: 9102,
+            messageId: 9002,
+            caption: sourceUrl,
+          }],
+          hasMore: false,
+        })
       }
       if (method === 'GET' && /\/api\/tg\/downloaded\/424242(?:\?|$)/.test(url)) {
         return json({ downloaded: {} })
@@ -236,6 +273,10 @@ async function runLive() {
     if (!await waitFor(page, () => !!document.querySelector('[data-testid="tg-filter-cache-dialog"]'))) {
       throw new Error('ingest dialog not opened')
     }
+    const ruleKeyword = await page.evaluate(() =>
+      (document.querySelector('[data-testid="tg-filter-cache-rule-keyword-display"]')?.textContent || '').trim())
+    check('R7 深链入库默认规则关键词 = 原收藏链接（规则只匹配正文）',
+      ruleKeyword.includes(SOURCE_URL), ruleKeyword)
     await page.evaluate(() => {
       const input = document.querySelector('[data-testid="tg-filter-cache-name"]')
       if (!input || input.value.trim()) return
@@ -258,6 +299,61 @@ async function runLive() {
       !bodies[0].messageIds.includes(9001) && bodies[0].chatId !== 424242,
       JSON.stringify(bodies))
     await page.screenshot(path.join(SHOTS, '02-deep-ingest.png'))
+
+    /* 规则命中面（收集规则 / 查询命中共用 TgHitDetail）：同一条单链接必须同形态、同目标。 */
+    await page.evaluate(() => {
+      const el = document.querySelector('[data-testid="tg-global-search-input"]')
+      if (!el) return
+      const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set
+      setter.call(el, 'BUG1269')
+      el.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    if (!await waitFor(page, () => document.querySelectorAll('[data-testid="tg-hit-row"]').length > 0, 12000)) {
+      throw new Error('rule/search hit rows not rendered')
+    }
+    await page.evaluate(() => document.querySelector('[data-testid="tg-hit-row"]')?.click())
+    if (!await waitFor(page, () =>
+      !!document.querySelector('[data-testid="tg-hit-detail"][data-card-variant="replacement"]'))) {
+      throw new Error('rule face replacement deep card not rendered')
+    }
+    const ruleDom = await page.evaluate((url, caption) => {
+      const text = document.body.innerText || ''
+      const detail = document.querySelector('[data-testid="tg-hit-detail"]')
+      return {
+        shallowCount: text.split(url).length - 1,
+        deepInDetail: (detail?.innerText || '').includes(caption.split('\n')[0]),
+        nestedReplacement: document.querySelectorAll(
+          '[data-testid="tg-link-detail"] [data-variant="replacement"]').length,
+        ingest: !!document.querySelector('[data-testid="tg-hit-cache-ingest"]'),
+      }
+    }, SOURCE_URL, DEEP_CAPTION)
+    check('R5 规则命中面单链接一步展开，浅 URL 一次、深内容一次',
+      ruleDom.shallowCount === 1 && ruleDom.deepInDetail &&
+      ruleDom.nestedReplacement === 0 && ruleDom.ingest, JSON.stringify(ruleDom))
+    await page.evaluate(() => document.querySelector('[data-testid="tg-hit-cache-ingest"]')?.click())
+    if (!await waitFor(page, () => !!document.querySelector('[data-testid="tg-filter-cache-dialog"]'))) {
+      throw new Error('rule face ingest dialog not opened')
+    }
+    await page.evaluate(() => {
+      const input = document.querySelector('[data-testid="tg-filter-cache-name"]')
+      if (!input || input.value.trim()) return
+      const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set
+      setter.call(input, 'BUG1269 规则面深链入库')
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    await page.evaluate(() => document.querySelector('[data-testid="tg-filter-cache-submit"]')?.click())
+    if (!await waitFor(page, () => window.__bug1269.calls.filter(
+      (c) => c.method === 'POST' && c.url.includes('/api/tg/cache/tasks')).length > 1)) {
+      throw new Error('no rule face cache task POST captured')
+    }
+    const allPosts = await page.evaluate(() => window.__bug1269.calls.filter(
+      (c) => c.method === 'POST' && c.url.includes('/api/tg/cache/tasks')))
+    const ruleBody = JSON.parse(allPosts[allPosts.length - 1].body)
+    check('R6 规则面缓存入库同样入队被引用媒体，不是命中消息自身',
+      allPosts.length === 2 && ruleBody.chatId === -100777 &&
+      JSON.stringify([...ruleBody.messageIds].sort((a, b) => a - b)) === '[100,101]' &&
+      !ruleBody.messageIds.includes(9002), JSON.stringify(ruleBody))
+    await page.screenshot(path.join(SHOTS, '03-rule-face-deep-ingest.png'))
   } finally {
     await browser.close()
   }

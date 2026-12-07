@@ -155,7 +155,7 @@ import {
   TgLinkOriginChip,
   TgLinkGroupChip,
 } from './tg/TgMediaCard'
-import { TgHitDetail, TgHitRow, hitTitleOf } from './tg/TgHitUnit'
+import { TgHitDetail, TgHitRow, hitTitleOf, type TgHitView } from './tg/TgHitUnit'
 /* §2–§5：尺寸 / 按钮 / 行为的唯一规格，浏览面不得另写一套。 */
 import { TG_CARD_SPEC, TgCardActionButton, TgCardOpenInAppButton } from './tg/TgCardSpec'
 import { feedItemToCardView, feedAlbumToCardView } from './tg/TgCardViewAdapter'
@@ -297,6 +297,12 @@ interface FeedItem {
   chatId: number
   messageId: number
   caption?: string
+  /**
+   * BUG-1269：深链入库时，原收藏消息正文里的 t.me 帖子链接。
+   * 规则只匹配消息正文（`filter_matches_caption_only`），所以「添加到收集规则」
+   * 的关键词必须默认取这条原链接，而不是被引用帖子的标题（后者永远匹配不到收藏消息）。
+   */
+  sourceLinkUrl?: string
   /**
    * BUG-1219：集号推断的唯一原文来源。
    *
@@ -4436,34 +4442,19 @@ export function TgPanel(
                                 入库面动作 = 「缓存入库」（BUG-667：零播放）。 */}
                             {open ? (
                               <div className="px-2 pb-1 pt-0.5">
-                                <TgHitDetail
+                                <HitDetailPane
                                   testId="tg-hit-detail"
-                                  item={hitView}
+                                  item={item}
+                                  view={hitView}
                                   caption={hit.caption}
                                   status={stateChip}
                                   progress={singleProgress.get(hit.messageId)}
+                                  canIngest={state !== 'caching' && state !== 'queued' && state !== 'cached'}
+                                  zh={zh}
                                   onOpenContent={onBubbleOpenLink}
-                                  belowCaption={
-                                    /* BUG-544-B：正文里的 t.me 链接卡照常给（应用内定位） */
-                                    <LinkEmbeds
-                                      text={hit.caption}
-                                      onOpen={onBubbleOpenLink}
-                                      onIngest={onBubbleCacheIngest}
-                                      onIngestGroup={onAlbumCacheIngest}
-                                      onReingest={onLinkReingest}
-                                    />
-                                  }
-                                  actions={
-                                    /* §4：入库动作也走规格按钮（此前是第三种 Button 外观）。 */
-                                    state === 'caching' || state === 'queued' || state === 'cached' ? null : (
-                                      <TgCardActionButton
-                                        action="ingest"
-                                        label={zh ? '缓存入库' : 'Cache & ingest'}
-                                        testId="tg-hit-cache-ingest"
-                                        onClick={() => onBubbleCacheIngest(item)}
-                                      />
-                                    )
-                                  }
+                                  onIngest={onBubbleCacheIngest}
+                                  onIngestGroup={onAlbumCacheIngest}
+                                  onReingest={onLinkReingest}
                                 />
                               </div>
                             ) : null}
@@ -4898,6 +4889,11 @@ export function TgPanel(
           }
           channelTitle={filterCache.channelTitle}
           groupId={filterCache.groupId}
+          ruleKeywordSource={
+            filterCache.kind === 'item'
+              ? filterCache.item.sourceLinkUrl
+              : filterCache.items[0]?.sourceLinkUrl
+          }
           memoryTitle={readIngestMemory(
             filterCache.kind === 'item' ? filterCache.item.chatId : filterCache.items[0].chatId,
             filterCache.groupId,
@@ -5011,23 +5007,26 @@ interface DeepIngestTarget {
 }
 
 /** preview → FeedItem[]：只有带媒体附件的成员才允许入队（BUG-726 的门禁不放宽到纯文本）。 */
-function previewCacheItems(p: TgLinkPreview): FeedItem[] {
+function previewCacheItems(p: TgLinkPreview, sourceUrl?: string): FeedItem[] {
   const members: TgMediaItem[] = p.album && p.album.length > 1
     ? p.album
     : [{ ...p.item, id: p.messageId }]
   const channelTitle = p.title || (p.username ? `@${p.username}` : p.url)
   return members
     .filter((m) => m.hasMedia === true || Boolean(m.type))
-    .map((m) => Object.assign(fromLive(p.chatId, m), { channelTitle }))
+    .map((m) => Object.assign(fromLive(p.chatId, m), { channelTitle, sourceLinkUrl: sourceUrl }))
 }
 
 /** 单条入库保持「被引用帖子本身」优先；它无媒体时退回同组第一条有字节的成员。 */
-function previewCacheSingle(p: TgLinkPreview): FeedItem | undefined {
+function previewCacheSingle(p: TgLinkPreview, sourceUrl?: string): FeedItem | undefined {
   if (p.item.hasMedia === true || Boolean(p.item.type)) {
     const channelTitle = p.title || (p.username ? `@${p.username}` : p.url)
-    return Object.assign(fromLive(p.chatId, { ...p.item, id: p.messageId }), { channelTitle })
+    return Object.assign(fromLive(p.chatId, { ...p.item, id: p.messageId }), {
+      channelTitle,
+      sourceLinkUrl: sourceUrl,
+    })
   }
-  return previewCacheItems(p)[0]
+  return previewCacheItems(p, sourceUrl)[0]
 }
 
 /**
@@ -5056,6 +5055,58 @@ function useTmeLinkPreviews(text: string | undefined, enabled = true) {
     }
   }, [links, previews, enabled])
   return { links, previews }
+}
+
+/**
+ * BUG-1269：频道流气泡 / 收集规则命中 / 查询命中共用的深链入库目标解析。
+ * 三面只准有一个「什么算深链、什么算有字节、怎么防自指」的口径；各面只负责
+ * 把结果接到自己的既有入库弹窗，不再各写一套解析。
+ */
+function useDeepLinkIngestTarget(
+  text: string | undefined,
+  selfChatId: number,
+  selfMessageId: number,
+) {
+  const sourceUrl = useMemo(() => singleTmeLinkOf(text), [text])
+  const deep = useTmeLinkPreviews(sourceUrl)
+  const [hint, setHint] = useState<string | null>(null)
+  const deepTarget = useMemo<DeepIngestTarget | undefined>(() => {
+    if (!sourceUrl) return undefined
+    for (const url of deep.links) {
+      const p = deep.previews[url]
+      if (!p || (p.chatId === selfChatId && p.messageId === selfMessageId)) continue
+      const items = previewCacheItems(p, sourceUrl)
+      if (items.length > 1) return { items, group: true }
+      const single = previewCacheSingle(p, sourceUrl)
+      if (single) return { items: [single], group: false }
+    }
+    return undefined
+  }, [sourceUrl, deep.links, deep.previews, selfChatId, selfMessageId])
+  /* preview 尚未回来时点击再解析一次：不把「还没回来」误判成「无媒体」，
+     也不静默入队浅层消息。 */
+  const resolve = useCallback(async (): Promise<DeepIngestTarget | undefined> => {
+    if (deepTarget) return deepTarget
+    if (!sourceUrl) return undefined
+    try {
+      const p = await fetchTgLinkPreview(sourceUrl)
+      if (!p || (p.chatId === selfChatId && p.messageId === selfMessageId)) return undefined
+      const items = previewCacheItems(p, sourceUrl)
+      if (items.length > 1) return { items, group: true }
+      const single = previewCacheSingle(p, sourceUrl)
+      return single ? { items: [single], group: false } : undefined
+    } catch {
+      return undefined
+    }
+  }, [deepTarget, sourceUrl, selfChatId, selfMessageId])
+  return {
+    sourceUrl,
+    links: deep.links,
+    previews: deep.previews,
+    deepTarget,
+    resolve,
+    hint,
+    setHint,
+  }
 }
 
 const LinkEmbeds = memo(function LinkEmbeds({
@@ -5131,8 +5182,8 @@ const LinkEmbeds = memo(function LinkEmbeds({
         /* BUG-1003 P1-①：preview 后端顺带解出的相册整组成员（含本帖）。仅当 ≥2 条时才算
            「组」，否则退化为单条入库（与后端 album 字段的口径一致，不假装有组）。 */
         const album = p.album && p.album.length > 1 ? p.album : undefined
-        const cacheItems = previewCacheItems(p)
-        const cacheSingle = previewCacheSingle(p)
+        const cacheItems = previewCacheItems(p, url)
+        const cacheSingle = previewCacheSingle(p, url)
         const cacheGroup = album ? cacheItems : undefined
         const channelTitle = p.title || (p.username ? `@${p.username}` : p.url)
         /* ★ BUG-1003 终局：链接卡与入库面**同一个视图模型 + 同一套模板**。
@@ -5261,6 +5312,114 @@ const LinkEmbeds = memo(function LinkEmbeds({
   )
 })
 
+/**
+ * BUG-1269：收集规则命中 / 查询命中面的展开详情。
+ * 单链接消息与频道流共用 `useDeepLinkIngestTarget`：外层「缓存入库」入队深内容，
+ * 展开一步到深内容；其余命中逐字保留原 TgHitDetail + 嵌套链接卡。
+ */
+const HitDetailPane = memo(function HitDetailPane(props: {
+  item: FeedItem
+  view: TgHitView
+  caption?: string
+  status?: ReactNode
+  progress?: { itemBytes?: number; itemBytesTotal?: number }
+  testId?: string
+  canIngest: boolean
+  zh: boolean
+  onOpenContent: (chatId: number, messageId: number) => void
+  onIngest: (item: FeedItem) => void
+  onIngestGroup: (items: FeedItem[]) => void
+  onReingest: (items: FeedItem[], channelTitle?: string) => void
+}) {
+  const {
+    item, view, caption, status, progress, testId, canIngest, zh,
+    onOpenContent, onIngest, onIngestGroup, onReingest,
+  } = props
+  const { t } = useTranslation()
+  const deep = useDeepLinkIngestTarget(caption, item.chatId, item.messageId)
+  const { sourceUrl } = deep
+  const handleIngest = () => {
+    if (!sourceUrl) {
+      onIngest(item)
+      return
+    }
+    deep.setHint(null)
+    void deep.resolve().then((target) => {
+      if (!target) {
+        deep.setHint(t('tg.linkNoMedia'))
+        return
+      }
+      if (target.group && onIngestGroup) onIngestGroup(target.items)
+      else onIngest(target.items[0])
+    })
+  }
+  const ingestButton = canIngest ? (
+    <TgCardActionButton
+      action="ingest"
+      label={zh ? '缓存入库' : 'Cache & ingest'}
+      testId="tg-hit-cache-ingest"
+      onClick={handleIngest}
+    />
+  ) : null
+  const fallback = (
+    <TgHitDetail
+      item={view}
+      caption={caption}
+      status={status}
+      progress={progress}
+      onOpenContent={onOpenContent}
+      testId={testId}
+    />
+  )
+  return (
+    <>
+      {sourceUrl ? (
+        <div data-testid={testId} data-card-shell="detail" data-card-variant="replacement">
+          {/* replacement 同样收进命中卡的动作行壳内，不让按钮掉到卡片外。 */}
+          <LinkEmbeds
+            text={caption}
+            variant="replacement"
+            links={deep.links}
+            previews={deep.previews}
+            fallback={fallback}
+            onOpen={onOpenContent}
+            onIngest={onIngest}
+            onIngestGroup={onIngestGroup}
+            onReingest={onReingest}
+          />
+          <div className={cn(TG_CARD_SPEC.actionRowClass, 'justify-end border-t border-border-subtle/40 pt-2')}>
+            {ingestButton}
+          </div>
+        </div>
+      ) : (
+        <TgHitDetail
+          item={view}
+          caption={caption}
+          status={status}
+          progress={progress}
+          onOpenContent={onOpenContent}
+          testId={testId}
+          belowCaption={
+            <LinkEmbeds
+              text={caption}
+              onOpen={onOpenContent}
+              onIngest={onIngest}
+              onIngestGroup={onIngestGroup}
+              onReingest={onReingest}
+            />
+          }
+          actions={ingestButton}
+        />
+      )}
+      {deep.hint ? (
+        <p className="mt-1 text-[12px] text-warn" data-testid="tg-link-no-media">
+          {deep.hint}
+        </p>
+      ) : null}
+    </>
+  )
+})
+
 /** 单条媒体消息气泡（频道风格，全部靠左） */
 /**
  * 单条消息气泡。**memo 化 + 数据回传式回调**（流畅度规则）：
@@ -5305,45 +5464,17 @@ const MessageBubble = memo(function MessageBubble(props: {
   const view = feedItemToCardView(m)
   /* BUG-1269：收藏消息正文恰好是一条 t.me 帖子链接时，外层「缓存入库」必须改为
      入队被引用媒体的消息号；普通消息（含 caption 夹带链接）继续走原路径。 */
-  const sourceUrl = useMemo(() => singleTmeLinkOf(m.caption), [m.caption])
-  const deep = useTmeLinkPreviews(sourceUrl)
-  const [deepHint, setDeepHint] = useState<string | null>(null)
-  const deepTarget = useMemo<DeepIngestTarget | undefined>(() => {
-    if (!sourceUrl) return undefined
-    for (const url of deep.links) {
-      const p = deep.previews[url]
-      if (!p || (p.chatId === m.chatId && p.messageId === m.messageId)) continue
-      const items = previewCacheItems(p)
-      if (items.length > 1) return { items, group: true }
-      const single = previewCacheSingle(p)
-      if (single) return { items: [single], group: false }
-    }
-    return undefined
-  }, [sourceUrl, deep.links, deep.previews, m.chatId, m.messageId])
-  /* preview 未回时点击再解析一次：不把「还没回来」误判成「无媒体」，也不静默入队浅层消息。 */
-  const resolveDeepTarget = useCallback(async (): Promise<DeepIngestTarget | undefined> => {
-    if (deepTarget) return deepTarget
-    if (!sourceUrl) return undefined
-    try {
-      const p = await fetchTgLinkPreview(sourceUrl)
-      if (!p || (p.chatId === m.chatId && p.messageId === m.messageId)) return undefined
-      const items = previewCacheItems(p)
-      if (items.length > 1) return { items, group: true }
-      const single = previewCacheSingle(p)
-      return single ? { items: [single], group: false } : undefined
-    } catch {
-      return undefined
-    }
-  }, [deepTarget, sourceUrl, m.chatId, m.messageId])
+  const deep = useDeepLinkIngestTarget(m.caption, m.chatId, m.messageId)
+  const { sourceUrl } = deep
   const handleCacheIngest = () => {
     if (!sourceUrl) {
       onCacheIngest?.(m)
       return
     }
-    setDeepHint(null)
-    void resolveDeepTarget().then((target) => {
+    deep.setHint(null)
+    void deep.resolve().then((target) => {
       if (!target) {
-        setDeepHint(t('tg.linkNoMedia'))
+        deep.setHint(t('tg.linkNoMedia'))
         return
       }
       if (target.group && onLinkIngestGroup) onLinkIngestGroup(target.items)
@@ -5456,9 +5587,9 @@ const MessageBubble = memo(function MessageBubble(props: {
           )
         ) : null}
       </TgCardRow>
-      {deepHint ? (
+      {deep.hint ? (
         <p className="px-2 pb-1 text-[12px] text-warn" data-testid="tg-link-no-media">
-          {deepHint}
+          {deep.hint}
         </p>
       ) : null}
     </div>
@@ -5682,6 +5813,11 @@ function FilterCacheDialog(props: {
   ingestPhotos?: number[]
   /** BUG-1168：重归复用本弹窗；隐藏「添加到收集规则」，按钮/标题改重归。 */
   intent?: 'ingest' | 'reingest'
+  /**
+   * BUG-1269：深链入库的原收藏链接。规则只匹配消息正文，关键词必须默认取它；
+   * 不传则沿用「标题即筛选」（BUG-484）的既有口径。
+   */
+  ruleKeywordSource?: string
   onCancel: () => void
   onSubmit: (choice: IngestChoice) => void
 }) {
@@ -5952,7 +6088,8 @@ function FilterCacheDialog(props: {
    * 收集规则关键词有效值（就一条）：草稿跟随默认 —— 单段标题 = 标题本身；
    * 多段标题 = 空（需点选拆分词或手填部分文字）。空 = 不建规则。
    */
-  const ruleKeywordDefault = finalSegments.length <= 1 ? finalTitle : ''
+  const ruleKeywordDefault = props.ruleKeywordSource?.trim() ||
+    (finalSegments.length <= 1 ? finalTitle : '')
   const ruleKeyword = ruleKeywordDraft ?? ruleKeywordDefault
   /**
    * ★ BUG-915（`ingest-dialog-standard.md` D4）：**季号真源 = 已有季号集合的最大值**。

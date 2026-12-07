@@ -26,6 +26,7 @@ ref: docs/design/specs/feature-tg.md §9.2/§9.3（频道入库三入口与唯�
 | T5 | **用户推翻 A/B/C 排序**：目标必须一步到位；折中只允许在 Full 真栈触发明确失败条件时采用。原「推荐最小 A」的写法与需求相反，作废 | 本文 §4（Full 为首选 / Fallback 为退化）；本文 §5 退化条件 | 用户 02:14「我要做的肯定一步到位,但是到位如果引起问题,肯定选折中. 你给我的方案完全和需求反着来.」 |
 | T6 | Full 落地：前端新增 `singleTmeLinkOf` / `useTmeLinkPreviews` / `previewCacheItems`，外层入库改走被引用媒体；后端新增 `first_tme_deep_link` 与自动归档窄分支。`cargo check -p orig-media`、`tsc --noEmit`、14 项静态/牙齿/真栈判据全绿 ⇒ 不触发 §5.6 退化条件，Full 保持生效 | `login.rs`、`monitor.rs`、`TgPanel.tsx`、`verify_bug1269_deep_link_ingest.cjs`；本文 §6 | 2026-12-08 实现与验收 |
 | T7 | 展开复现时浅 URL 仍出现 2 次：第 2 次来自深卡新加的「来源 URL」行，而外层折叠行标题本身就是那一条 URL。撤掉来源行，保留折叠行标题这**唯一一次**出现；深内容卡仍一步展开 | `TgPanel.tsx::LinkEmbeds` 的 `belowCaption`；判据 R2 `shallowCount === 1` | 真栈 CDP 首轮 `shallowCount=2` FAIL，撤行后 14/14 PASS |
+| T8 | 用户追问「之前范围的问题仍然没有解决吧? 现在又多了预览. 这些在规则上怎么入库?」⇒ 复核坐实**规则命中面漏改**：`TgHitDetail` 仍是浅层入库 + `belowCaption` 嵌套展开。补 `HitDetailPane` 与频道流共用 `useDeepLinkIngestTarget`；另查出「添加到收集规则」默认关键词取深内容标题，而规则只匹配消息正文（`filter_matches_caption_only`）⇒ 永远命不中，改为默认取原收藏链接 | `TgPanel.tsx::HitDetailPane` / `ruleKeywordSource` / `sourceLinkUrl`；本文 §7；判据 S7/S8/T5/T6/R5–R7 | 用户 2026-12-08 02:48 质疑；21/21 PASS |
 
 ## §1 首报种属
 
@@ -121,3 +122,13 @@ if ch.ingest_target != 0 {
 - **判据**（`tauri-shell/verify/verify_bug1269_deep_link_ingest.cjs`）：静态 S1–S6 + 牙齿 T1–T4 + 真栈 R1–R4，共 **14 passed / 0 failed**。R4 捕获的真实 POST body 为 `chatId=-100777`、`messageIds=[100,101]`，不含收藏消息 `424242:9001`。首轮 R2 曾因新增来源行出现 `shallowCount=2`（T7），撤行后复跑全绿。
 - 编译：`cargo check --manifest-path download-engine/Cargo.toml -p orig-media --lib` 与 `tauri-shell/node_modules/.bin/tsc --noEmit --project tauri-shell/tsconfig.json` 均无错误（仅有仓库既有 warning）。
 - 未触发 §5.6 任一退化条件 ⇒ **Full 保持生效，不启用 Fallback**；用户按编号在 bin 上签收后再 close。
+
+## §7 规则面如何入库（2026-12-08 用户追问后的设计补全）
+
+规则口径先说清：规格 `feature-tg.md §9.3` 明确「规则只筛监控频道」「命中≠入库，入库必须显式勾选 + 入库」。`preview` 只是解析 `t.me/<user>/<id>` 被引用消息的取数手段，**不是新的入库面、也不让规则自动入库**；未监控频道仍不产生命中。`store::tests::filter_matches_caption_only` 是这条口径的行为证据。
+
+1. **三面同一目标**：频道流气泡、收集规则命中行、查询命中行（后两者共用 `TgHitDetail`）现在都走 `useDeepLinkIngestTarget`。命中面由 `HitDetailPane` 承接：单链接消息展开一步到深内容，外层「缓存入库」入队 preview 的被引用媒体（album 全体有字节成员），普通消息逐字保留原模板。
+2. **规则关键词**：深链入库时 `FeedItem.sourceLinkUrl` 带出原收藏链接，弹窗的 `ruleKeywordSource` 覆盖 BUG-484「标题即筛选」的默认值。原因：规则只匹配消息正文，深内容标题这条关键词永远匹配不到收藏消息；默认写原链接，下一次同链接消息才会被规则命中并走同一深链入库。用户仍可在弹窗里改写或清空（清空 = 不建规则）。普通入库不受影响。
+3. **自动归档**：`monitor.rs` 的 `ingest_target != 0` 分支保持 BUG-726 总闸，只对可解析深链开窄例外，入队被引用媒体；普通纯文本仍只入库、不入队。
+4. **判据**：S7/S8 + T5/T6 锁住规则面不是第二套浅层逻辑、关键词不回退；R5/R6/R7 真栈验证规则命中面一步展开、POST 目标为被引用媒体、默认关键词为原链接。合计 **21 passed / 0 failed**。
+5. 全量 Rust 库单测由 agent 本机执行：`cargo test -p orig-media --lib` = **537 passed / 0 failed**（含新增 `first_tme_deep_link_scope_is_narrow_bug1269`）。
