@@ -376,6 +376,7 @@
 | `docs/design/decisions/ohc-design-freeze-review-2026-11-27.md` | delivery | engine+shell | draft | 2026-11-27 | 否 | 本文；三处检索主线互斥与一处 A′ 覆盖注已同步修正；产品代码未改 |
 | `docs/design/decisions/ohc-development-status-roadmap-2026-11-26.md` | delivery | engine+shell | draft | 2026-11-26 | 否 | 无 |
 | `docs/design/decisions/ohc-fast-insert-evaluation-2026-11-26.md` | delivery | engine+shell | draft | 2026-11-26 | 否 | 本档（可行性/难度/必要性/替换与容量评估；不改产品代码，不改已 decided 的字节规格） |
+| `docs/design/decisions/ohc-four-issue-root-cause-forensics-2026-12-07.md` | delivery | engine+shell | decided | 2026-12-07 | 否 | 取证档（本轮只定位四条根因、按查重结果决定建号/追加，不补丁、不选边；修复逐条走规格先行 + 判据先行 + 反向证伪） |
 | `docs/design/decisions/ohc-packaging-ui-and-plugin-integration-design-2026-11-26.md` | delivery | engine+shell | draft | 2026-11-26 | 否 | 本文（打包配置 / 界面 / 插件集成的设计提案；不改产品代码，不改字节真源） |
 | `docs/design/decisions/ohc-visible-layer-recovery-2026-11-30.md` | delivery | engine+shell | decided | 2026-11-30 | 否 | 本文定方案；产品代码落地见各 BUG 的提交锚点 |
 | `docs/design/decisions/pipeline-e2e-audit-2026-11-21.md` | ux | engine+shell | superseded | 2026-11-21 | 否 | 真库取证事实保留；修复方案与拍板项已撤回，不再作为执行依据 |
