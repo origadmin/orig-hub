@@ -100,6 +100,8 @@ export function TgCardRow(props: {
   tail?: ReactNode
   /** 来源标识（链接卡 = 「链接」芯片）；不改变标题/meta 的展示标准 */
   originLabel?: ReactNode
+  /** BUG-1269 M9：replacement 深卡不重复渲染标题 —— 外层折叠行已是同一个深内容剧名。 */
+  hideTitle?: boolean
   /** 无缩略图时（preview.hasThumb=false）不渲染图位，其余结构不变 */
   withThumb?: boolean
   active?: boolean
@@ -154,7 +156,7 @@ export function TgCardRow(props: {
   const { t } = useTranslation()
   const {
     view, open, onToggle, tone = 'primary', albumN, status, lead, primaryAction, tail,
-    originLabel, withThumb = true, active = false, testId, dataAttrs, expandTestId,
+    originLabel, hideTitle = false, withThumb = true, active = false, testId, dataAttrs, expandTestId,
     expandable = true, variant = 'card', onTag, tagTestId, onMediaActivate, onOpenContent,
     onReingest, showReingest = true, reingestTestId, reingestDisabled, children,
   } = props
@@ -185,12 +187,14 @@ export function TgCardRow(props: {
      两种包裹共用同一份 JSX，因此外观逐字一致，不存在第二套模板。 */
   const titleBlock = (
     <>
-      <div className="flex min-w-0 items-center gap-1">
-        {originLabel}
-        <p className={TG_CARD_SPEC.titleClass}>
-          {view.title}
-        </p>
-      </div>
+      {!hideTitle ? (
+        <div className="flex min-w-0 items-center gap-1">
+          {originLabel}
+          <p className={TG_CARD_SPEC.titleClass} data-testid="tg-card-title">
+            {view.title}
+          </p>
+        </div>
+      ) : null}
       <TgTagChips tags={tagsOf(view)} onTag={onTag} testId={tagTestId} />
       <TgMetaLine fields={cardMetaFields(view, { t, status, albumN })} />
     </>

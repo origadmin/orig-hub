@@ -26,7 +26,8 @@ ref: docs/design/specs/feature-tg.md §9.2/§9.3（频道入库三入口与唯�
 | T5 | **用户推翻 A/B/C 排序**：目标必须一步到位；折中只允许在 Full 真栈触发明确失败条件时采用。原「推荐最小 A」的写法与需求相反，作废 | 本文 §4（Full 为首选 / Fallback 为退化）；本文 §5 退化条件 | 用户 02:14「我要做的肯定一步到位,但是到位如果引起问题,肯定选折中. 你给我的方案完全和需求反着来.」 |
 | T6 | Full 落地：前端新增 `singleTmeLinkOf` / `useTmeLinkPreviews` / `previewCacheItems`，外层入库改走被引用媒体；后端新增 `first_tme_deep_link` 与自动归档窄分支。`cargo check -p orig-media`、`tsc --noEmit`、14 项静态/牙齿/真栈判据全绿 ⇒ 不触发 §5.6 退化条件，Full 保持生效 | `login.rs`、`monitor.rs`、`TgPanel.tsx`、`verify_bug1269_deep_link_ingest.cjs`；本文 §6 | 2026-12-08 实现与验收 |
 | T7 | 展开复现时浅 URL 仍出现 2 次：第 2 次来自深卡新加的「来源 URL」行，而外层折叠行标题本身就是那一条 URL。撤掉来源行，保留折叠行标题这**唯一一次**出现；深内容卡仍一步展开 | `TgPanel.tsx::LinkEmbeds` 的 `belowCaption`；判据 R2 `shallowCount === 1` | 真栈 CDP 首轮 `shallowCount=2` FAIL，撤行后 14/14 PASS |
-| T8 | 用户追问「之前范围的问题仍然没有解决吧? 现在又多了预览. 这些在规则上怎么入库?」⇒ 复核坐实**规则命中面漏改**：`TgHitDetail` 仍是浅层入库 + `belowCaption` 嵌套展开。补 `HitDetailPane` 与频道流共用 `useDeepLinkIngestTarget`；另查出「添加到收集规则」默认关键词取深内容标题，而规则只匹配消息正文（`filter_matches_caption_only`）⇒ 永远命不中，改为默认取原收藏链接 | `TgPanel.tsx::HitDetailPane` / `ruleKeywordSource` / `sourceLinkUrl`；本文 §7；判据 S7/S8/T5/T6/R5–R7 | 用户 2026-12-08 02:48 质疑；21/21 PASS |
+| T8 | 用户追问「之前范围的问题仍然没有解决吧? 现在又多了预览. 这些在规则上怎么入库?」⇒ 复核坐实**规则命中面漏改**：`TgHitDetail` 仍是浅层入库 + `belowCaption` 嵌套展开。补 `HitDetailPane` 与频道流共用 `useDeepLinkIngestTarget`。**本节点末尾的「规则关键词改取原收藏链接」结论已被 `M9` 推翻，禁止再按它改代码** | `TgPanel.tsx::HitDetailPane`；本文 §7；判据 S7/S8/T5/T6/R5–R7 | 用户 2026-12-08 02:48 质疑 |
+| `M9` | **用户裁定标题与规则关键词都要回到普通内容口径**：① 标题取深内容剧名（后端 `clean_title` 同口径），不是浅层 URL、不是「剧情简介：」引导行，折叠行与展开态共用同一个标题且只渲染一次；② 收集规则关键词禁止塞收藏链接——`sourceLinkUrl`/`ruleKeywordSource` 全部移除，回到 `finalTitle` 拆分词（多段⇒空=不建规则）；③ 入库 `titleHint`/`seriesHint` 用清洗后的剧名，不得把整段 caption 带进剧集名。T7 的「浅 URL 保留 1 次」同步作废，改为 **0 次** | `TgPanel.tsx::cleanCardTitle`/`deepCardTitle`/`FeedItem.ingestTitle`/`HitRowWithDeep`，`TgMediaCard.tsx::hideTitle`；本文 §8；判据 S8/S9/T6/T7/R2/R4–R9 | 用户 04:32「链接的标题显示有问题…和普通内容规则一样,而不是破坏性的链接错误进入筛选.这是基础逻辑吧?」；25/25 PASS |
 
 ## §1 首报种属
 
@@ -104,7 +105,7 @@ if ch.ingest_target != 0 {
 1. presence：外层「缓存入库」捕获的 `POST /api/tg/cache/tasks` 中 `messageIds` = preview 被引用消息 id（或 album 全体成员），非空、非收藏消息 id。
 2. absence：同批不得出现收藏消息自身 `messageId`；普通纯文本消息不得产生任何任务（BUG-726 原义）。
 3. 同域既有能力：`tg-link-ingest` / `tg-link-ingest-group` / `tg-bubble-reingest` 五面动作仍唯一可点；`tg-link-open-app` 仍应用内定位。
-4. 展开形态：展开后 DOM 中浅层 URL 文本出现 **1 次**，深内容 caption 出现 **1 次**；不能出现「链接两次 / 深内容藏在第二次展开」。
+4. 展开形态（`M9` 修正）：展开后 DOM 中浅层 URL 文本出现 **0 次**，深内容 caption 出现 **1 次**；标题只渲染一次且为深内容剧名。T7 原写的「URL 保留 1 次」已作废。
 5. 反向牙齿：把目标改回收藏消息 id、把 `LinkEmbeds` 塞回 `belowCaption`、或删掉普通文本的 `has_media` 门禁，判据必须 FAIL + exit 1。
 6. **退化条件（触发任一即转 Fallback）**：preview 连续失败率 >0（在测试夹具上）；被引用消息无媒体成员却产出任务；自指链接造成重复任务；普通纯文本被入队。
 7. 真栈：用用户提供的一条实际 t.me 链接在 bin 上复核，静态字符串不算。
@@ -128,7 +129,28 @@ if ch.ingest_target != 0 {
 规则口径先说清：规格 `feature-tg.md §9.3` 明确「规则只筛监控频道」「命中≠入库，入库必须显式勾选 + 入库」。`preview` 只是解析 `t.me/<user>/<id>` 被引用消息的取数手段，**不是新的入库面、也不让规则自动入库**；未监控频道仍不产生命中。`store::tests::filter_matches_caption_only` 是这条口径的行为证据。
 
 1. **三面同一目标**：频道流气泡、收集规则命中行、查询命中行（后两者共用 `TgHitDetail`）现在都走 `useDeepLinkIngestTarget`。命中面由 `HitDetailPane` 承接：单链接消息展开一步到深内容，外层「缓存入库」入队 preview 的被引用媒体（album 全体有字节成员），普通消息逐字保留原模板。
-2. **规则关键词**：深链入库时 `FeedItem.sourceLinkUrl` 带出原收藏链接，弹窗的 `ruleKeywordSource` 覆盖 BUG-484「标题即筛选」的默认值。原因：规则只匹配消息正文，深内容标题这条关键词永远匹配不到收藏消息；默认写原链接，下一次同链接消息才会被规则命中并走同一深链入库。用户仍可在弹窗里改写或清空（清空 = 不建规则）。普通入库不受影响。
+2. **规则关键词（`M9` 推翻本节原结论）**：`sourceLinkUrl` / `ruleKeywordSource` 全部移除。深链入库与普通内容共用 BUG-484「标题即筛选」：`ruleKeywordDefault = finalSegments.length <= 1 ? finalTitle : ''`。带消息号的链接是死链，塞进筛选属于破坏性错误；用户仍可在弹窗改写或清空（空 = 不建规则）。
 3. **自动归档**：`monitor.rs` 的 `ingest_target != 0` 分支保持 BUG-726 总闸，只对可解析深链开窄例外，入队被引用媒体；普通纯文本仍只入库、不入队。
-4. **判据**：S7/S8 + T5/T6 锁住规则面不是第二套浅层逻辑、关键词不回退；R5/R6/R7 真栈验证规则命中面一步展开、POST 目标为被引用媒体、默认关键词为原链接。合计 **21 passed / 0 failed**。
+4. **判据（`M9` 更新）**：S7/S8/S9 + T5/T6/T7 锁住规则面不是第二套浅层逻辑、关键词不塞链接、标题同源；R1–R9 真栈验证两态标题、POST 目标与 `titleHint` 均为深内容剧名。合计 **25 passed / 0 failed**（静态 16 + 真栈 9）。
 5. 全量 Rust 库单测由 agent 本机执行：`cargo test -p orig-media --lib` = **537 passed / 0 failed**（含新增 `first_tme_deep_link_scope_is_narrow_bug1269`）。
+
+## §8 标题与规则关键词回归普通口径（`M9`，2026-12-08 04:32 用户裁定）
+
+用户原话：「链接 的标题显示有问题，入库的『收集规则关键词』两个都有问题，还是没抓住问题的核心」，并明确「和普通内容规则一样，而不是破坏性的链接错误进入筛选」。
+
+**核心判据**：深链入库只是把「入队哪条消息」换成被引用媒体，**不得改写内容的标题语义与规则语义**。此前把收藏链接塞进标题和关键词，等于让一条带消息号的死链进入筛选。
+
+| 项 | 错值（T7/T8 时代） | `M9` 正确值 | 真源 |
+|---|---|---|---|
+| 折叠行标题 | 浅层 `https://t.me/<user>/<id>` | 深内容剧名 | `deepCardTitle()` |
+| 展开标题 | 裸取 `caption` 首行（「剧情简介：」） | 同上，且只渲染一次 | `cleanCardTitle()` + `TgMediaCard.hideTitle` |
+| 入库标题 / 剧集名 | 整段 caption（含 emoji / 引导行） | 清洗后剧名 | `FeedItem.ingestTitle` → `defaultName` → `titleHint`/`seriesHint` |
+| 收集规则关键词 | 原收藏链接 URL | 标题拆分词（多段⇒空=不建规则） | `ruleKeywordDefault`，与普通内容逐字同构 |
+
+**落点**：
+- `TgPanel.tsx::cleanCardTitle()` 与后端 `routes.rs::clean_title` 同口径：删 URL / `t.me` 词 / emoji / 书名号，保留字母数字与允许标点；`TITLE_LEAD_RE` 跳过「剧情简介：」「标签：」等引导行。两态标题都由 `useDeepLinkIngestTarget().deepTitle` 出，不各取一次。
+- `TgPanel.tsx::HitRowWithDeep` 把 deep 解析上移到命中折叠行，`HitDetailPane` 接收同一份 `deep`；否则规则面折叠行永远残留一次裸 URL。
+- `TgMediaCard.tsx::hideTitle` 让 replacement 深卡不重复渲染标题；页面内 `tg-card-title` 恒 1 个。
+- `previewCacheItems` / `previewCacheSingle` 移除 `sourceLinkUrl` 注入，改带 `ingestTitle`；`FilterCacheDialog` 删除 `ruleKeywordSource` prop。
+
+**判据反转**：S8 从「关键词=原链接」反转为「关键词只取标题拆分词且无链接污染」；R2/R5 从「浅 URL 1 次」改为「0 次」；R4/R6 捕获 POST body 断言 `titleHint`/`seriesHint` = `BUG1269深内容剧名EP7 原档无二次水印`（原为整段 caption）；新增 R8/R9 读真实 DOM 标题与标题元素数量。静态 16 + 真栈 9 = **25 passed / 0 failed**。

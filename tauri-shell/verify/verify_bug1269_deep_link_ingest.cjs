@@ -19,7 +19,10 @@ const SHOTS = path.resolve(__dirname, '../../verify_shots/bug1269')
 fs.mkdirSync(SHOTS, { recursive: true })
 const APP = process.env.ORIG_VERIFY_URL || 'http://127.0.0.1:5180/'
 const SOURCE_URL = 'https://t.me/bug1269src/100'
-const DEEP_CAPTION = 'BUG1269 深内容标题\n这是被引用帖子的正文'
+/* 真实形态：首行是引导语、剧名在《》里、尾部带星级。
+   标题按后端 clean_title 口径 ⇒ "BUG1269深内容剧名EP7 原档无二次水印"。 */
+const DEEP_CAPTION = '剧情简介：\n🌟🔥《BUG1269深内容剧名》EP7 原档无二次水印 ⭐⭐⭐\n标签： #BUG1269短剧 #BUG1269'
+const DEEP_TITLE = 'BUG1269深内容剧名EP7 原档无二次水印'
 
 let pass = 0
 let fail = 0
@@ -63,20 +66,29 @@ const hasParserNarrow = (l) =>
   /pub fn first_tme_deep_link/.test(l) &&
   /"c" \| "s" \| "joinchat" \| "addstickers"/.test(l) &&
   /digits\.parse\(\)\.ok\(\)\?/.test(l)
-const hasRuleKeyword = (s) =>
-  /sourceLinkUrl\?: string/.test(s) &&
-  /previewCacheItems\(p, sourceUrl\)/.test(s) &&
-  /ruleKeywordSource\?: string/.test(s) &&
-  /const ruleKeywordDefault = props\.ruleKeywordSource\?\.trim\(\)/.test(s) &&
-  /ruleKeywordSource=\{/.test(s)
+/* M9 反转：规则关键词必须与普通内容同口径 —— 只有标题拆分词，无链接污染。 */
+const hasPlainRuleKeyword = (s) =>
+  !/ruleKeywordSource/.test(s) &&
+  !/sourceLinkUrl: sourceUrl/.test(s) &&
+  /const ruleKeywordDefault = finalSegments\.length <= 1 \? finalTitle : ''/.test(s) &&
+  /previewCacheItems\(p\)/.test(s)
+const hasDeepTitle = (s) =>
+  /function cleanCardTitle/.test(s) &&
+  /const TITLE_LEAD_RE/.test(s) &&
+  /function deepCardTitle/.test(s) &&
+  /title: deepCardTitle\(p\)/.test(s) &&
+  /const deepTitle = useMemo/.test(s) &&
+  /view\.title = deep\.deepTitle/.test(s) &&
+  /const hitView = deep\.deepTitle/.test(s)
 const hasRuleFace = (s) => {
-  const start = s.indexOf('const HitDetailPane = memo')
+  const start = s.indexOf('const HitRowWithDeep = memo')
   const block = start >= 0 ? s.slice(start, start + 4200) : ''
-  return /<HitDetailPane/.test(s) &&
-    /useDeepLinkIngestTarget\(caption, item\.chatId, item\.messageId\)/.test(block) &&
-    /variant="replacement"/.test(block) &&
-    /testId="tg-hit-cache-ingest"/.test(block) &&
-    /onClick=\{handleIngest\}/.test(block)
+  return /<HitRowWithDeep/.test(s) &&
+    /useDeepLinkIngestTarget\(hit\.caption, hit\.channelId, hit\.messageId\)/.test(block) &&
+    /title: deep\.deepTitle \?\? hitTitleOf\(hit\)/.test(block) &&
+    /deep=\{deep\}/.test(block) &&
+    /variant="replacement"/.test(s) &&
+    /testId="tg-hit-cache-ingest"/.test(s)
 }
 
 function staticChecks() {
@@ -108,8 +120,10 @@ function staticChecks() {
     /### Full（首选/.test(specs) && /退化条件/.test(specs))
   check('S7 收集规则命中面复用同一深链目标（不是第二套浅层入库）',
     hasRuleFace(panel))
-  check('S8 深链入库的默认规则关键词取原收藏链接（规则只匹配正文）',
-    hasRuleKeyword(panel))
+  check('S8 规则关键词与普通内容同口径：只取标题拆分词，链接不进筛选',
+    hasPlainRuleKeyword(panel))
+  check('S9 深内容剧名按 clean_title 口径，折叠行与展开态同源',
+    hasDeepTitle(panel))
 
   /* 反向证伪：同一谓词必须翻红，否则判据只是字符串游戏。 */
   const shallowOuter = panel.replace('onClick={handleCacheIngest}',
@@ -123,12 +137,15 @@ function staticChecks() {
   check('T3 牙齿：删掉媒体成员过滤 ⇒ S3 必红', !hasMediaFilter(noFilter))
   const noBranch = monitor.replace('} else if let Some(link) =', '} else if false { let link =')
   check('T4 牙齿：删掉自动归档深链分支 ⇒ S5 必红', !hasBackendNarrow(noBranch))
-  const legacyHit = panel.replace('<HitDetailPane', '<LegacyHitDetail')
+  const legacyHit = panel.replace('<HitRowWithDeep', '<LegacyHitRow')
   check('T5 牙齿：规则面退回旧命中详情 ⇒ S7 必红', !hasRuleFace(legacyHit))
   const legacyKeyword = panel.replace(
-    'const ruleKeywordDefault = props.ruleKeywordSource?.trim() ||',
-    'const ruleKeywordDefault = (')
-  check('T6 牙齿：规则关键词退回深内容标题 ⇒ S8 必红', !hasRuleKeyword(legacyKeyword))
+    "const ruleKeywordDefault = finalSegments.length <= 1 ? finalTitle : ''",
+    'const ruleKeywordDefault = props.ruleKeywordSource?.trim() || finalTitle')
+  check('T6 牙齿：关键词塞回收藏链接 ⇒ S8 必红', !hasPlainRuleKeyword(legacyKeyword))
+  const legacyTitle = panel.replace('title: deepCardTitle(p)',
+    'title: hitTitleOf({ caption: p.item.caption, fileName: p.item.fileName, messageId: p.messageId })')
+  check('T7 牙齿：标题退回裸取首行 ⇒ S9 必红', !hasDeepTitle(legacyTitle))
 }
 
 function installStub(page) {
@@ -153,7 +170,7 @@ function installStub(page) {
       id,
       type: 'video',
       hasMedia: true,
-      caption: `${deepCaption} 成员${i + 1}`,
+      caption: `${deepCaption.replace('EP7', `EP${7 + i}`)} 成员${i + 1}`,
       mimeType: 'video/mp4',
       size: 2048,
       groupId: 'bug1269-group',
@@ -247,23 +264,33 @@ async function runLive() {
       !!document.querySelector('[data-testid="tg-link-embed"][data-variant="replacement"]'))) {
       throw new Error('replacement deep card not rendered')
     }
-    const dom = await page.evaluate((url, caption) => {
+    const dom = await page.evaluate((url, caption, deepTitle) => {
       const text = document.body.innerText || ''
       const detail = document.querySelector('[data-testid="tg-link-detail"]')
       const count = (needle) => text.split(needle).length - 1
+      const titleText = (root) =>
+        (root?.querySelector('[data-testid="tg-card-title"]')?.textContent || '').trim()
       return {
         detailCount: document.querySelectorAll('[data-testid="tg-link-detail"]').length,
-        deepInDetail: (detail?.innerText || '').includes(caption.split('\n')[0]),
+        deepInDetail: (detail?.innerText || '').includes(caption.split('\n')[1]),
         shallowCount: count(url),
         nestedReplacement: document.querySelectorAll(
           '[data-testid="tg-link-detail"] [data-variant="replacement"]').length,
+        bubbleTitle: titleText(document.querySelector('[data-testid="tg-bubble-shell"]')),
+        deepCardTitle: titleText(detail),
+        titleCount: document.querySelectorAll('[data-testid="tg-card-title"]').length,
+        wantTitle: deepTitle,
         ingestGroup: !!document.querySelector('[data-testid="tg-link-ingest-group"]'),
         openInApp: !!document.querySelector('[data-testid="tg-link-open-app"]'),
       }
-    }, SOURCE_URL, DEEP_CAPTION)
-    check('R2 展开一步到深内容，浅 URL 只出现一次',
-      dom.detailCount === 1 && dom.deepInDetail && dom.shallowCount === 1 &&
+    }, SOURCE_URL, DEEP_CAPTION, DEEP_TITLE)
+    check('R2 展开一步到深内容，浅 URL 零出现',
+      dom.detailCount === 1 && dom.deepInDetail && dom.shallowCount === 0 &&
       dom.nestedReplacement === 0, JSON.stringify(dom))
+    check('R8 标题=深内容剧名且只渲染一次，浅 URL / 引导行零出现',
+      dom.bubbleTitle === DEEP_TITLE && dom.titleCount === 1 && dom.shallowCount === 0 &&
+      !dom.bubbleTitle.includes(SOURCE_URL) && !dom.bubbleTitle.includes('剧情简介'),
+      JSON.stringify(dom))
     check('R3 深卡既有动作仍在（整组入库 / 应用内定位）',
       dom.ingestGroup && dom.openInApp, JSON.stringify(dom))
     await page.screenshot(path.join(SHOTS, '01-deep-expansion.png'))
@@ -275,8 +302,9 @@ async function runLive() {
     }
     const ruleKeyword = await page.evaluate(() =>
       (document.querySelector('[data-testid="tg-filter-cache-rule-keyword-display"]')?.textContent || '').trim())
-    check('R7 深链入库默认规则关键词 = 原收藏链接（规则只匹配正文）',
-      ruleKeyword.includes(SOURCE_URL), ruleKeyword)
+    check('R7 规则关键词与普通内容同口径：多段标题⇒空=不建规则，链接不进筛选',
+      ruleKeyword.includes('（空 = 不建规则）') && !ruleKeyword.includes(SOURCE_URL),
+      ruleKeyword)
     await page.evaluate(() => {
       const input = document.querySelector('[data-testid="tg-filter-cache-name"]')
       if (!input || input.value.trim()) return
@@ -285,6 +313,10 @@ async function runLive() {
       input.dispatchEvent(new Event('input', { bubbles: true }))
     })
     await page.evaluate(() => document.querySelector('[data-testid="tg-filter-cache-submit"]')?.click())
+    await sleep(300)
+    const dialogErr = await page.evaluate(() =>
+      (document.querySelector('[data-testid="tg-filter-cache-error"]')?.textContent || '').trim())
+    if (dialogErr) throw new Error('ingest dialog rejected submit: ' + dialogErr)
     if (!await waitFor(page, () => window.__bug1269.calls.some(
       (c) => c.method === 'POST' && c.url.includes('/api/tg/cache/tasks')))) {
       throw new Error('no cache task POST captured')
@@ -316,20 +348,32 @@ async function runLive() {
       !!document.querySelector('[data-testid="tg-hit-detail"][data-card-variant="replacement"]'))) {
       throw new Error('rule face replacement deep card not rendered')
     }
-    const ruleDom = await page.evaluate((url, caption) => {
+    const ruleDom = await page.evaluate((url, caption, deepTitle) => {
       const text = document.body.innerText || ''
       const detail = document.querySelector('[data-testid="tg-hit-detail"]')
+      const titleText = (root) =>
+        (root?.querySelector('[data-testid="tg-card-title"]')?.textContent || '').trim()
       return {
         shallowCount: text.split(url).length - 1,
-        deepInDetail: (detail?.innerText || '').includes(caption.split('\n')[0]),
+        deepInDetail: (detail?.innerText || '').includes(caption.split('\n')[1]),
         nestedReplacement: document.querySelectorAll(
           '[data-testid="tg-link-detail"] [data-variant="replacement"]').length,
+        hitTitle: titleText(document.querySelector('[data-testid="tg-hit-row"]')),
+        urlNodes: Array.from(document.querySelectorAll('[data-testid]'))
+          .filter((e) => (e.textContent || '').includes(url) &&
+            !Array.from(e.children).some((c) => (c.textContent || '').includes(url)))
+          .map((e) => `${e.getAttribute('data-testid')}=${(e.textContent || '').trim().slice(0, 90)}`),
+        deepCardTitle: titleText(document.querySelector('[data-testid="tg-link-detail"]')),
+        wantTitle: deepTitle,
         ingest: !!document.querySelector('[data-testid="tg-hit-cache-ingest"]'),
       }
-    }, SOURCE_URL, DEEP_CAPTION)
-    check('R5 规则命中面单链接一步展开，浅 URL 一次、深内容一次',
-      ruleDom.shallowCount === 1 && ruleDom.deepInDetail &&
+    }, SOURCE_URL, DEEP_CAPTION, DEEP_TITLE)
+    check('R5 规则命中面单链接一步展开，浅 URL 零出现、深内容一次',
+      ruleDom.shallowCount === 0 && ruleDom.deepInDetail &&
       ruleDom.nestedReplacement === 0 && ruleDom.ingest, JSON.stringify(ruleDom))
+    check('R9 规则面标题同为深内容剧名，浅 URL 零出现',
+      ruleDom.hitTitle === DEEP_TITLE && ruleDom.shallowCount === 0 &&
+      !ruleDom.hitTitle.includes(SOURCE_URL), JSON.stringify(ruleDom))
     await page.evaluate(() => document.querySelector('[data-testid="tg-hit-cache-ingest"]')?.click())
     if (!await waitFor(page, () => !!document.querySelector('[data-testid="tg-filter-cache-dialog"]'))) {
       throw new Error('rule face ingest dialog not opened')
