@@ -23,6 +23,7 @@ ref: docs/rules/automated-fix-executor.md §1/§4（硬停点①与 G3 判据覆
 | G3 | 下载写侧 `CountingWriter` 是**透传代理**，每 chunk 直接 `inner.poll_write`，无写合并缓冲；进度靠 metadata/计数，简单插缓冲会重蹈 BUG-945 | 本文 §2-P2；`orig-core/engine.rs:218-235/520-565/669` | 用户第 2 点 + 源码 |
 | G4 | 「生成浏览图」每张视频只产 **1 张中间帧**（`count/2`）；该 poster 是独立 data-uri，换图候选池是 `sprite.jpg` 帧格，两者无 id/index 映射 | 本文 §2-P3；`routes.rs:7275-7278/7310-7345`、`media.ts:1078-1090` | 用户第 3 点 + 源码 |
 | G5 | 判据「怎么通过验收」的答案：只断言存在性（poster 存在 / has_poster / frameIndex 落库），**没有一条断言「生成图 ∈ 候选池且选中同帧」**；这正是 BUG-1291 刚固化的 G3 缺口，老判据未追溯补强 | 本文 §3；`verify_bug1201_preview_frames.cjs`、`verify_bug1206_preview_artifacts.cjs`、`verify_bug1240_episode_poster_pick.cjs` | 用户第 3 点质疑 + 判据源码 |
+| G6 | **用户纠正本档初稿的产物计数**：不是「1 张」，而是雪碧图 1 + 浏览图 1 至少 2 张图片产物（另有 manifest/标记，且可能有未列出的派生文件）；取证按产物全集，不按单一 poster 计数 | 本文 §2-P3；`routes.rs:7261-7272/7310-7345/7438-7494` | 2026-12-07「完全错误, 生成图片就绝对不是一直,雪碧图,浏览图就是2张了,还不包括我可能忽略的.」 |
 
 ## §1 三点原文与映射
 
@@ -48,9 +49,10 @@ ref: docs/rules/automated-fix-executor.md §1/§4（硬停点①与 G3 判据覆
 - `engine.rs:669` 只有读缓冲 `1 << 16`（64 KiB），写侧无等价大缓冲；`engine.rs:528-552` 的非 Range 进度直接读 `std::fs::metadata(&output).len()`，因此「在写路径插大缓冲」若不改进度口径，会把连续 MB 变成阶梯跳变，重蹈 BUG-945。
 - 这是真缺口，不是复报；但改动触及断点续传与崩溃安全，属硬停点④高风险。
 
-### P3 — 生成图数量与换图候选不是同一集合（BUG-1268 / BUG-1240）
+### P3 — 生成物是「雪碧图 + 浏览图」至少 2 张，且与候选池不同集合（BUG-1268 / BUG-1240）
 
-- **数量**：`routes.rs:7275-7278` 的 `sprite_poster_tile_index(count) = count / 2`，`persist_browse_poster()`（`:7310-7345`）只裁**中间一格**写 `media_item.poster` 并落 `.poster.done` 标记。「生成浏览图」对每条视频的产物是 **1 张**，不是 N 张。
+- **产物清单（2026-12-07 用户纠正后重数）**：`ensure_sprite_manifest()` 落 `<key>.v3.jpg`（雪碧图拼图 1 张，内含 N 帧）+ `<key>.v3.json`（manifest）；`persist_browse_poster()` 再从雪碧图裁中间帧写 `media_item.poster`（浏览图 1 张）+ `<key>.v3.poster.done` 标记。**图片产物至少 2 张：雪碧图 1 + 浏览图 1**；`/sprite/frame/:index` 是按需读取裁帧，不落独立文件。
+- **用户纠正（以本条为准）**：本档初稿写成「每条视频只产 1 张」，是把「浏览图 poster」误当成全部生成物。用户 2026-12-07 原话：「完全错误, 生成图片就绝对不是一直,雪碧图,浏览图就是2张了,还不包括我可能忽略的.」——生成物至少 2 类，且可能还有未列出的派生文件（manifest / 标记 / 未来新增），取证必须按**产物全集**而不是单一 poster 计数。
 - **对应性**：这张图是 data-uri 写进 `media_item.poster`；换图候选池另走 `GET /api/media/items/:id/sprite/meta`（`media.ts:1078-1082`）与 `/sprite.jpg`（`:1090`）读 manifest + 帧格。两条路径没有共享 id/index，`BUG-1268` 首报「雪碧图会成为封面，但选择图片里面没有雪碧图」正是这个断口，至今 OPEN。
 - **帧号**：`BUG-1240` 已定位「只写 `posterItemId` 缺 `posterFrameIndex` ⇒ 渲染回退到旧帧」，修复在 `SeriesDetail.tsx:2201-2209/335`，但判据只覆盖 `SpriteThumb` 预览帧路径，不覆盖「选刚生成的浏览图」这一路径。
 
@@ -84,3 +86,4 @@ ref: docs/rules/automated-fix-executor.md §1/§4（硬停点①与 G3 判据覆
 - **可能错在「P3 是判据缺口而非产品缺陷」**：`BUG-1268` 本身是产品行为缺陷（隐式成为封面 + 候选缺失），判据缺口只是解释了它为什么能过闸；修产品代码的同时必须补判据，否则还会复发。
 - **可能错在「P1 一定要双游标」**：若用户要的是「每次进入重新数」（C），双游标是过度设计；这就是 §4 必须先拍板的原因。
 - **可能错在「大缓冲一定减写放大」**：若 `Source::fetch_block` 本身已按大块吞吐（如 HTTP range 整块回调），写 syscall 数本就不高，瓶颈可能在网络而非磁盘。落地前必须先量真实 syscall/平均写大小基线，不能凭直觉改。
+- **已发生一次同类错误（G6）**：初稿把「浏览图 poster 1 张」写成「生成物 1 张」，漏掉雪碧图与 manifest/标记。这证明「按单一字段推断产物全集」本身就会错；后续任何「生成多少张」的结论必须以目录实际落盘文件 + 接口返回产物字段双向核对。
