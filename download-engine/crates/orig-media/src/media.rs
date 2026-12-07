@@ -1681,6 +1681,20 @@ pub async fn migrate(conn: &Connection) -> libsql::Result<()> {
         conn.execute("ALTER TABLE media_series ADD COLUMN cover_item_id INTEGER", ())
             .await?;
     }
+    // 旧库兼容：media_series 补 cover_frame_index 列（BUG-1300）。
+    //
+    // 语义与 `media_episode.poster_frame_index` 同构：NULL = 未指定帧（沿用既有
+    // sprite.jpg 回退，老数据零影响）；非 NULL = 用户从雪碧图里选中的那一格
+    // （0-based）。没有这一列，换封面时帧号无处可写，渲染层只能展示整张雪碧图
+    // 或异步另抽一帧 —— 就是用户报的「换的图根本不是选择图」。
+    let probe_cover_frame = conn
+        .prepare("SELECT 1 FROM pragma_table_info('media_series') WHERE name = 'cover_frame_index'")
+        .await?;
+    let cover_frame_exists = probe_cover_frame.query(()).await?.next().await?.is_some();
+    if !cover_frame_exists {
+        conn.execute("ALTER TABLE media_series ADD COLUMN cover_frame_index INTEGER", ())
+            .await?;
+    }
     // 旧库兼容：media_episode 补 poster_item_id 列（BUG-709）。
     //
     // 为什么必须有这一列：用户要的「每一集各自的主图」在数据模型里**根本不存在** ——
@@ -2868,6 +2882,9 @@ pub struct SeriesView {
     /// 首集内容类型：前端据此决定能否直接把该条目当图片用
     /// （video 不能塞进 `<img src>`，需先抽帧）。
     pub cover_kind: Option<String>,
+    /// BUG-1300：视频封面取雪碧图的第几格（0-based，NULL = 未指定）。
+    /// 与 `cover_item_id` 成对写入、成对渲染，保证「选中帧 = 落库帧 = 渲染帧」。
+    pub cover_frame_index: Option<i64>,
     pub year: Option<i64>,
     pub created_at: i64,
     pub updated_at: i64,
@@ -5831,7 +5848,10 @@ impl Store {
                         -- 让 D18 自动序列的详情页打不开。改为 HTTP 层 post-filter。
                         s.source_key,
                         -- BUG-613：用户收藏标记（五角星 / 「收藏」筛选）。
-                        s.favorite
+                        s.favorite,
+                        -- BUG-1300：显式选中的封面帧号。追加在末尾，保持上面所有
+                        -- 既有列序不变（旧判据按序号取列，插中间会造成静默错位）。
+                        s.cover_frame_index
                    FROM media_series s
                   WHERE (?1 IS NULL
                          OR s.id IN (SELECT series_id FROM media_series_tag WHERE tag_id = ?1))
@@ -5852,6 +5872,7 @@ impl Store {
                 poster: explicit.or(cover_poster),
                 cover_item_id,
                 cover_kind: r.get(12)?,
+                cover_frame_index: r.get(19)?,
                 year: r.get(5)?,
                 created_at: r.get(6)?,
                 updated_at: r.get(7)?,
@@ -7587,6 +7608,19 @@ impl Store {
          * 那个字段是 COALESCE 出来的**派生值**（显式 → photo → 首集），
          * 把它写回列等于「第一次改名就顺手把自动封面冻结成显式」，之后换集封面不再跟随。
          */
+        // 列里的原值（**不是**派生视图值）读一次，既供「不改」落地，也供帧号判断
+        // 「这条帧号是否还属于当前封面条目」。
+        let cur_cover_item_id: Option<i64> = {
+            let stmt = self
+                .conn
+                .prepare("SELECT cover_item_id FROM media_series WHERE id = ?1")
+                .await?;
+            let mut rows = stmt.query(params![id]).await?;
+            match rows.next().await? {
+                Some(r) => r.get::<Option<i64>>(0)?,
+                None => None,
+            }
+        };
         let cover_item_id: Option<i64> = match &patch.cover_item_id {
             Some(Some(item_id)) => {
                 if !self.cover_item_allowed(id, *item_id).await? {
@@ -7597,15 +7631,41 @@ impl Store {
                 Some(*item_id)
             }
             Some(None) => None,
+            None => cur_cover_item_id,
+        };
+        /*
+         * 封面帧号（BUG-1300）：与 cover_item_id 同帧成对落库。
+         *
+         * 缺省不改时读**列里的原值**（同样不能拿 s.cover_frame_index —— 视图字段
+         * 将来若参与派生，写回等于冻结）。但「显式换了条目却没带帧号」必须清旧帧：
+         * 帧号属于旧条目的雪碧图，挂到新条目上就是「换的图不是选中的图」。
+         */
+        let cover_frame_index: Option<i64> = match &patch.cover_frame_index {
+            Some(v) => {
+                if let Some(n) = v {
+                    if *n < 0 {
+                        return Err(libsql::Error::Misuse(format!(
+                            "cover frame index must be >= 0, got {n}"
+                        )));
+                    }
+                }
+                *v
+            }
             None => {
-                let stmt = self
-                    .conn
-                    .prepare("SELECT cover_item_id FROM media_series WHERE id = ?1")
-                    .await?;
-                let mut rows = stmt.query(params![id]).await?;
-                match rows.next().await? {
-                    Some(r) => r.get::<Option<i64>>(0)?,
-                    None => None,
+                let item_changed =
+                    patch.cover_item_id.is_some() && cur_cover_item_id != cover_item_id;
+                if item_changed {
+                    None
+                } else {
+                    let stmt = self
+                        .conn
+                        .prepare("SELECT cover_frame_index FROM media_series WHERE id = ?1")
+                        .await?;
+                    let mut rows = stmt.query(params![id]).await?;
+                    match rows.next().await? {
+                        Some(r) => r.get::<Option<i64>>(0)?,
+                        None => None,
+                    }
                 }
             }
         };
@@ -7621,14 +7681,15 @@ impl Store {
             || patch.kind.is_some()
             || patch.poster.is_some()
             || patch.year.is_some()
-            || patch.cover_item_id.is_some();
+            || patch.cover_item_id.is_some()
+            || patch.cover_frame_index.is_some();
         let t = if content_patch { now_secs() } else { s.updated_at };
         self.conn
             .execute(
                 "UPDATE media_series SET title = ?1, description = ?2, kind = ?3,
                         poster = ?4, year = ?5, cover_item_id = ?6, favorite = ?7,
-                        updated_at = ?8 WHERE id = ?9",
-                params![title, description, kind, poster, year, cover_item_id, favorite as i64, t, id],
+                        updated_at = ?8, cover_frame_index = ?9 WHERE id = ?10",
+                params![title, description, kind, poster, year, cover_item_id, favorite as i64, t, cover_frame_index, id],
             )
             .await?;
         Ok(true)
@@ -12776,6 +12837,13 @@ pub struct SeriesPatch {
     /// 否则任意 id 都能挂上来（脏引用比没有更糟）。
     #[serde(default, deserialize_with = "nullable")]
     pub cover_item_id: Option<Option<i64>>,
+    /// BUG-1300：视频封面取雪碧图的第几格（0-based）：缺省=不改，`null`=清空。
+    ///
+    /// 与 `cover_item_id` 同帧成对落库。后端不隐式从派生值回填 —— 派生帧号
+    /// 一旦被写回列，就会把「自动跟随」冻结成「显式指定」，与 cover_item_id
+    /// 的同名陷阱完全一致（见 `update_series` 里的注释）。
+    #[serde(default, deserialize_with = "nullable")]
+    pub cover_frame_index: Option<Option<i64>>,
     /// BUG-613：收藏标记（缺省=不改）。布尔没有「清空」态——收藏只有开/关，
     /// 不需要 `Option<Option<_>>` 双层。
     pub favorite: Option<bool>,
@@ -17144,6 +17212,85 @@ mod tests {
 
         let value: SeriesPatch = serde_json::from_str(r#"{"year":2024}"#).unwrap();
         assert_eq!(value.year, Some(Some(2024)), "有值 ⇒ Some(Some(y))");
+    }
+
+    /// BUG-1300：封面帧号必须**同帧落库、同帧读回**，且换条目时旧帧不得残留。
+    ///
+    /// 这条是契约 B 的 L1 门禁：没有它，前端写 `coverFrameIndex` 也无处落库，
+    /// 「选中帧 = 落库帧 = 渲染帧」只剩 UI 侧自证。
+    #[tokio::test]
+    async fn bug1300_cover_frame_index_roundtrip() {
+        let path = tmp_db("cover_frame_index");
+        let s = Store::open(&path).await.unwrap();
+        let sid = s
+            .create_series("帧号剧", None, "series", None, None)
+            .await
+            .unwrap();
+        s.conn
+            .execute(
+                "INSERT INTO media_item (source, ref, title, kind, added_at) VALUES
+                 ('unit','bug1300:a','A','photo',1),
+                 ('unit','bug1300:b','B','photo',1)",
+                (),
+            )
+            .await
+            .unwrap();
+        let a = scalar_i64(&s.conn, "SELECT id FROM media_item WHERE ref='bug1300:a'").await;
+        let b = scalar_i64(&s.conn, "SELECT id FROM media_item WHERE ref='bug1300:b'").await;
+
+        // 缺省字段三态契约：缺键=不改，null=清空，值=设值。
+        let absent: SeriesPatch = serde_json::from_str(r#"{"title":"x"}"#).unwrap();
+        assert_eq!(absent.cover_frame_index, None);
+        let null: SeriesPatch = serde_json::from_str(r#"{"coverFrameIndex":null}"#).unwrap();
+        assert_eq!(null.cover_frame_index, Some(None));
+        let value: SeriesPatch = serde_json::from_str(r#"{"coverFrameIndex":7}"#).unwrap();
+        assert_eq!(value.cover_frame_index, Some(Some(7)));
+
+        // 同帧写入 + 视图读回（视图列必须来自表，不能是派生占位）。
+        s.update_series(
+            sid,
+            &SeriesPatch {
+                cover_item_id: Some(Some(a)),
+                cover_frame_index: Some(Some(7)),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+        let view = s.list_series().await.unwrap().into_iter().find(|v| v.id == sid).unwrap();
+        assert_eq!(view.cover_item_id, Some(a));
+        assert_eq!(view.cover_frame_index, Some(7), "帧号必须能从 SeriesView 读回");
+
+        // 只改标题 ⇒ 帧号保持（缺省不改语义）。
+        s.update_series(sid, &SeriesPatch { title: Some("改名".into()), ..Default::default() })
+            .await
+            .unwrap();
+        assert_eq!(
+            s.get_series(sid).await.unwrap().unwrap().series.cover_frame_index,
+            Some(7),
+            "无关字段的 PATCH 不得清掉帧号"
+        );
+
+        // 换条目但没带帧号 ⇒ 旧帧属于旧条目，必须清掉，不能挂到新封面上。
+        s.update_series(sid, &SeriesPatch { cover_item_id: Some(Some(b)), ..Default::default() })
+            .await
+            .unwrap();
+        let view = s.get_series(sid).await.unwrap().unwrap().series;
+        assert_eq!(view.cover_item_id, Some(b));
+        assert_eq!(view.cover_frame_index, None, "换封面条目后旧帧号必须失效");
+
+        // 显式 null ⇒ 清空。
+        s.update_series(sid, &SeriesPatch { cover_frame_index: Some(Some(3)), ..Default::default() })
+            .await
+            .unwrap();
+        s.update_series(sid, &SeriesPatch { cover_frame_index: Some(None), ..Default::default() })
+            .await
+            .unwrap();
+        assert_eq!(
+            s.get_series(sid).await.unwrap().unwrap().series.cover_frame_index,
+            None,
+            "coverFrameIndex:null 必须清空帧号"
+        );
     }
 
     /// BUG-258：**非法类型枚举不得进列**（`update_series` 与 `create_series` 都要拦）。

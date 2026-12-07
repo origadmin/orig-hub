@@ -14,7 +14,7 @@
  * `EpisodePhotoGrid` 不调用 —— 宫格无文案位。
  */
 import type { MediaEpisode, MediaSeriesDetail } from '../api/media'
-import { mediaItemSpriteJpgUrl, mediaItemUrl } from '../api/media'
+import { mediaItemSpriteFrameUrl, mediaItemSpriteJpgUrl, mediaItemUrl } from '../api/media'
 
 /**
  * 单集标题是否需要在单集层渲染。
@@ -188,7 +188,10 @@ export function showSeasonHeaders(detail: Pick<MediaSeriesDetail, 'seasonCount' 
  * 视频地址绝不进 `<img>` —— 视频封面只能走抽帧回写（与 `SeriesCard` 同一约束）。
  */
 export function resolveSeriesCover(
-  detail: Pick<MediaSeriesDetail, 'coverKind' | 'coverItemId' | 'poster' | 'episodes'>,
+  detail: Pick<
+    MediaSeriesDetail,
+    'coverKind' | 'coverItemId' | 'coverFrameIndex' | 'poster' | 'episodes'
+  >,
 ): string | null {
   const photoEp =
     detail.coverKind === 'photo' && detail.coverItemId != null
@@ -200,6 +203,11 @@ export function resolveSeriesCover(
   // 封面走服务端抽帧字节（sprite.jpg 优先，未生成时退回中间帧 frame 端点），
   // 视频地址绝不进 <img>（与上面 photo 分支同一约束）。
   if (detail.coverKind === 'video' && detail.coverItemId != null) {
+    // BUG-1300：用户选中的是**某一格**，不是整张雪碧图。有帧号必须走纯读单帧端点，
+    // 与换图预览 / 本集主图同一口径；无帧号才退回旧的整图行为（老数据零影响）。
+    if (detail.coverFrameIndex != null) {
+      return mediaItemSpriteFrameUrl(detail.coverItemId, detail.coverFrameIndex)
+    }
     return mediaItemSpriteJpgUrl(detail.coverItemId)
   }
   if (detail.poster) return detail.poster

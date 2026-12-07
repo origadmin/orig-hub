@@ -18,12 +18,18 @@ import { mediaItemStreamUrl, type MediaSeriesDetail } from '../api/media'
  * 便于验收脚本直接转译加载并做反向证伪。
  */
 export function seriesFrameTarget(
-  detail: Pick<MediaSeriesDetail, 'coverKind' | 'coverItemId' | 'coverHasBytes' | 'episodes'>,
+  detail: Pick<
+    MediaSeriesDetail,
+    'coverKind' | 'coverItemId' | 'coverFrameIndex' | 'coverHasBytes' | 'episodes'
+  >,
   cover: string | null,
   canProbe: (itemId: number) => boolean,
 ): number | null {
   // 已有封面 = 既有事实，不覆盖（BUG-709 C4「有图先用图」）。
   if (cover) return null
+  // BUG-1300：用户已选定某一帧 ⇒ 直读 `/sprite/frame/N` 就是唯一真源。
+  // 再去异步抽一帧会把选中的图覆盖成「10% 位置的另一帧」（用户报的换图不对）。
+  if (detail.coverFrameIndex != null) return null
   // BUG-250：无字节条目的 /raw 实测必 404，发请求只制造失败。
   if (detail.coverHasBytes === false) return null
   // 后端显式登记的封面条目优先；它不是分集时也要能抽（故 canProbe 由调用方兜底）。

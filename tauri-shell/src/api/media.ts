@@ -425,6 +425,11 @@ export interface MediaSeries {
   coverItemId?: number | null
   /** 首集内容类型：photo 可直接当封面，video 需先抽帧 */
   coverKind?: MediaKind | null
+  /**
+   * BUG-1300：video 封面取雪碧图的第几格（0-based，`null`/缺省 = 未指定）。
+   * 与 `coverItemId` 同帧写入、同帧渲染；老后端不下发时保留既有回退。
+   */
+  coverFrameIndex?: number | null
   year?: number | null
   createdAt: number
   updatedAt: number
@@ -1912,6 +1917,12 @@ export async function patchSeries(
      * 且后端会校验它确实是本剧的分集条目 —— 脏引用进不了列。
      */
     coverItemId?: number | null
+    /**
+     * BUG-1300：video 封面取雪碧图的第几格（0-based）。
+     * 必须与 `coverItemId` **同帧写入**；换条目不带本键时后端清掉旧帧，
+     * `null` = 显式清空。键缺省 = 不改。
+     */
+    coverFrameIndex?: number | null
     /**
      * BUG-613：收藏标记（详情五角星 / 媒体库「收藏」筛选）。布尔没有「清空」态，
      * 键缺省 = 不改。

@@ -5355,36 +5355,21 @@ const HitDetailPane = memo(function HitDetailPane(props: {
   onReingest: (items: FeedItem[], channelTitle?: string) => void
   /** 由命中行统一解析后下传：折叠行与展开详情共用同一份 preview，绝不各取一次。 */
   deep: ReturnType<typeof useDeepLinkIngestTarget>
+  onIngestClick: () => void
 }) {
   const {
-    item, view, caption, status, progress, testId, canIngest, zh,
-    onOpenContent, onIngest, onIngestGroup, onReingest, deep,
+    view, caption, status, progress, testId, canIngest, zh,
+    onOpenContent, onIngest, onIngestGroup, onReingest, deep, onIngestClick,
   } = props
-  const { t } = useTranslation()
   const { sourceUrl } = deep
   /* BUG-1269 M9：规则命中面的折叠行标题与深卡同源。 */
   const hitView = deep.deepTitle ? { ...view, title: deep.deepTitle } : view
-  const handleIngest = () => {
-    if (!sourceUrl) {
-      onIngest(item)
-      return
-    }
-    deep.setHint(null)
-    void deep.resolve().then((target) => {
-      if (!target) {
-        deep.setHint(t('tg.linkNoMedia'))
-        return
-      }
-      if (target.group && onIngestGroup) onIngestGroup(target.items)
-      else onIngest(target.items[0])
-    })
-  }
   const ingestButton = canIngest ? (
     <TgCardActionButton
       action="ingest"
       label={zh ? '缓存入库' : 'Cache & ingest'}
       testId="tg-hit-cache-ingest"
-      onClick={handleIngest}
+      onClick={onIngestClick}
     />
   ) : null
   const fallback = (
@@ -5470,6 +5455,22 @@ const HitRowWithDeep = memo(function HitRowWithDeep(props: {
   } = props
   const { t } = useTranslation()
   const deep = useDeepLinkIngestTarget(hit.caption, hit.channelId, hit.messageId)
+  /* BUG-1300：折叠行与展开详情共用同一入库动作（同一目标解析，不各写一套）。 */
+  const handleIngest = () => {
+    if (!deep.sourceUrl) {
+      onCacheIngest(item)
+      return
+    }
+    deep.setHint(null)
+    void deep.resolve().then((target) => {
+      if (!target) {
+        deep.setHint(t('tg.linkNoMedia'))
+        return
+      }
+      if (target.group && onAlbumIngest) onAlbumIngest(target.items)
+      else onCacheIngest(target.items[0])
+    })
+  }
   const hitView = {
     channelId: hit.channelId,
     messageId: hit.messageId,
@@ -5498,6 +5499,18 @@ const HitRowWithDeep = memo(function HitRowWithDeep(props: {
             onClick={() => onOpenContent(hitView.channelId, hitView.messageId)}
           />
         }
+        primaryAction={
+          canIngest ? (
+            <TgCardActionButton
+              action="ingest"
+              label={zh ? '缓存入库' : 'Cache & ingest'}
+              testId="tg-hit-row-cache-ingest"
+              onClick={handleIngest}
+            />
+          ) : null
+        }
+        /* BUG-1280：入库与修正互斥。未入库只有入库动作；已入库才显示修正归属。 */
+        showReingest={item.registered === true}
         onReingest={() => onReingest([item], hit.channelTitle)}
         reingestTestId="tg-hit-reingest"
       >
@@ -5513,6 +5526,7 @@ const HitRowWithDeep = memo(function HitRowWithDeep(props: {
               canIngest={canIngest}
               zh={zh}
               deep={deep}
+              onIngestClick={handleIngest}
               onOpenContent={onOpenContent}
               onIngest={onCacheIngest}
               onIngestGroup={onAlbumIngest}

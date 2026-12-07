@@ -75,6 +75,8 @@ export function TgHitRow(props: {
   status?: ReactNode
   lead?: ReactNode
   tail?: ReactNode
+  /** BUG-1300：入库面的折叠行必须有入库动作（与频道流 primaryAction 同槽）。 */
+  primaryAction?: ReactNode
   active?: boolean
   testId?: string
   /** §5：入库面必填，宿主不得省略（否则「APP 内跳不存在」又会长回来）。 */
@@ -89,7 +91,7 @@ export function TgHitRow(props: {
   children?: ReactNode
 }) {
   const {
-    item, open, onToggle, expandable = true, variant = 'card', albumN, status, lead, tail,
+    item, open, onToggle, expandable = true, variant = 'card', albumN, status, lead, tail, primaryAction,
     active = false, testId, onOpenContent, onReingest, showReingest, reingestTestId, reingestDisabled, children,
   } = props
   return (
@@ -103,6 +105,7 @@ export function TgHitRow(props: {
       albumN={albumN}
       status={status}
       lead={lead}
+      primaryAction={primaryAction}
       tail={tail}
       active={active}
       testId={testId}

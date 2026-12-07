@@ -338,6 +338,7 @@
 | `docs/design/decisions/TG-GROUP-COVER.md` | tg | engine+shell | draft | — | 否 | 无 |
 | `docs/design/decisions/api-boundary-and-data-consistency-audit-2026-11-20.md` | governance | engine+shell | decided | 2026-11-20 | 否 | 评估档（本轮只读评估，不改代码；修复项分级列入 §5） |
 | `docs/design/decisions/aria2-backend-and-cdn-accel-2026-11-14.md` | delivery | engine+shell | decided | 2026-11-14 | 否 | 引擎与后端产品代码未动（评估/施工契约）；前端 UI 缺陷由 BUG-993 / BUG-994 单独落地 |
+| `docs/design/decisions/base-logic-contract-gate-2026-12-08.md` | media-library | engine+shell | decided | 2026-12-08 | 否 | BUG-1300 入库面动作集 + 换图同帧契约 + 判据分层 L1–L5 |
 | `docs/design/decisions/bittorrent-extension-assessment-2026-09-29.md` | download | docs | draft | 2026-09-29 | 否 | 无 |
 | `docs/design/decisions/boot-gate-tg-nonblocking-2026-11-20.md` | tg | shell | decided | 2026-11-20 | 否 | tauri-shell/src/store/useStore.ts、tauri-shell/src/api/tg.ts、tauri-shell/verify/verify_bug1096_boot_gate_tg_timeout.cjs |
 | `docs/design/decisions/boot-time-regression-analysis-2026-12-01.md` | governance | engine+shell | draft | 2026-12-01 | 否 | 无（本轮只做查证 + 方案，未改产品代码） |

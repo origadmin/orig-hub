@@ -2177,10 +2177,16 @@ export function SeriesDetail(props: {
    * 落库后必须 `onChanged()` 重取详情 —— 只改本地 state 的话，刷新一次就回退，
    * 用户会再次报「改了没用」（这正是本档之前的形态：根本没有写入口）。
    */
-  const saveCover = (itemId: number | null) => {
+  const saveCover = (itemId: number | null, frameIndex?: number | null) => {
     if (coverSaving) return
     setCoverSaving(true)
-    void patchSeries(detail.id, { coverItemId: itemId })
+    /*
+     * BUG-1300：帧号必须与条目同帧落库。清除封面（itemId=null）时帧号一并清空，
+     * 否则库里会留下「没有封面条目却有帧号」的孤儿值。
+     */
+    const patch: Parameters<typeof patchSeries>[1] = { coverItemId: itemId }
+    patch.coverFrameIndex = itemId == null ? null : (frameIndex ?? null)
+    void patchSeries(detail.id, patch)
       .then(() => {
         setCoverPickOpen(false)
         onChanged()
@@ -2219,7 +2225,7 @@ export function SeriesDetail(props: {
 
   /** 换图器里**唯一**的动作：选一张（C1）。写哪儿由 `pickTarget` 决定。 */
   const pickImage = (itemId: number) => {
-    if (pickTarget === 'cover') saveCover(itemId)
+    if (pickTarget === 'cover') saveCover(itemId, pickFrameIndex[itemId] ?? null)
     else if (pickEp) saveEpisodePoster(pickEp.id, itemId)
   }
 
@@ -2550,10 +2556,18 @@ export function SeriesDetail(props: {
          *   ③ video 加载失败且不可生成（failed && !canGenerate）：确实没有可选帧。
          * photo 候选无论图片是否加载成功都可点，点击直接 pickImage。
          */
+        /*
+         * BUG-1300：video 候选在 `onFrameIndex` 回传前不得落库。
+         * 旧实现只判 loading/failed，用户点得快时写出「无帧号」记录，
+         * 渲染层退回另一路抽帧 ⇒ 换的图不是选中的那张。
+         * 未就绪（canGenerate）时点击是「生成」，不是「选中」，不受本条约束。
+         */
+        const frameUnknown = isVideo && !canGenerate && pickFrameIndex[c.itemId] == null
         const blocked =
           coverSaving ||
           (previewBusy && canGenerate) ||
-          (isVideo && failed && !canGenerate)
+          (isVideo && failed && !canGenerate) ||
+          frameUnknown
         // BUG-960 A：video 的就绪回调必须稳定引用，否则 SpriteThumb effect 每次 render 重跑。
         const onFrameReady = () =>
           setPickLoaded((s) => (s[c.itemId] === true ? s : { ...s, [c.itemId]: true }))
@@ -2583,6 +2597,7 @@ export function SeriesDetail(props: {
             data-active={active ? '1' : '0'}
             data-ready={ready ? '1' : '0'}
             data-generatable={canGenerate ? '1' : '0'}
+            data-frame-index={isVideo ? (pickFrameIndex[c.itemId] ?? '') : ''}
           >
             {isVideo ? (
               // BUG-1201：显式生成完成后靠 key 重挂载取新帧；effect 依赖仍只有 itemId（BUG-1057）。
@@ -5703,8 +5718,9 @@ export function SeriesDetail(props: {
                 </Button>
               ) : null}
               {/* BUG-1215 L2：逐帧选择入口。只有该集视频候选已就绪（雪碧图在盘）才出现。
-                  M14：只对 `pickTarget === 'episode'` 开放（封面没有帧号列，不摆假按钮）。 */}
-              {pickLayer === 'series' && pickTarget === 'episode' &&
+                  BUG-1300：封面也有 `cover_frame_index` 了，两个受体共用同一入口；
+                  点击按 `pickTarget` 分流写 cover / episode，不再摆假按钮。 */}
+              {pickLayer === 'series' &&
                pickEp?.kind === 'video' && pickEp.itemId > 0 &&
                pickLoaded[pickEp.itemId] === true ? (
                 <Button
@@ -5855,19 +5871,26 @@ export function SeriesDetail(props: {
                       title={`${i + 1}/${frameMeta.count}`}
                       onClick={() => {
                         /*
-                         * M14：受体守卫 —— 帧号只有 `media_episode` 能表达。
-                         * 旧实现在这里无条件 `patchEpisode`，于是从「更换主图」进来
-                         * 点帧写的是本集主图（封面不变）；用户看到的是「换了没反应」。
-                         * 入口已按 pickTarget 收口，这里再守一道，杜绝任何路径把
-                         * cover 目标的点击落到 episode 上。
+                         * BUG-1300：帧号受体按 `pickTarget` 分流。
+                         * 旧守卫 `pickTarget !== 'episode' → return` 把封面目标的
+                         * 点击整个吞掉，封面永远写不进帧号（「换了没反应」）。
+                         * 两路都带同号帧索引，写完后统一重取详情。
                          */
-                        if (pickTarget !== 'episode') return
-                        if (!pickEp) return
+                        if (framePickItemId == null) return
                         setCoverSaving(true)
-                        void patchEpisode(pickEp.id, {
-                          posterItemId: framePickItemId,
-                          posterFrameIndex: i,
-                        })
+                        const write =
+                          pickTarget === 'cover'
+                            ? patchSeries(detail.id, {
+                                coverItemId: framePickItemId,
+                                coverFrameIndex: i,
+                              })
+                            : pickEp
+                              ? patchEpisode(pickEp.id, {
+                                  posterItemId: framePickItemId,
+                                  posterFrameIndex: i,
+                                })
+                              : Promise.reject(new Error('no episode target'))
+                        void write
                           .then(() => {
                             setFramePickItemId(null)
                             setCoverPickOpen(false)
