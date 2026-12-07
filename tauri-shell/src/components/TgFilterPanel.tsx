@@ -1226,7 +1226,7 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
         </p>
       ) : null}
 
-      <div className="min-h-0 flex-1 overflow-y-auto p-1.5" data-testid="tg-filter-hits">
+      <div className="min-h-0 flex-1 space-y-1 overflow-y-auto p-1.5" data-testid="tg-filter-hits">
         {loading ? (
           <p className="px-2 py-6 text-center text-[13px] text-muted">{t('tg.filterLoading')}</p>
         ) : error ? (
@@ -1283,8 +1283,8 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
                 className={cn(
                   'rounded-md transition-colors',
                   checked && 'bg-accent/5',
-                  isNew ? 'ring-1 ring-accent/50' : null,
-                  !isNew && isNewSinceVisit ? 'ring-1 ring-amber-500/60' : null,
+                  isNew ? 'bg-accent/5' : null,
+                  !isNew && isNewSinceVisit ? 'bg-amber-500/5' : null,
                 )}
               >
                 {/* ★ BUG-768（用户三报「我说的是一套模板的样式」）：折叠行与查询命中行

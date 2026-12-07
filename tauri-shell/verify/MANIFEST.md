@@ -544,6 +544,8 @@
 | verify_bug1256_read_badge.cjs | shell/tg（BUG-1256 复报后改几何隔离：静态核 `tg-filter-read-badge` 在标题文本区内 `inline-flex` 小徽标、不接 opacity 让位、动作层与三颗按钮保留；`--teeth` 装回右端常驻徽标必红；常态 4/4） | S2 |
 | verify_bug1256_live_overlap.cjs | shell/tg（BUG-1256 复报后改几何隔离：真栈 CDP 点开→已读徽标出现→active/常态/hover 各态断言徽标与动作层**矩形永不相交**，不依赖 WebView2 的 CSS `:hover` 时序；三颗按钮 28px 保留；常态 11/11） | S2 |
 
+| verify_bug1284_hit_card_outline.cjs | shell/tg（BUG-1284 命中卡唯一外框：S1 列表 `space-y-1` 4px 间距；S2 单元外壳无 `ring`；S3 新命中底纹只在 `bg-accent/5` / `bg-amber-500/5` 一个槽位；S4 `data-new-hit` / `data-new-since-visit` 机器可读属性保留；S5 内层 `tgCardShell()` 仍提供唯一 `border`；S6 外壳不随命中新旧换色。牙齿 T1–T3 装回无间距/ring/去底纹各自必红 exit 1，常态 9/9） | S2 |
+
 ## 随 BUG-866 A 案下线（2026-11-10，不得再作门禁）
 
 用户裁定「直投是默认，ffmpeg 是兜底」后，预烤链路整体撤除：`GET /items/:id/stream?bake=1` 返回 **410**，
