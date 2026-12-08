@@ -67,9 +67,12 @@ import {
   setTgMonitorIngestTarget,
   setTgMonitorPaused,
   resetTgMonitorStat,
+  probeTgHit,
+  probeTgHitCancel,
 } from '../api/tg'
 import type { TgLinkPreview } from '../api/tg'
 import type {
+  TgMediaProbeResult,
   TgCacheTask,
   TgChannel,
   TgFolder,
@@ -4848,6 +4851,16 @@ export function TgPanel(
           }
           channelTitle={filterCache.channelTitle}
           groupId={filterCache.groupId}
+          probeChatId={
+            filterCache.kind === 'item'
+              ? filterCache.item.chatId
+              : filterCache.items[0]?.chatId
+          }
+          probeMessageId={
+            filterCache.kind === 'item'
+              ? filterCache.item.messageId
+              : filterCache.items[0]?.messageId
+          }
           memoryTitle={readIngestMemory(
             filterCache.kind === 'item' ? filterCache.item.chatId : filterCache.items[0].chatId,
             filterCache.groupId,
@@ -4871,6 +4884,8 @@ export function TgPanel(
           defaultName={ingestAsk.defaultName}
           count={ingestAsk.count}
           ingestGroups={ingestAsk.groups}
+          probeChatId={ingestAsk.groups?.[0]?.channelId}
+          probeMessageId={ingestAsk.groups?.[0]?.videos[0]?.messageId}
           intent={ingestAsk.intent}
           /* ★ BUG-1051：批量弹窗传逐行编辑所需的成员明细（视频 FeedItem 形状），
              并传组内图片消息号供归属 UI 使用；组级排序仍走 ingestGroups。 */
@@ -5934,6 +5949,9 @@ function FilterCacheDialog(props: {
   ingestPhotos?: number[]
   /** BUG-1168：重归复用本弹窗；隐藏「添加到收集规则」，按钮/标题改重归。 */
   intent?: 'ingest' | 'reingest'
+  /** BUG-1310：副入口受体。不传时只显示 T0 摘要，不显示探测按钮。 */
+  probeChatId?: number
+  probeMessageId?: number
   onCancel: () => void
   onSubmit: (choice: IngestChoice) => void
 }) {
@@ -5965,6 +5983,42 @@ function FilterCacheDialog(props: {
   const [renameText, setRenameText] = useState('')
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState<string | null>(null)
+  /** BUG-1310：副入口与主入口共用 `probeTgHit()`；这里只保存这一批的展示态。 */
+  const [probe, setProbe] = useState<{
+    pending: boolean
+    result: TgMediaProbeResult | null
+    error: string | null
+  }>({ pending: false, result: null, error: null })
+  const probeSeq = useRef(0)
+  const canProbe =
+    typeof props.probeChatId === 'number' && typeof props.probeMessageId === 'number'
+  const runProbe = useCallback(async () => {
+    if (!canProbe) return
+    const chatId = props.probeChatId as number
+    const messageId = props.probeMessageId as number
+    const seq = ++probeSeq.current
+    setProbe({ pending: true, result: null, error: null })
+    try {
+      const result = await probeTgHit(chatId, messageId)
+      if (probeSeq.current === seq) setProbe({ pending: false, result, error: null })
+    } catch (e) {
+      if (probeSeq.current === seq) {
+        setProbe({
+          pending: false,
+          result: null,
+          error: e instanceof Error ? e.message : String(e),
+        })
+      }
+    }
+  }, [canProbe, props.probeChatId, props.probeMessageId])
+  const skipProbe = useCallback(() => {
+    if (canProbe) {
+      void probeTgHitCancel(props.probeChatId as number, props.probeMessageId as number).catch(
+        () => {},
+      )
+    }
+    props.onCancel()
+  }, [canProbe, props.probeChatId, props.probeMessageId, props.onCancel])
   /** 收集规则：默认勾选（延续 BUG-484 标题即筛选）。取消 ⇒ 只入库不建规则。 */
   const [addToRule, setAddToRule] = useState(true)
   /**
@@ -6579,6 +6633,78 @@ function FilterCacheDialog(props: {
           {channelTitle ? ` · ${channelTitle}` : ''}
           {groupId ? ` · 组 ${groupId}` : ''}
         </p>
+
+        {/* BUG-1310 副入口：紧挨数量/频道/组号摘要，受体就是这一批待入库内容。 */}
+        {canProbe ? (
+          <div className="mt-2 rounded-md border border-border-subtle/60 bg-surface/30 p-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                size="sm"
+                variant="secondary"
+                className="h-9 text-[12px]"
+                disabled={probe.pending}
+                onClick={() => void runProbe()}
+                data-testid="tg-filter-cache-probe-button"
+              >
+                {probe.pending ? '…' : t('tg.probeAction')}
+              </Button>
+              <Button
+                size="sm"
+                variant="secondary"
+                className="h-9 text-[12px]"
+                onClick={skipProbe}
+                data-testid="tg-filter-cache-probe-skip"
+              >
+                {t('tg.probeSkip')}
+              </Button>
+            </div>
+            {probe.result || probe.error ? (
+              <div className="mt-2 space-y-1" data-testid="tg-filter-cache-probe-result">
+                <p className="text-[12px] text-muted">
+                  {probe.error
+                    ? t('tg.probeUnknown', { reason: probe.error })
+                    : probe.result?.format
+                      ? [
+                          probe.result.format.container,
+                          probe.result.format.codec,
+                          probe.result.format.audioCodec
+                            ? `audio ${probe.result.format.audioCodec}`
+                            : null,
+                          probe.result.format.bitrate
+                            ? `${Math.round(probe.result.format.bitrate / 1000)} kbps`
+                            : null,
+                        ]
+                          .filter(Boolean)
+                          .join(' · ')
+                      : t('tg.probeUnknown', {
+                          reason: probe.result?.reason ?? 'unknown',
+                        })}
+                </p>
+                <div className="flex gap-1">
+                  {[10, 30, 50, 70, 90].map((pct, index) => {
+                    const f = probe.result?.frames?.[index]
+                    return (
+                      <div
+                        key={pct}
+                        data-testid="tg-filter-cache-probe-frame"
+                        data-pct={pct}
+                        data-status={f?.status ?? 'unknown'}
+                        className="flex h-12 w-16 shrink-0 items-center justify-center overflow-hidden rounded border border-border-subtle/60 bg-surface/40 text-[11px] text-muted"
+                      >
+                        {f?.status === 'ok' && f.dataUrl ? (
+                          <img src={f.dataUrl} alt={`${pct}%`} className="h-full w-full object-cover" />
+                        ) : (
+                          '?'
+                        )}
+                      </div>
+                    )
+                  })}
+                </div>
+                <p className="text-[12px] text-muted">{t('tg.probeFrames', { n: 5 })}</p>
+              </div>
+            ) : null}
+          </div>
+        ) : null}
 
         {/* 记忆行：上次归入『X』——二次入库不必重打（BUG-595 §方案 B） */}
         {memoryTitle ? (

@@ -8262,6 +8262,322 @@ pub async fn media_watermark_candidates(
     })))
 }
 
+/* ---------- BUG-1310：TG 入库前媒体预检（T1 有界探测 + T2 跨时间抽样） ---------- */
+
+type TgProbeKey = (i64, i64, u64);
+
+static TG_PROBE_RESULTS: std::sync::OnceLock<
+    std::sync::Mutex<HashMap<TgProbeKey, serde_json::Value>>,
+> = std::sync::OnceLock::new();
+static TG_PROBE_CANCEL: std::sync::OnceLock<
+    std::sync::Mutex<HashMap<(i64, i64), tokio::sync::watch::Sender<bool>>>,
+> = std::sync::OnceLock::new();
+
+#[derive(Debug, Deserialize)]
+pub struct TgMediaProbeReq {
+    #[serde(rename = "chatId")]
+    pub chat_id: i64,
+    #[serde(rename = "messageId")]
+    pub message_id: i64,
+    #[serde(default, rename = "budgetBytes")]
+    pub budget_bytes: Option<u64>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct TgMediaProbeCancelReq {
+    #[serde(rename = "chatId")]
+    pub chat_id: i64,
+    #[serde(rename = "messageId")]
+    pub message_id: i64,
+}
+
+struct TgProbeTemp(std::path::PathBuf);
+
+impl Drop for TgProbeTemp {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+fn write_probe_temp(tag: &str, bytes: &[u8]) -> Result<TgProbeTemp, String> {
+    let path = std::env::temp_dir().join(format!(
+        "orig-hub-tg-probe-{}-{}-{}.bin",
+        tag,
+        std::process::id(),
+        uuid::Uuid::new_v4()
+    ));
+    std::fs::write(&path, bytes).map_err(|e| format!("临时探测文件写入失败：{e}"))?;
+    Ok(TgProbeTemp(path))
+}
+
+async fn fetch_probe_range(
+    st: &Arc<AppState>,
+    chat_id: i64,
+    message_id: i64,
+    range: MediaRange,
+    cap: u64,
+) -> Result<(Vec<u8>, Option<u64>), String> {
+    use futures::StreamExt;
+    let stream = tokio::time::timeout(
+        std::time::Duration::from_secs(25),
+        st.client.media(chat_id, message_id, Some(range)),
+    )
+    .await
+    .map_err(|_| "TG 区间拉取超时".to_string())?
+    .map_err(|e| e.to_string())?;
+    let total_size = stream.total_size;
+    let mut body = stream.body;
+    let mut bytes = Vec::new();
+    while let Some(chunk) = body.next().await {
+        let chunk = chunk.map_err(|e| format!("TG 区间读取失败：{e}"))?;
+        let remain = cap.saturating_sub(bytes.len() as u64);
+        if remain == 0 {
+            break;
+        }
+        let take = (chunk.len() as u64).min(remain) as usize;
+        bytes.extend_from_slice(&chunk[..take]);
+        if take < chunk.len() {
+            break;
+        }
+    }
+    Ok((bytes, total_size))
+}
+
+fn probe_unknown_frame(offset_pct: u64, reason: &str) -> serde_json::Value {
+    json!({
+        "offsetPct": offset_pct,
+        "status": "unknown",
+        "reason": reason,
+        "dataUrl": null,
+    })
+}
+
+fn probe_cancelled_result(reason: &str) -> serde_json::Value {
+    let frames = [10u64, 30, 50, 70, 90]
+        .iter()
+        .map(|pct| probe_unknown_frame(*pct, reason))
+        .collect::<Vec<_>>();
+    json!({
+        "status": "unknown",
+        "reason": reason,
+        "format": null,
+        "cached": false,
+        "cancelled": true,
+        "frames": frames,
+    })
+}
+
+async fn probe_tg_media_inner(
+    st: &Arc<AppState>,
+    req: &TgMediaProbeReq,
+    budgetBytes: u64,
+    sample_bytes: u64,
+    offsets: &[u64],
+    cancel: tokio::sync::watch::Receiver<bool>,
+    head_range: MediaRange,
+) -> Result<serde_json::Value, String> {
+    if *cancel.borrow() {
+        return Ok(probe_cancelled_result("用户取消探测"));
+    }
+    let db_total = st
+        .store
+        .get_message(req.chat_id, req.message_id)
+        .await
+        .map_err(|e| format!("读取消息元数据失败：{e}"))?
+        .and_then(|m| m.size)
+        .map(|v| v.max(0) as u64)
+        .filter(|v| *v > 0);
+    let (head, stream_total) =
+        fetch_probe_range(st, req.chat_id, req.message_id, head_range, budgetBytes).await?;
+    if head.is_empty() {
+        return Err("TG 前段区间没有返回字节".to_string());
+    }
+    let total = db_total.or(stream_total).or(Some(head.len() as u64));
+    if *cancel.borrow() {
+        return Ok(probe_cancelled_result("用户取消探测"));
+    }
+
+    let head_tmp = write_probe_temp("head", &head)?;
+    let mut reasons: Vec<String> = Vec::new();
+    let format = match resolve_ffprobe_path(&st.store.data_dir()) {
+        None => {
+            reasons.push("ffprobe 不可用".to_string());
+            None
+        }
+        Some(ffprobe) => match ffprobe_format(&ffprobe, &head_tmp.0).await {
+            Some(fmt) => Some(fmt),
+            None => {
+                reasons.push("前段区间无法解析出视频格式".to_string());
+                None
+            }
+        },
+    };
+
+    let ffmpeg = resolve_ffmpeg_executable(st).await.ok();
+    let mut frames: Vec<serde_json::Value> = Vec::with_capacity(offsets.len());
+    for pct in offsets {
+        if *cancel.borrow() {
+            return Ok(probe_cancelled_result("用户取消探测"));
+        }
+        let Some(total) = total.filter(|v| *v > 0) else {
+            frames.push(probe_unknown_frame(*pct, "总大小未知，无法按时间位置抽样"));
+            continue;
+        };
+        let Some(ffmpeg) = ffmpeg.as_ref() else {
+            frames.push(probe_unknown_frame(*pct, "ffmpeg 不可用，未抽帧"));
+            continue;
+        };
+        let start = total.saturating_mul(*pct) / 100;
+        let start = start.min(total.saturating_sub(1));
+        let len = sample_bytes.min(total.saturating_sub(start));
+        if len == 0 {
+            frames.push(probe_unknown_frame(*pct, "抽样区间为空"));
+            continue;
+        }
+        let range = MediaRange::Closed(start, start.saturating_add(len).saturating_sub(1));
+        let got = fetch_probe_range(st, req.chat_id, req.message_id, range, sample_bytes).await;
+        let got = match got {
+            Ok((bytes, _)) if !bytes.is_empty() => bytes,
+            Ok(_) => {
+                frames.push(probe_unknown_frame(*pct, "该区间没有返回字节"));
+                continue;
+            }
+            Err(e) => {
+                frames.push(probe_unknown_frame(*pct, &e));
+                continue;
+            }
+        };
+        let tmp = match write_probe_temp("frame", &got) {
+            Ok(tmp) => tmp,
+            Err(e) => {
+                frames.push(probe_unknown_frame(*pct, &e));
+                continue;
+            }
+        };
+        let out = tokio::time::timeout(
+            std::time::Duration::from_secs(10),
+            orig_core::proc::hidden_tokio_command(ffmpeg)
+                .args([
+                    "-hide_banner",
+                    "-loglevel",
+                    "error",
+                    "-nostdin",
+                    "-probesize",
+                    "262144",
+                    "-analyzeduration",
+                    "1000000",
+                    "-i",
+                ])
+                .arg(&tmp.0)
+                .args(["-frames:v", "1", "-f", "image2pipe", "-vcodec", "mjpeg", "-"])
+                .output(),
+        )
+        .await;
+        let frame = match out {
+            Ok(Ok(o)) if o.status.success() && !o.stdout.is_empty() => {
+                use base64::Engine;
+                let encoded = base64::engine::general_purpose::STANDARD.encode(&o.stdout);
+                json!({
+                    "offsetPct": *pct,
+                    "status": "ok",
+                    "reason": null,
+                    "dataUrl": format!("data:image/jpeg;base64,{encoded}"),
+                })
+            }
+            Ok(Ok(_)) => probe_unknown_frame(*pct, "该区间未能解出单帧"),
+            Ok(Err(e)) => probe_unknown_frame(*pct, &format!("ffmpeg 调用失败：{e}")),
+            Err(_) => probe_unknown_frame(*pct, "抽帧超时"),
+        };
+        frames.push(frame);
+        drop(tmp);
+    }
+
+    let status = if format.is_some() { "ok" } else { "unknown" };
+    let reason = if reasons.is_empty() {
+        serde_json::Value::Null
+    } else {
+        json!(reasons.join("；"))
+    };
+    Ok(json!({
+        "status": status,
+        "reason": reason,
+        "format": format,
+        "cached": false,
+        "cancelled": false,
+        "frames": frames,
+    }))
+}
+
+/// BUG-1310 / T1+T2：入库前有界探测。只读 TG 字节与本地元数据，绝不写 cache_task / media_item。
+#[allow(non_snake_case)]
+pub async fn probe_tg_media(
+    State(st): State<Arc<AppState>>,
+    Json(req): Json<TgMediaProbeReq>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    ensure_authorized(&st).await?;
+    const DEFAULT_BUDGET: u64 = 1024 * 1024;
+    const MAX_BUDGET: u64 = 4 * 1024 * 1024;
+    const SAMPLE_BYTES: u64 = 256 * 1024;
+    const OFFSETS: [u64; 5] = [10, 30, 50, 70, 90];
+    let budgetBytes = req.budget_bytes.unwrap_or(DEFAULT_BUDGET).clamp(1, MAX_BUDGET);
+    let head_range = MediaRange::Closed(0, budgetBytes - 1);
+    let key: TgProbeKey = (req.chat_id, req.message_id, budgetBytes);
+    let results = TG_PROBE_RESULTS.get_or_init(|| std::sync::Mutex::new(HashMap::new()));
+    if let Some(cached) = results.lock().ok().and_then(|m| m.get(&key).cloned()) {
+        let mut cached = cached;
+        cached["cached"] = json!(true);
+        return Ok(Json(cached));
+    }
+    let cancel_key = (req.chat_id, req.message_id);
+    let (tx, rx) = tokio::sync::watch::channel(false);
+    {
+        let inflight = TG_PROBE_CANCEL.get_or_init(|| std::sync::Mutex::new(HashMap::new()));
+        if let Ok(mut m) = inflight.lock() {
+            m.insert(cancel_key, tx);
+        }
+    }
+    let mut value = match probe_tg_media_inner(&st, &req, budgetBytes, SAMPLE_BYTES, &OFFSETS, rx, head_range).await {
+        Ok(v) => v,
+        Err(e) => json!({
+            "status": "unknown",
+            "reason": e,
+            "format": null,
+            "cached": false,
+            "cancelled": false,
+            "frames": OFFSETS.iter().map(|pct| probe_unknown_frame(*pct, "探测未完成")).collect::<Vec<_>>(),
+        }),
+    };
+    value["cached"] = json!(false);
+    if let Ok(mut m) = results.lock() {
+        m.insert(key, value.clone());
+    }
+    if let Some(inflight) = TG_PROBE_CANCEL.get() {
+        if let Ok(mut m) = inflight.lock() {
+            m.remove(&cancel_key);
+        }
+    }
+    Ok(Json(value))
+}
+
+/// BUG-1310 / T1：取消在途探测。取消不是「无水印」，结果统一回到 unknown。
+pub async fn probe_tg_media_cancel(
+    State(_st): State<Arc<AppState>>,
+    Json(req): Json<TgMediaProbeCancelReq>,
+) -> Json<serde_json::Value> {
+    let key = (req.chat_id, req.message_id);
+    let signalled = TG_PROBE_CANCEL
+        .get()
+        .and_then(|m| m.lock().ok())
+        .and_then(|mut m| m.remove(&key))
+        .map(|tx| tx.send(true).is_ok())
+        .unwrap_or(false);
+    Json(json!({
+        "chatId": req.chat_id,
+        "messageId": req.message_id,
+        "cancelled": signalled,
+    }))
+}
+
 /// POST /api/media/items/:id/watermark/detect —— 检测入口骨架。
 ///
 /// 规格 §7 的 OCR 引擎（A 插件 / B 内嵌 / C 夹具）尚未拍板，**绝不静默出空候选**：

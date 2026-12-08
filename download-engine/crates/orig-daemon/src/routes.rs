@@ -3825,6 +3825,49 @@ fn proxy_err(code: StatusCode, error: &str) -> ProxyErr {
     (code, axum::Json(serde_json::json!({ "error": error })))
 }
 
+/// BUG-1310：daemon 侧的 TG 预检代理。端口真源仍是 `st.tg_port_state()`（BUG-318），
+/// 不在 daemon 内另起一套探测逻辑；空体由 axum 的 `Json` 提取器回 422，证明路由已注册。
+async fn forward_tg_probe(st: &AppState, suffix: &str, body: serde_json::Value) -> Response {
+    let url = format!("http://127.0.0.1:{}{}", st.tg_port_state(), suffix);
+    let resp = match st
+        .http
+        .post(&url)
+        .header(axum::http::header::CONTENT_TYPE, "application/json")
+        .body(body.to_string())
+        .send()
+        .await
+    {
+        Ok(resp) => resp,
+        Err(e) => {
+            return proxy_err(
+                StatusCode::BAD_GATEWAY,
+                &format!("orig-tg unreachable at {url}: {e}"),
+            )
+            .into_response()
+        }
+    };
+    let status = StatusCode::from_u16(resp.status().as_u16())
+        .unwrap_or(StatusCode::BAD_GATEWAY);
+    let text = resp.text().await.unwrap_or_default();
+    let value = serde_json::from_str::<serde_json::Value>(&text)
+        .unwrap_or_else(|_| serde_json::json!({ "raw": text }));
+    (status, axum::Json(value)).into_response()
+}
+
+async fn tg_probe_proxy(
+    State(st): State<Arc<AppState>>,
+    Json(body): Json<serde_json::Value>,
+) -> Response {
+    forward_tg_probe(&st, "/api/tg/monitor/probe", body).await
+}
+
+async fn tg_probe_cancel_proxy(
+    State(st): State<Arc<AppState>>,
+    Json(body): Json<serde_json::Value>,
+) -> Response {
+    forward_tg_probe(&st, "/api/tg/monitor/probe/cancel", body).await
+}
+
 /// 转发一批入队请求到 orig-tg（端口真源 `st.tg_port_state()`，BUG-318）。
 /// 任务键经 `taskKey` 显式携带（`g:`/`b:` 前缀由 orig-tg 侧校验，BUG-903 R1）；
 /// 失败必须带原因直出（BUG-546），不把上游 401/422/503 折叠成裸 502。
@@ -4318,6 +4361,9 @@ pub fn router(state: Arc<AppState>) -> axum::Router {
         .route("/api/fs/dirs", get(fsbrowse::list_dirs))
         .route("/api/interfaces", get(list_interfaces))
         .route("/api/config", get(get_config))
+        // BUG-1310：预检代理只做服务端转发；能力真源仍在 orig-tg，避免 daemon 缺 MTProto 客户端。
+        .route("/api/tg/monitor/probe", axum::routing::post(tg_probe_proxy))
+        .route("/api/tg/monitor/probe/cancel", axum::routing::post(tg_probe_cancel_proxy))
         // BUG-1065：WEB 访问源（CORS）用户白名单的整表替换入口。
         .route("/api/config/cors", axum::routing::put(put_config_cors))
         // BUG-805 / D2-A：daemon 自有媒体库状态。诊断端点，**不承接**前端媒体流量

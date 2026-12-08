@@ -246,6 +246,11 @@ pub struct MonitorFilterHit {
     /// 相册单元取「组内任一成员已登记」，与规则命中工作台的过滤口径同源。
     #[serde(rename = "registered")]
     pub registered: bool,
+    /// BUG-1310 / T0：TG 同步已写入的宽高。缺失就是未知，禁止当 0 或高质量结论。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub width: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub height: Option<i64>,
 }
 
 /// 已入库的媒体消息（`media_message` 行）。
@@ -2933,7 +2938,8 @@ impl Store {
                        SELECT 1 FROM media_item mi
                         WHERE mi.source = 'tg'
                           AND mi.ref = m.channel_id || ':' || m.message_id
-                   ) AS registered
+                   ) AS registered,
+                   m.width, m.height
               FROM page_units u
               JOIN media_message m
                 ON m.channel_id = u.channel_id
@@ -2990,6 +2996,8 @@ impl Store {
                 mime_type: r.get(11)?,
                 file_path: r.get(12)?,
                 registered: r.get::<i64>(13)? != 0,
+                width: r.get(14)?,
+                height: r.get(15)?,
             });
         }
         Ok(out)
@@ -6913,6 +6921,8 @@ mod tests {
             mime_type: None,
             file_path: None,
             registered: false,
+            width: Some(1920),
+            height: Some(1080),
         };
         let v = serde_json::to_value(&hit).unwrap();
         assert_eq!(
@@ -6920,6 +6930,9 @@ mod tests {
             Some("14315949991671397"),
             "groupId 必须是 JSON 字符串：number 过界即丢精度（BUG-345）"
         );
+        // BUG-1310 / T0：宽高必须原样过 JSON 界，缺失才由前端显示未知。
+        assert_eq!(v.get("width").and_then(|x| x.as_i64()), Some(1920));
+        assert_eq!(v.get("height").and_then(|x| x.as_i64()), Some(1080));
     }
 
     /// BUG-345：存量污染键按**真** group_id 重写 `item_key` 与 `group_id` 两列

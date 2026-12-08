@@ -1251,3 +1251,22 @@ export function getToolInstall(id: string): Promise<ToolInstallState> {
 export function startToolInstall(id: string): Promise<ToolInstallState> {
   return request<ToolInstallState>(`/api/tools/${id}/install`, { method: 'POST' })
 }
+
+/** BUG-1310: Pre-ingest media probe. Uses daemon request kernel so the endpoint is
+ * available even when the TG plugin port has drifted; no private fetch implementation. */
+export async function probeTgHit(chatId: number, messageId: number, budgetBytes?: number) {
+  const daemon = await import('./daemon')
+  return daemon.request<import('../types').TgMediaProbeResult>('/api/tg/monitor/probe', {
+    method: 'POST',
+    body: JSON.stringify({ chatId, messageId, budgetBytes }),
+  })
+}
+
+export async function probeTgHitCancel(chatId: number, messageId: number) {
+  const daemon = await import('./daemon')
+  const path = '/api/tg/monitor/probe/cancel'
+  return daemon.request<{ chatId: number; messageId: number; cancelled: boolean }>(path, {
+    method: 'POST',
+    body: JSON.stringify({ chatId, messageId }),
+  })
+}

@@ -560,6 +560,7 @@
 | verify_bug1306_remove_series_gap.cjs | shell/media + docs（BUG-1306 组缺口提示移除并撤档：L2 静态核详情实现、zh-CN/en-US 与全部 12 语言包零缺口文案、types 字段、规格移除记录、入口登记、MANIFEST 与旧判据文件全部撤尽；L3 六组装回 UI/文案/任一语言包/类型/旧规格/旧判据各自必红；L5 真浏览器 DOM 读详情零缺口标记与零缺口文案；`--self-test` 七组不依赖实现状态） | S2 |
 | verify_bug1309_caption_only_copy.cjs | shell/tg + engine/media（BUG-1309 筛选口径文案回退：L1 纯函数核 zh-CN/en-US 副条文案、store.rs 匹配注释与筛选 SQL 均只说 caption；L2 静态；L3 四组装回旧文案/旧注释/`caption OR file_name` 必红；L5 真浏览器 DOM 读副条不含「文件名」且明示消息正文；`--self-test` 五组） | S2 |
 | verify_bug1194_keyword_chips.cjs | shell/tg + docs（BUG-1194 / M3 关键词 chip 窄范围重启：L1 纯函数核 chip 初值/可删/可加/多片 AND/caption-only/可见计数与全选作用域；L2 静态禁旧常驻条与文件名匹配；L3 装回旧精确筛选条、file_name 匹配、全选越界必红；L5 真浏览器 DOM 读 chip 文本并实测删除与 `第五集,YYY` 追加后可见集收敛；`--self-test` ≥4 组。`supersedes` verify_bug1194_precise_filter_deferred.cjs 的 V7 历史静态门） | S2 |
+| verify_bug1310_pre_download_precheck.cjs | shell/tg + engine/media + docs（BUG-1310 入库前媒体预检：L1 契约函数核 Tier0 宽高 DTO、有界 Range/五帧抽样、唯一 probe API、**命中行展开区主入口 + 缓存入库弹窗 meta 副入口**同源、unknown 互斥；L2 静态；L3 六组反向；L4 真 daemon probe 路由；L5 真 DOM 两个入口与结果；`--self-test` 六组） | S2 |
 
 ## 随 BUG-866 A 案下线（2026-11-10，不得再作门禁）
 

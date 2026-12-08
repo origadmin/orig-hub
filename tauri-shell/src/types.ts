@@ -452,6 +452,32 @@ export interface TgMonitorFilterHit {
    * 与 `downloaded`（字节在盘）正交；服务端 filter_messages 同源带出，前端不二次推断。
    */
   registered: boolean
+  /** BUG-1310 / T0：TG 同步的宽高；缺失显示未知，不得当 0 或质量结论 */
+  width?: number
+  height?: number
+}
+
+/** BUG-1310：入库前预检结果。unknown / cancelled 都是一等状态，不等于干净或可播。 */
+export interface TgMediaProbeResult {
+  status: 'ok' | 'unknown'
+  reason?: string | null
+  format: {
+    container?: string
+    codec?: string
+    audioCodec?: string | null
+    bitrate?: number | null
+    width?: number | null
+    height?: number | null
+    durationSecs?: number | null
+  } | null
+  cached: boolean
+  cancelled: boolean
+  frames: Array<{
+    offsetPct: number
+    status: 'ok' | 'unknown'
+    reason?: string | null
+    dataUrl?: string | null
+  }>
 }
 
 

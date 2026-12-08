@@ -144,6 +144,14 @@ pub fn router(state: Arc<AppState>) -> axum::Router {
             "/api/tg/monitor/filters/:id/messages",
             get(orig_media::routes::monitor_filter_messages),
         )
+        .route(
+            "/api/tg/monitor/probe",
+            axum::routing::post(orig_media::routes::probe_tg_media),
+        )
+        .route(
+            "/api/tg/monitor/probe/cancel",
+            axum::routing::post(orig_media::routes::probe_tg_media_cancel),
+        )
         .route("/api/tg/monitor/messages", get(orig_media::routes::monitor_messages))
         .route("/api/tg/monitor/search", get(orig_media::routes::monitor_search))
         .route("/api/tg/monitor/sync", axum::routing::post(orig_media::routes::monitor_sync))

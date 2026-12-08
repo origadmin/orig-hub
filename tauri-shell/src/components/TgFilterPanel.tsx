@@ -24,9 +24,14 @@
  *     组内已有字节的成员不下发（worker 侧 BUG-308 幂等兜底），只补缺的。
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import type { TgMonitorFilter, TgMonitorFilterHit } from '../types'
+import type { TgMediaProbeResult, TgMonitorFilter, TgMonitorFilterHit } from '../types'
 import type { LandingRow, PhotoTargets } from '../domains/tg/ingestLanding'
-import { enqueueCacheTask, listTgMonitorFilterMessages } from '../api/tg'
+import {
+  enqueueCacheTask,
+  listTgMonitorFilterMessages,
+  probeTgHit,
+  probeTgHitCancel,
+} from '../api/tg'
 import {
   findMediaItemsByRefs,
   moveItemToSlot,
@@ -529,10 +534,80 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
    */
   const [reingestingKey, setReingestingKey] = useState<string | null>(null)
   const reingestBusyRef = useRef(false)
+  /** BUG-1310：每个命中单元各自的预检态。同一 `(chat,msg,budget)` 由后端进程内缓存去重。 */
+  const [probes, setProbes] = useState<
+    Record<string, { pending: boolean; result: TgMediaProbeResult | null; error: string | null }>
+  >({})
+  const probeSeqRef = useRef<Record<string, number>>({})
   /* BUG-1280 NG：入口仍按 TG ref/组恒定渲染（BUG-1263/1267 不因登记态换按钮），
    * 但点击时按登记态守门：有未入库成员则拒绝修正并提示，不进目标弹窗。 */
 
   const units = useMemo(() => groupHits(hits), [hits])
+
+  /** BUG-1310：主入口。受体是这一条/这一组，探测状态按单元键隔离，互不覆盖。 */
+  const probeTargetOf = useCallback((u: HitUnit) => {
+    return (
+      u.members.find((m) => m.type === 'video') ??
+      u.members.find((m) => m.type !== 'photo') ??
+      u.members[0]
+    )
+  }, [])
+  const probeUnit = useCallback(
+    (u: HitUnit) => {
+      const target = probeTargetOf(u)
+      if (!target) return
+      const seq = (probeSeqRef.current[u.key] ?? 0) + 1
+      probeSeqRef.current[u.key] = seq
+      setProbes((prev) => ({
+        ...prev,
+        [u.key]: { pending: true, result: prev[u.key]?.result ?? null, error: null },
+      }))
+      void probeTgHit(target.channelId, target.messageId)
+        .then((result) => {
+          if (probeSeqRef.current[u.key] !== seq) return
+          setProbes((prev) => ({ ...prev, [u.key]: { pending: false, result, error: null } }))
+        })
+        .catch((e: unknown) => {
+          if (probeSeqRef.current[u.key] !== seq) return
+          setProbes((prev) => ({
+            ...prev,
+            [u.key]: {
+              pending: false,
+              result: null,
+              error: e instanceof Error ? e.message : String(e),
+            },
+          }))
+        })
+    },
+    [probeTargetOf],
+  )
+  const skipUnitProbe = useCallback(
+    (u: HitUnit) => {
+      const target = probeTargetOf(u)
+      if (target) void probeTgHitCancel(target.channelId, target.messageId).catch(() => {})
+      setSelected((prev) => {
+        const next = new Set(prev)
+        next.delete(u.key)
+        return next
+      })
+      setProbes((prev) => ({
+        ...prev,
+        [u.key]: {
+          pending: false,
+          result: {
+            status: 'unknown',
+            reason: '用户跳过入库',
+            format: null,
+            cached: false,
+            cancelled: true,
+            frames: [],
+          },
+          error: null,
+        },
+      }))
+    },
+    [probeTargetOf],
+  )
 
   /**
    * BUG-1194 / M3（§9.5）：筛选词 chip。首片来自规则的 keyword，可删除、可追加；
@@ -1492,7 +1567,99 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
                   reingestTestId="tg-filter-reingest"
                   reingestDisabled={reingestingKey != null}
                   children={open ? (
-                  isAlbum ? (
+                  <>
+                  {(() => {
+                    /* BUG-1310：T0 免费元数据 + 主探测入口。受体是这一单元，不进全局工具栏。 */
+                    const p = probes[k]
+                    const target = probeTargetOf(u)
+                    const dims =
+                      target?.width && target?.height ? `${target.width}×${target.height}` : '?×?'
+                    const size =
+                      totalSize >= 1024 * 1024
+                        ? `${(totalSize / (1024 * 1024)).toFixed(1)} MB`
+                        : totalSize > 0
+                          ? `${Math.round(totalSize / 1024)} KB`
+                          : '?'
+                    const duration = totalDuration > 0 ? `${totalDuration}s` : '?'
+                    const mime = target?.mimeType ?? '?'
+                    const res = p?.result
+                    const details = res?.format
+                      ? [
+                          res.format.container,
+                          res.format.codec,
+                          res.format.audioCodec ? `audio ${res.format.audioCodec}` : null,
+                          res.format.bitrate
+                            ? `${Math.round(res.format.bitrate / 1000)} kbps`
+                            : null,
+                        ]
+                          .filter(Boolean)
+                          .join(' · ')
+                      : ''
+                    return (
+                      <div
+                        className="mx-2 mt-2 rounded-md border border-border-subtle/60 bg-surface/30 p-2"
+                        data-testid="tg-filter-probe-card"
+                      >
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="text-[12px] text-muted">
+                            {dims} · {duration} · {size} · {mime}
+                          </span>
+                          <Button
+                            size="sm"
+                            variant="secondary"
+                            className="h-9 text-[12px]"
+                            disabled={p?.pending === true}
+                            onClick={() => probeUnit(u)}
+                            data-testid="tg-filter-probe-button"
+                          >
+                            {p?.pending ? '…' : t('tg.probeAction')}
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="secondary"
+                            className="h-9 text-[12px]"
+                            onClick={() => skipUnitProbe(u)}
+                            data-testid="tg-filter-probe-skip"
+                          >
+                            {t('tg.probeSkip')}
+                          </Button>
+                        </div>
+                        {res || p?.error ? (
+                          <div className="mt-2 space-y-1" data-testid="tg-filter-probe-result">
+                            <p className="text-[12px] text-muted">
+                              {p?.error
+                                ? t('tg.probeUnknown', { reason: p.error })
+                                : details
+                                  ? details
+                                  : t('tg.probeUnknown', { reason: res?.reason ?? 'unknown' })}
+                            </p>
+                            <div className="flex gap-1">
+                              {[10, 30, 50, 70, 90].map((pct, index) => {
+                                const f = res?.frames?.[index]
+                                return (
+                                  <div
+                                    key={pct}
+                                    data-testid="tg-filter-probe-frame"
+                                    data-pct={pct}
+                                    data-status={f?.status ?? 'unknown'}
+                                    className="flex h-12 w-16 shrink-0 items-center justify-center overflow-hidden rounded border border-border-subtle/60 bg-surface/40 text-[11px] text-muted"
+                                  >
+                                    {f?.status === 'ok' && f.dataUrl ? (
+                                      <img src={f.dataUrl} alt={`${pct}%`} className="h-full w-full object-cover" />
+                                    ) : (
+                                      '?'
+                                    )}
+                                  </div>
+                                )
+                              })}
+                            </div>
+                            <p className="text-[12px] text-muted">{t('tg.probeFrames', { n: 5 })}</p>
+                          </div>
+                        ) : null}
+                      </div>
+                    )
+                  })()}
+                  {isAlbum ? (
                     /* 相册展开 = 组内全部成员（BUG-341「必须显示组数据」：
                         成员行供预览核对，勾选在组行上，不拆成逐条可勾——
                         组是入库单位，逐条勾选会把「组数据」又变回单条语义）。 */
@@ -1601,6 +1768,8 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
                       }
                     />
                   )
+                  }
+                  </>
                   ) : null}
                 />
               </div>
