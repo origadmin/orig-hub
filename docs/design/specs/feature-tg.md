@@ -340,6 +340,20 @@ flowchart LR
 
 判据均含静态锚 + 真栈 CDP DOM/截图，反向突变（装回旧实现）必须 FAIL、字节还原后复绿。
 
+## 9.7 入库预检超时与水印抽帧（BUG-1316，2026-12-09）
+
+用户 bin 反馈：`入库预检出错,水印检测呢? 我记得筛选逻辑之前就定下了吧. : 未知：502 Bad Gateway: orig-tg unreachable at http://127.0.0.1:19787/api/tg/monitor/probe`。
+
+| 契约 | 规定 |
+|---|---|
+| 超时分离 | daemon 出向 HTTP 客户端两枚：`http`（4s，其余短调用快降级）与 `probe_http`（120s，**仅** `/api/tg/monitor/probe*` 代理使用）。禁止回落共用 4s；`PROBE_HTTP_TIMEOUT_SECS` 常量供单测断言 ≥60s |
+| 错误分型 | 连接失败写 `orig-tg unreachable`；响应超时写 `orig-tg 预检超时`，**不得**把「tg 活着但预检慢」冒充不可达。两条都是 502，但文案必须可区分 |
+| 格式探测 | `ffprobe` 先头部区间；失败再拉尾部 262144 字节兜 `moov atom`（MP4 的 moov 常在尾）。两处都失败才回 `format=null` 并写明原因 |
+| 抽帧 | 首帧（10%）从含容器头的头部字节解 JPEG，标 `status=ok` + `reason=取自文件头部（含容器关键帧），非精确时间点`；跨时间裸字节（30/50/70/90%）无容器头不可独立解帧，保留 `status=unknown` 并写明「需完整下载后」——**绝不把解不出伪装成无水印** |
+| 真栈判据 | 隔离端口 + 故意慢 9s 的 TG：旧 daemon 4.013s→502 `unreachable`，新 daemon 9.019s→200 且五帧契约有可读帧；`verify_bug1316_probe_timeout_and_frames.cjs` 静态 6/6、反向变异 10/10、纯函数自测 5/5 |
+
+证据落 `verify_shots/bug1316/`（ignored）：`ab-evidence.json` 含双方状态码、响应体、耗时与 daemon 日志尾。
+
 ## 讨论节点台账
 
 | 代号 | 原话 / 时机 | 结论 | 落点 |
@@ -362,3 +376,4 @@ flowchart LR
 | `M23` | 2026-12-09 00:14 用户截图 2 +「收藏的链接内容渲染双重卡片有问题」 | 深链 `replacement` 卡内联渲染，外层卡内不再出现第二张带边框卡；标题/浅链接不重复 | 本文件 §9.6；`docs/rules/tg-card-standard.md` §4；`TgPanel.tsx::LinkEmbeds`；`verify_bug1313_1314_single_card.cjs`；git-bug BUG-1313 |
 | `M24` | 2026-12-09 00:14 用户截图 3 +「卡片展开后的功能按钮两次描画的问题. 单个功能2个相同按钮. 需求是按钮位置固定不变,不应该随展开/收缩变换位置」 | 动作固定在折叠行唯一出口；展开详情零动作行；同类功能每卡一颗且展开前后坐标不变 | 本文件 §9.6；`TgMediaCard.tsx::TgCardDetail.hideActionRow`；`TgPanel.tsx::MessageBubble.fixedIngest/fixedTail`；`verify_bug1313_1314_single_card.cjs`；git-bug BUG-1314 |
 | `M25` | 2026-12-09 00:14 用户「收集规则点击后的默认全选问题,这里之前提过,默认是不选. 因为抽取内容是千分之1~10」 | **推翻 BUG-327 在本域的默认全选**：收集规则命中首屏零勾选，用户主动挑选；全选按钮保留 | 本文件 §9.5/§9.6；`TgFilterPanel.tsx` 首屏 effect；`verify_bug1315_filter_default_unselected.cjs`；git-bug BUG-1315 |
+| `M26` | 2026-12-09 用户 bin 反馈「入库预检出错,水印检测呢? 我记得筛选逻辑之前就定下了吧. : 未知：502 Bad Gateway: orig-tg unreachable at http://127.0.0.1:19787/api/tg/monitor/probe」 | **推翻「一律 unreachable」**：预检单独 120s 客户端、超时与连接失败分型；水印抽帧首帧从头部字节真解、跨时间裸字节如实 unknown，格式探测补尾部 moov 兜底；筛选逻辑（默认不选/chip）不动 | 本文件 §9.7；`orig-daemon/src/state.rs::build_probe_client` / `routes.rs::forward_tg_probe`；`orig-media/src/routes.rs::probe_tg_media_inner`；`verify_bug1316_probe_timeout_and_frames.cjs`；git-bug BUG-1316 `7b94cc3` |

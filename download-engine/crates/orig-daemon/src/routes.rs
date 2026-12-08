@@ -3829,8 +3829,10 @@ fn proxy_err(code: StatusCode, error: &str) -> ProxyErr {
 /// 不在 daemon 内另起一套探测逻辑；空体由 axum 的 `Json` 提取器回 422，证明路由已注册。
 async fn forward_tg_probe(st: &AppState, suffix: &str, body: serde_json::Value) -> Response {
     let url = format!("http://127.0.0.1:{}{}", st.tg_port_state(), suffix);
+    // BUG-1316：预检走专用长超时客户端（120s），不能复用 4s 的 st.http —— 冷消息
+    // 跨 5 段拉字节 + ffmpeg 抽帧必然 >4s，超时会被误报成 tg 不可达。
     let resp = match st
-        .http
+        .probe_http
         .post(&url)
         .header(axum::http::header::CONTENT_TYPE, "application/json")
         .body(body.to_string())
@@ -3839,11 +3841,14 @@ async fn forward_tg_probe(st: &AppState, suffix: &str, body: serde_json::Value) 
     {
         Ok(resp) => resp,
         Err(e) => {
-            return proxy_err(
-                StatusCode::BAD_GATEWAY,
-                &format!("orig-tg unreachable at {url}: {e}"),
-            )
-            .into_response()
+            // BUG-1316：连接失败与响应超时必须分型。原先一律写「unreachable」，
+            // 把「tg 活着但预检慢」误报成「tg 挂了」，用户据此重启 app 也修不好。
+            let detail = if e.is_timeout() {
+                format!("orig-tg 预检超时（120s）at {url}: {e}")
+            } else {
+                format!("orig-tg unreachable at {url}: {e}")
+            };
+            return proxy_err(StatusCode::BAD_GATEWAY, &detail).into_response()
         }
     };
     let status = StatusCode::from_u16(resp.status().as_u16())

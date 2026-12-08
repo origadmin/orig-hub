@@ -261,6 +261,22 @@ fn build_http_client() -> reqwest::Client {
         .unwrap_or_else(|_| reqwest::Client::new())
 }
 
+/// BUG-1316：入库前预检专用的长超时客户端。绝不能复用 `build_http_client()` 的 4s ——
+/// 预检要跨 5 段拉 TG 字节 + ffmpeg 抽帧，实测冷消息 3.5–10+ 秒；4s 一过，
+/// daemon 就把「响应超时」误报成「orig-tg unreachable」（tg 活着，实测直连 200）。
+/// 只给 probe / probe-cancel 两条路由用；其他短调用仍走 4s 快降级。
+/// 常量可单测（reqwest::Client 不暴露 timeout getter）。
+pub(crate) const SHORT_HTTP_TIMEOUT_SECS: u64 = 4;
+pub(crate) const PROBE_HTTP_TIMEOUT_SECS: u64 = 120;
+fn build_probe_client() -> reqwest::Client {
+    reqwest::Client::builder()
+        .no_proxy()
+        .connect_timeout(Duration::from_secs(5))
+        .timeout(Duration::from_secs(PROBE_HTTP_TIMEOUT_SECS))
+        .build()
+        .unwrap_or_else(|_| reqwest::Client::new())
+}
+
 /// 单个任务在 daemon 侧的元数据（引擎 Task 不含 url/filename/时间等展示字段）。
 pub struct DownloadTask {
     pub task: Arc<Task>,
@@ -365,6 +381,9 @@ pub struct AppState {
     pub tg_port: RwLock<u16>,
     /// 出向 HTTP 客户端（`/api/activity` 聚合层拉 orig-tg 用；见 `build_http_client`）。
     pub http: reqwest::Client,
+    /// BUG-1316：入库前预检专用长超时客户端（120s），仅 probe 代理使用；
+    /// 与 `http` 的 4s 快降级分离，避免超时被误报成 tg 不可达。
+    pub probe_http: reqwest::Client,
     /// **上一次已成功同步给 orig-tg 的下载路径**（BUG-323）。
     ///
     /// 下载路径是整个引擎的唯一根（库根 = 其下 `library`），orig-tg 必须跟随。
@@ -464,6 +483,7 @@ impl AppState {
             tg_last_link_down_reason: RwLock::new(None),
             tg_port: RwLock::new(tg_port()),
             http: build_http_client(),
+            probe_http: build_probe_client(),
             resolver_cache: crate::resolver::ResolverCache::new(3600, 2048),
             tg_synced_download_root: Mutex::new(None),
             activity_rev: AtomicU64::new(0),
@@ -2168,6 +2188,25 @@ pub fn tg_binary_path() -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// BUG-1316：预检专用客户端必须与 4s 短客户端分离，长超时>=60s。
+    /// 装回共用 4s 客户端（或把 probe 超时调回 4s）必红。
+    #[test]
+    fn probe_http_has_long_timeout_bug1316() {
+        assert_eq!(SHORT_HTTP_TIMEOUT_SECS, 4, "short calls must stay fast-fail");
+        assert!(
+            PROBE_HTTP_TIMEOUT_SECS >= 60,
+            "probe timeout {PROBE_HTTP_TIMEOUT_SECS}s too short for 5-range sampling"
+        );
+        assert_ne!(
+            SHORT_HTTP_TIMEOUT_SECS, PROBE_HTTP_TIMEOUT_SECS,
+            "probe must not reuse the short client's timeout"
+        );
+        // AppState 必须同时持有两个独立客户端字段（删任一必红）。
+        let st = test_state();
+        let _short: &reqwest::Client = &st.http;
+        let _probe: &reqwest::Client = &st.probe_http;
+    }
 
     /// 构造一份最小 AppState（无托管子进程、默认配置）。
     fn test_state() -> AppState {

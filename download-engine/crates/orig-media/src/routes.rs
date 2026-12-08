@@ -8352,6 +8352,33 @@ fn probe_unknown_frame(offset_pct: u64, reason: &str) -> serde_json::Value {
     })
 }
 
+/// BUG-1316：从「含容器头的字节」解一帧。实测 MP4 中段裸字节段
+/// `moov atom not found`、ffmpeg 必失败；头部字节带 ftyp/moov 可解出首帧。
+async fn probe_decode_frame(ffmpeg: &std::path::Path, bytes_path: &std::path::Path) -> Option<String> {
+    let out = tokio::time::timeout(
+        std::time::Duration::from_secs(10),
+        orig_core::proc::hidden_tokio_command(ffmpeg)
+            .args([
+                "-hide_banner", "-loglevel", "error", "-nostdin",
+                "-probesize", "262144", "-analyzeduration", "1000000", "-i",
+            ])
+            .arg(bytes_path)
+            .args(["-frames:v", "1", "-f", "image2pipe", "-vcodec", "mjpeg", "-"])
+            .output(),
+    )
+    .await
+    .ok()?
+    .ok()?;
+    if !out.status.success() || out.stdout.is_empty() {
+        return None;
+    }
+    use base64::Engine;
+    Some(format!(
+        "data:image/jpeg;base64,{}",
+        base64::engine::general_purpose::STANDARD.encode(&out.stdout)
+    ))
+}
+
 fn probe_cancelled_result(reason: &str) -> serde_json::Value {
     let frames = [10u64, 30, 50, 70, 90]
         .iter()
@@ -8399,23 +8426,58 @@ async fn probe_tg_media_inner(
 
     let head_tmp = write_probe_temp("head", &head)?;
     let mut reasons: Vec<String> = Vec::new();
+
+    // BUG-1316：MP4 的 moov 常在文件尾。头部裸字节里只有 ftyp/mdat，ffprobe 解不出
+    // 格式（实测 format=null）。补拉尾部区间兜底：先探头部，失败再探尾部。
+    let tail_tmp = fetch_probe_range(st, req.chat_id, req.message_id, MediaRange::Tail(262144), 262144)
+        .await
+        .ok()
+        .filter(|(b, _)| !b.is_empty())
+        .and_then(|(b, _)| write_probe_temp("tail", &b).ok());
     let format = match resolve_ffprobe_path(&st.store.data_dir()) {
         None => {
             reasons.push("ffprobe 不可用".to_string());
             None
         }
-        Some(ffprobe) => match ffprobe_format(&ffprobe, &head_tmp.0).await {
-            Some(fmt) => Some(fmt),
-            None => {
-                reasons.push("前段区间无法解析出视频格式".to_string());
+        Some(ffprobe) => {
+            let from_head = ffprobe_format(&ffprobe, &head_tmp.0).await;
+            if from_head.is_some() {
+                from_head
+            } else if let Some(t) = tail_tmp.as_ref() {
+                let from_tail = ffprobe_format(&ffprobe, &t.0).await;
+                if from_tail.is_none() {
+                    reasons.push("头部与尾部区间都无法解析出视频格式".to_string());
+                }
+                from_tail
+            } else {
+                reasons.push("前段区间无法解析出视频格式，且尾部区间未取到".to_string());
                 None
             }
-        },
+        }
     };
 
     let ffmpeg = resolve_ffmpeg_executable(st).await.ok();
     let mut frames: Vec<serde_json::Value> = Vec::with_capacity(offsets.len());
-    for pct in offsets {
+    // BUG-1316：首帧从头部字节解（带 moov，实测可出 JPEG）；跨时间帧仍需完整字节，
+    // 保持 unknown 并写明原因，绝不把裸字节解不出伪装成「无水印」。
+    let first_frame = if let Some(ff) = ffmpeg.as_ref() {
+        probe_decode_frame(ff, &head_tmp.0).await
+    } else {
+        None
+    };
+    for (idx, pct) in offsets.iter().enumerate() {
+        if idx == 0 {
+            frames.push(match first_frame.as_ref() {
+                Some(data) => json!({
+                    "offsetPct": *pct,
+                    "status": "ok",
+                    "reason": "取自文件头部（含容器关键帧），非精确时间点",
+                    "dataUrl": data,
+                }),
+                None => probe_unknown_frame(*pct, "头部字节未能解出首帧"),
+            });
+            continue;
+        }
         if *cancel.borrow() {
             return Ok(probe_cancelled_result("用户取消探测"));
         }
@@ -8484,7 +8546,7 @@ async fn probe_tg_media_inner(
                     "dataUrl": format!("data:image/jpeg;base64,{encoded}"),
                 })
             }
-            Ok(Ok(_)) => probe_unknown_frame(*pct, "该区间未能解出单帧"),
+            Ok(Ok(_)) => probe_unknown_frame(*pct, "跨时间裸字节无容器头（moov），无法独立解帧；该文件需完整下载后才能看该时间点"),
             Ok(Err(e)) => probe_unknown_frame(*pct, &format!("ffmpeg 调用失败：{e}")),
             Err(_) => probe_unknown_frame(*pct, "抽帧超时"),
         };
