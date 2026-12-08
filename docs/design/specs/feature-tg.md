@@ -308,13 +308,17 @@ flowchart LR
 > 属位置/样式双错。用户原话「筛选改成输入框……组件多了一行」⇒ chip 控件**取代标题位**、
 > 与「返回内容 / 缺失 / 已入库 / 条数」同一行，**第二行整行删除**；caption-only 口径退到控件
 > `title` 提示，不再占可见行。其余匹配/作用域契约不变。判据：`verify_bug1194_filter_input_placement.cjs`。
+> **M21（2026-12-08 22:50 用户追加）**：「不需要多此一举的 `+ 添加文字`，点击就是光标，输入就是搜索。
+> 媒体库的搜索框改成一样的。」⇒ 两域共用 `TokenSearchInput`（同高/同圆角/同边框/同底色），
+> 点框内任意处聚焦；草稿本身即实时搜索词，回车才固化为标签；媒体库搜索框同形态、单行不溢出。
+> 判据：`verify_bug1194_unified_search_input.cjs`。
 
 | 项 | 契约 |
 |---|---|
 | 位置 | **标题栏内**（M20）：占据原「筛选命中」静态标题位，与返回按钮/状态按钮同一行；标题栏与命中列表之间**零控件行**；超宽横向滚动，不换行 |
 | 初始态 | 进入规则时 chip 列表 = `[filter.keyword]`（trim 后非空才入列）；`filter.keyword` 变化即重置 |
-| 形态 | 输入样式容器 + 每个 chip 一个可删除标签（文本 + `×`） + `+ 添加文字` 内联入口；点击入口就地展开输入框；单行高 ≤44px；caption-only 口径只作 `title` 提示 |
-| 追加 | 输入框支持回车提交，也支持 `,` / `，` 分隔一次输入多个（例 `第五集,YYY` → 两个 chip）；空串/重复不新增；总 chip 上限 12 |
+| 形态 | 与媒体库搜索共用的 `TokenSearchInput`：圆角边框容器内标签 + 常驻输入框，点框内任意处即光标；**无「+ 添加文字」按钮**；单行高 32px（`TOOLBAR_FIELD_HEIGHT`）；caption-only 口径只作容器 `title` 提示 |
+| 追加 | **输入即搜索**：草稿与已有 chip 一起做 AND 过滤，不等回车；回车（或 `,` / `，` 分隔）把草稿固化为 chip（例 `第五集,YYY` → 两个）；空串/重复不新增；总 chip 上限 12 |
 | 删除 | 任一 chip 的 `×` 可删，包括初始规则关键词；删空 = 显示全部命中（不是隐藏面板、不是报错） |
 | 匹配口径 | 多 chip 取 **AND**：一个单元可见 ⇔ 每个 chip 都能在该单元**至少一个成员的 `caption`** 中找到。`file_name` 只作显示兜底，绝不参与匹配；大小写按 SQLite LIKE 的 ASCII 折叠语义 |
 | 有界范围 | 只对**已加载**命中做本地过滤（D1=A）；翻页仍走服务端游标，chip 不生成新端点、不改 `filter.hits` 服务端总数 |
@@ -342,3 +346,4 @@ flowchart LR
 | `M18` | 2026-12-05 00:28 用户「修正已入库条目的归属剧集 破限了，出现了没有剧集条目被创建的情况。本质上是没有入库的视频也允许修正的错误逻辑……这是最简单的逻辑啊」 | **推翻 M16 的「部分登记只重归已登记」与 BUG-1263 的「未登记成员同目标补登记」**：状态唯一——已入库才可修正；单元全成员登记才可出现在「只看已入库」；未入库不进修正、不补登记、不先建剧集（否则留下空剧集）。修正归属不做成复杂状态机 | 本文件 §5.4「M18 NG」；`store.rs::filter_messages_inner` 全成员 `NOT EXISTS` + 新单测；`TgFilterPanel.tsx` / `TgPanel.tsx` 守门；`verify_bug1280_registered_filter.cjs` S13/S14 + 4 条牙齿；git-bug BUG-1280 `87d6ce6` |
 | `M19` | 2026-12-08 用户「点击规则内容,筛选: XXX 这里应该是XXX的输入框,相当于标签一样带X,后续可以+自定义文字,比如 第五集,YYY. 更精细化.」 | 窄范围重启 BUG-1194：关键词 chip 取代静态说明；可删可加、多片 AND、只匹配 caption、全选只作用可见单元；不恢复集号/季号控件与 f2f9caf4 旧条 | 本文件 §9.5；裁定档 `tg-filter-precise-filter-evaluation-2026-11-26.md` M3/V8；`TgFilterPanel.tsx`；`verify_bug1194_keyword_chips.cjs`；git-bug BUG-1194 `80dac98` 重开 |
 | `M20` | 2026-12-08 22:30 用户 NG「问题说的很明确吧. 筛选改成输入框. 现在位置不对,样式不对,组件多了一行. 完全一点也没有根据需求操作.」+ 截图逐项：红框圈住标题位「筛选命中」，第二行有「匹配 消息正文（caption）」+ 标签 `极品公子 ×` + `+ 添加文字` | **推翻 M3 的摆放**：chip 控件取代标题位、与返回/状态按钮同一行；第二行整行删除；caption-only 口径退到控件 `title`。chip 语义与作用域不变 | 本文件 §9.5；裁定档 `tg-filter-precise-filter-evaluation-2026-11-26.md` M20/V9；`TgFilterPanel.tsx`；`verify_bug1194_filter_input_placement.cjs`；git-bug BUG-1194 `80dac98` 评论 |
+| `M21` | 2026-12-08 22:50 用户「不需要多此一举的\"+ 添加文字\",点击就是光标,输入就是搜索. 媒体库的搜索框改成一样的. 媒体库现在样式是破的.」 | **推翻 M20 的展开按钮**：TG 筛选与媒体库共用 `TokenSearchInput`；点框即光标、输入即搜索、回车固化标签；媒体库框同形态且标题栏内单行不溢出 | 本文件 §9.5；裁定档 `tg-filter-precise-filter-evaluation-2026-11-26.md` M21/V10；`token-search-input.tsx` / `TgFilterPanel.tsx` / `FilesGlobalSearch.tsx`；`verify_bug1194_unified_search_input.cjs`；git-bug BUG-1194 `80dac98` 评论 |

@@ -38,15 +38,17 @@ function layoutContract(src) {
   const header = src.match(/<header\b[\s\S]*?<\/header>/)
   if (!header) return { ok: false, why: 'no header' }
   const h = header[0]
-  if (!h.includes('data-testid="tg-filter-chip-bar"')) return { ok: false, why: 'chip bar not in title row' }
+  const inHeader = h.includes('data-testid="tg-filter-chip-bar"') || h.includes('containerTestid="tg-filter-chip-bar"')
+  if (!inHeader) return { ok: false, why: 'chip bar not in title row' }
   if (/tg\.filterHitsTitle/.test(h)) return { ok: false, why: 'static hits title still in title row' }
-  if (!/title=\{t\('tg\.filterMatchOn'\)\}/.test(h)) return { ok: false, why: 'caption hint not on control' }
+  const titled = /title=\{t\('tg\.filterMatchOn'\)\}/.test(h) || /containerTitle=\{t\('tg\.filterMatchOn'\)\}/.test(h)
+  if (!titled) return { ok: false, why: 'caption hint not on control' }
   const rest = src.replace(h, '')
-  if (rest.includes('data-testid="tg-filter-chip-bar"')) return { ok: false, why: 'chip bar duplicated outside title row' }
+  if (rest.includes('data-testid="tg-filter-chip-bar"') || rest.includes('containerTestid="tg-filter-chip-bar"')) return { ok: false, why: 'chip bar duplicated outside title row' }
+  // M21：内联 div 收进共享 TokenSearchInput；单行/横向滚动由真 DOM 几何判据覆盖。
   const bar = h.match(/<div\b[^>]*data-testid="tg-filter-chip-bar"[\s\S]*?>/)
-  if (!bar) return { ok: false, why: 'chip bar element missing' }
-  if (/flex-wrap/.test(bar[0])) return { ok: false, why: 'chip bar wraps into a second row' }
-  if (!/overflow-x-auto/.test(bar[0])) return { ok: false, why: 'chip bar cannot scroll horizontally' }
+  if (bar && /flex-wrap/.test(bar[0])) return { ok: false, why: 'chip bar wraps into a second row' }
+  if (bar && !/overflow-x-auto/.test(bar[0])) return { ok: false, why: 'chip bar cannot scroll horizontally' }
   return { ok: true, why: '' }
 }
 
@@ -176,7 +178,7 @@ async function domGate() {
     ok('R7 规则关键词成为可删标签',
       before.chips.length === 1 && before.chips[0] === ruleLabel && before.hasRemove,
       JSON.stringify({ label: ruleLabel, chips: before.chips, hasRemove: before.hasRemove }))
-    ok('R8 添加入口在标题行', before.addInHeader)
+    ok('R8 输入入口在标题行', before.inputInHeader)
 
     // 删除初始标签：列表只能放宽，不能收窄。
     await page.evaluate(() => document.querySelector('[data-testid="tg-filter-chip-remove"]')?.click())
@@ -189,7 +191,7 @@ async function domGate() {
     await page.evaluate(() => document.querySelector('[data-testid="tg-filter-chip-add"]')?.click())
     await page.waitForFunction(() => !!document.querySelector('[data-testid="tg-filter-chip-input"]'), { timeout: 5000 })
     const open = await snap()
-    ok('R10 输入框出现在标题行', open.inputInHeader)
+    ok('R10 输入框保持在标题行', open.inputInHeader)
     await page.evaluate(() => {
       const input = document.querySelector('[data-testid="tg-filter-chip-input"]')
       const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set

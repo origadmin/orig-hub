@@ -62,6 +62,8 @@ import type { EpisodeParseRules } from '../domains/tg/ingestLanding'
 import { guessBatchTitle, guessIngestTitle } from '../domains/tg/ingestTitle'
 import { useStore } from '../store/useStore'
 import { Button } from './ui/button'
+import { TOOLBAR_FIELD_HEIGHT } from './ui/clearable-input'
+import { TokenSearchInput } from './ui/token-search-input'
 
 /**
  * BUG-965：传给批量入库弹窗的「组描述」。一个 HitUnit 一行，含组内视频的当前序，
@@ -614,17 +616,22 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
    * chip 只在**已加载命中**上做本地 AND 收敛，服务端 filter.hits 总数不变。
    */
   const [keywordChips, setKeywordChips] = useState<string[]>(() => parseKeywordChips(filter.keyword))
+  /** M21：输入框常驻；草稿本身即搜索词，回车才固化为标签。 */
   const [chipDraft, setChipDraft] = useState('')
-  const [chipInputOpen, setChipInputOpen] = useState(false)
   useEffect(() => {
     setKeywordChips(parseKeywordChips(filter.keyword))
     setChipDraft('')
-    setChipInputOpen(false)
   }, [filter.id, filter.keyword])
 
+  /** 草稿参与实时 AND 过滤：输入即搜索，不等回车（M21）。 */
+  const effectiveChips = useMemo(() => {
+    const draft = chipDraft.trim()
+    return draft && !keywordChips.includes(draft) ? [...keywordChips, draft] : keywordChips
+  }, [keywordChips, chipDraft])
+
   const chipFilteredUnits = useMemo(
-    () => units.filter((u) => chipMatchesUnit(keywordChips, u.members)),
-    [units, keywordChips],
+    () => units.filter((u) => chipMatchesUnit(effectiveChips, u.members)),
+    [units, effectiveChips],
   )
 
   const addKeywordChips = useCallback((raw: string) => {
@@ -636,7 +643,6 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
       return next.slice(0, 12)
     })
     setChipDraft('')
-    setChipInputOpen(false)
   }, [])
   const removeKeywordChip = useCallback((index: number) => {
     setKeywordChips((prev) => prev.filter((_, i) => i !== index))
@@ -1309,60 +1315,32 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
           ← {t('tg.filterBack')}
         </Button>
         {/*
-         * BUG-1194 / M19+M20：标题位就是筛选输入框——规则关键词作可删标签，点「+ 添加文字」
-         * 就地展开输入。M20（用户 NG「位置不对/样式不对/组件多了一行」）删掉整个第二行副条：
-         * 控件与返回/状态按钮同一行、单行不换行、超宽横向滚动；caption-only 口径退到 title 提示。
+         * BUG-1194 / M20+M21：标题位就是 token 输入框——与媒体库搜索框同一组件、同一形态。
+         * 点框内任意处即光标，输入即搜索（草稿参与 AND），回车固化为可删标签；
+         * 「+ 添加文字」这个多余入口已删除；caption-only 口径退到 title 提示。
          */}
-        <div
-          className="flex h-9 min-w-0 flex-1 items-center gap-1.5 overflow-x-auto whitespace-nowrap rounded-md border border-border-subtle bg-surface px-2 text-[12px] text-muted"
-          data-testid="tg-filter-chip-bar"
-          title={t('tg.filterMatchOn')}
+        <TokenSearchInput
+          containerClassName={cn(TOOLBAR_FIELD_HEIGHT, 'min-w-0 flex-1')}
+          containerTestid="tg-filter-chip-bar"
+          containerTitle={t('tg.filterMatchOn')}
           aria-label={t('tg.filterKeywordChipHint')}
-        >
-          {keywordChips.map((chip, i) => (
-            <span
-              key={`${i}:${chip}`}
-              className="inline-flex h-6 shrink-0 items-center gap-0.5 rounded bg-accent/10 px-1.5 text-[12px] text-fg-strong"
-              data-testid="tg-filter-keyword-chip"
-            >
-              {chip}
-              <button
-                type="button"
-                className="flex h-5 w-5 shrink-0 items-center justify-center rounded text-muted hover:bg-accent/20 hover:text-accent"
-                aria-label={t('tg.filterKeywordChipRemove')}
-                title={t('tg.filterKeywordChipRemove')}
-                onClick={() => removeKeywordChip(i)}
-                data-testid="tg-filter-chip-remove"
-              >
-                ×
-              </button>
-            </span>
-          ))}
-          {chipInputOpen ? (
-            <input
-              autoFocus
-              value={chipDraft}
-              onChange={(e) => setChipDraft(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') { e.preventDefault(); addKeywordChips(chipDraft) }
-                if (e.key === 'Escape') { setChipDraft(''); setChipInputOpen(false) }
-              }}
-              onBlur={() => { addKeywordChips(chipDraft); setChipInputOpen(false) }}
-              placeholder={t('tg.filterKeywordChipHint')}
-              aria-label={t('tg.filterKeywordChipHint')}
-              className="h-7 w-32 shrink-0 rounded border border-border-subtle bg-surface-2 px-2 text-[12px] text-fg-strong"
-              data-testid="tg-filter-chip-input"
-            />
-          ) : null}
-          <button
-            type="button"
-            className="flex h-7 shrink-0 items-center rounded px-1 text-[12px] text-fg-mid hover:text-accent"
-            onClick={() => setChipInputOpen(true)}
-            data-testid="tg-filter-chip-add"
-          >
-            {t('tg.filterKeywordChipAdd')}
-          </button>
-        </div>
+          placeholder={t('tg.filterKeywordChipHint')}
+          testid="tg-filter-chip-input"
+          value={chipDraft}
+          onChange={setChipDraft}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') { e.preventDefault(); addKeywordChips(chipDraft) }
+            if (e.key === 'Escape') { e.preventDefault(); setChipDraft('') }
+          }}
+          chips={keywordChips.map((chip, i) => ({
+            key: `${i}:${chip}`,
+            label: chip,
+            removeLabel: t('tg.filterKeywordChipRemove'),
+            onRemove: () => removeKeywordChip(i),
+            testid: 'tg-filter-keyword-chip',
+            removeTestid: 'tg-filter-chip-remove',
+          }))}
+        />
         {/* M15（2026-12-02 用户：「你按钮加载哪里? 不能破坏布局」）：
             只看缺失的开关从**副条**移到标题栏，与计数并排。
             副条原本只有一行匹配说明（`py-1.5` ≈ 20px），塞进 `h-4` 复选框后

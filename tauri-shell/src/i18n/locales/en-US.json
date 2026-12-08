@@ -1593,7 +1593,7 @@
   "tg.filterLoading": "Filtering…",
   "tg.filterMatchOn": "Matches the message text (caption)",
   "tg.filterKeywordChipAdd": "+ Add text",
-  "tg.filterKeywordChipHint": "Press Enter to add; comma separates multiple",
+  "tg.filterKeywordChipHint": "Type to search; Enter pins a tag",
   "tg.filterKeywordChipRemove": "Remove keyword",
   "tg.probeAction": "Pre-ingest probe",
   "tg.probeSkip": "Skip ingest",

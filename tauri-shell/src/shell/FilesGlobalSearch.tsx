@@ -2,7 +2,7 @@ import { memo, useEffect, useRef, useState } from 'react'
 import { X } from 'lucide-react'
 import { useTranslation } from '../i18n'
 import { useFilesSearch } from '../store/filesSearch'
-import { ClearableInput, TOOLBAR_FIELD_HEIGHT } from '../components/ui/clearable-input'
+import { TokenSearchInput } from '../components/ui/token-search-input'
 
 /**
  * 顶部上下文栏的文件域搜索（BUG-400 / BUG-670 / BUG-1028）。
@@ -97,7 +97,7 @@ export const FilesGlobalSearch = memo(function FilesGlobalSearch() {
 
   return (
     <div className="col-start-2 flex min-w-0 items-center justify-center">
-      <ClearableInput
+      <TokenSearchInput
         value={filterViewSearchQuery}
         onChange={onFilterViewSearchChange}
         onClear={onClearAll}
@@ -110,11 +110,10 @@ export const FilesGlobalSearch = memo(function FilesGlobalSearch() {
          * 输入框处于「未输入」态。故只要有搜索词或任一筛选生效就隐藏 placeholder。
          */
         placeholder={filterViewSearchQuery.trim() || chips.length > 0 ? '' : t('media.search')}
-        ariaLabel={t('media.search')}
+        aria-label={t('media.search')}
         testid="media-search-input"
         clearTestid="files-global-search-clear"
-        containerClassName={`flex ${TOOLBAR_FIELD_HEIGHT} w-full max-w-[30rem] min-w-[15rem] items-center gap-1.5`}
-        inputClassName="h-full text-[12px]"
+        containerClassName="w-full max-w-[30rem] min-w-[15rem]"
         leftAdornment={
           <>
             <svg

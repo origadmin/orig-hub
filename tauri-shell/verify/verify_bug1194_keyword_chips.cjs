@@ -53,11 +53,14 @@ const LEGACY = [
 function chipContract(src) {
   const must = [
     /keywordChips/, /setKeywordChips/, /chipMatchesUnit/, /chipFilteredUnits/,
-    /data-testid="tg-filter-keyword-chip"/, /data-testid="tg-filter-chip-remove"/,
-    /data-testid="tg-filter-chip-add"/, /data-testid="tg-filter-chip-input"/,
+    /(data-testid="|testid: ')tg-filter-keyword-chip/,
+    /(data-testid="|testid: '|removeTestid: ')tg-filter-chip-remove/,
+    /(data-testid|testid)="tg-filter-chip-input"/,
     /data-visible=\{visibleUnits\.length\}/,
   ]
   if (!must.every((r) => r.test(src))) return false
+  // M21：额外「+ 添加文字」入口已删除，装回即红。
+  if (/tg-filter-chip-add/.test(src)) return false
   if (LEGACY.some((s) => src.includes(s))) return false
   const m = src.match(/function chipMatchesUnit[\s\S]*?\n}\n/)
   if (!m) return false
@@ -105,7 +108,6 @@ function teeth() {
     'const chipFilteredUnits = units.filter((u) => chipMatchesUnit(keywordChips, u.members))',
     'data-testid="tg-filter-keyword-chip"',
     'data-testid="tg-filter-chip-remove"',
-    'data-testid="tg-filter-chip-add"',
     'data-testid="tg-filter-chip-input"',
     'data-visible={visibleUnits.length}',
     'const toggleAll = useCallback(() => {',
@@ -200,15 +202,13 @@ async function domGate() {
     ok('R4 X 删除后 chip 为空且列表放宽', removed.chips.length === 0 && removed.visible >= before.visible,
       JSON.stringify(removed))
 
-    // 追加「第五集,YYY」：一次输入应拆成两个 chip。
-    // 旧实现没有追加入口时按 SKIP 处理，避免用超时噪声盖住 R0 的真实红。
-    const hasAdd = await page.evaluate(() => !!document.querySelector('[data-testid="tg-filter-chip-add"]'))
+    // 追加「第五集,YYY」：M21 起输入框常驻，直接键入并回车即拆成两个 chip。
+    // 旧实现无常驻输入框时按 SKIP 处理，避免用超时噪声盖住 R0 的真实红。
+    const hasAdd = await page.evaluate(() => !!document.querySelector('[data-testid="tg-filter-chip-input"]'))
     let added = removed
     if (!hasAdd) {
-      skip('R5/R6/R7 chip 追加', '旧实现无 chip 追加入口')
+      skip('R5/R6/R7 chip 追加', '旧实现无常驻输入框')
     } else {
-      await page.evaluate(() => document.querySelector('[data-testid="tg-filter-chip-add"]')?.click())
-      await page.waitForFunction(() => !!document.querySelector('[data-testid="tg-filter-chip-input"]'), { timeout: 5000 })
       await page.evaluate(() => {
         const input = document.querySelector('[data-testid="tg-filter-chip-input"]')
         const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set

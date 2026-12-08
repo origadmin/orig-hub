@@ -174,7 +174,8 @@ superseded-by: —
 - V6 默认勾选口径按 D3 拍板结果断言；若选 A，初始选中只包含可见可入库单元，若沿用 BUG-327 则断言全选，二者互斥。
 - V7（M2 历史判据，M3 起不再作为当前实施判据）：`verify_bug1194_precise_filter_deferred.cjs` 曾静态断言 `TgFilterPanel.tsx` 与两份 i18n 不含 `filterUnitsByPrecise` / `visibleUnits` / `tg-filter-precise` / `tg.filterPrecise*`。BUG-1280 引入的 `visibleUnits` 已让该静态门过期；M3 的新契约以 V8 为准，旧脚本在 MANIFEST 标 `superseded-by`，不得拿它否定关键词 chip。
 - V8（M3 chip 口径判据）：新关键词 chip 必须满足 `docs/design/specs/feature-tg.md §9.5` 全部契约；判据脚本须同时证明（a）chip 文本来自 `filter.keyword` 且可删/可加/可多片 AND 收敛；（b）旧常驻条（集号/季号/输入框）装回必红；（c）可见计数、全选作用域、勾选提交三者同源；（d）匹配只用 caption，验证文字不得再宣称匹配文件名。
-- V9（M20 当前位置判据，与 V8 叠加）：`verify_bug1194_filter_input_placement.cjs` 用视口相对几何证明筛选控件与返回/状态按钮同一行（中心 Y 差 ≤18px）、控件高 ≤44px 不换行、标题位无静态「筛选命中」、标题栏到列表之间无第二控件行；chip 增删与 caption-only 口径分别仍由 V8 与 `verify_bug1309_caption_only_copy.cjs` 守卫（后者 L5 从可见副条文字改为控件 `title`，因用户裁定删除该行）。
+- V9（M20 位置判据，与 V8 叠加）：`verify_bug1194_filter_input_placement.cjs` 用视口相对几何证明筛选控件与返回/状态按钮同一行（中心 Y 差 ≤18px）、控件高 ≤44px 不换行、标题位无静态「筛选命中」、标题栏到列表之间无第二控件行；chip 增删与 caption-only 口径分别仍由 V8 与 `verify_bug1309_caption_only_copy.cjs` 守卫（后者 L5 从可见副条文字改为控件 `title`，因用户裁定删除该行）。
+- V10（M21 当前统一形态判据，叠加 V8/V9）：`verify_bug1194_unified_search_input.cjs` 证明两域输入框同高/同圆角/同边框/同底色、点框即聚焦、草稿输入即过滤、回车固化标签、媒体库框在标题栏内单行不溢出；两域既有语义（`verify_bug1028_filter_chips` / `verify_bug1146_media_search`）不得回退。
 
 ## 讨论节点台账
 
@@ -184,6 +185,7 @@ superseded-by: —
 | `M2` | **撤回 M1 的实施**：二次筛选延后不做。此前 20:16 的「按推荐 B 直接改代码」只授权评估档范围内的 A 计划项，精确到命中列表的二次筛选不在其列；实现中的常驻筛选条样式拥挤不可用 | 本文 §6 V7（历史判据）；`TgFilterPanel.tsx` 回退至 `f2f9caf4^` 基线；git-bug `80dac98` 复报回退 stage:分析 | 用户 2026-11-27 00:21「二次筛选不是延后不做吗? 当前这丑陋的样式完全无法使用. 你是看不到人话?」+ 截图（关键字框 + 集号 + 季号暂缓说明） |
 | `M3` | **窄范围重启**：只把「筛选：XXX」的静态文案替换为可删除、可追加自定义文字的关键词 chip；多 chip 按 AND 收敛到消息正文（caption），全选只作用可见单元。不恢复旧关键字输入框/集号/季号控件；M2 对旧样式 NG 的裁定继续有效 | 本文首部「当前裁定」/ §6 V8；`docs/design/specs/feature-tg.md §9.5`；`TgFilterPanel.tsx`；`verify_bug1194_keyword_chips.cjs`；git-bug `80dac98` 重开 | 用户 2026-12-08「点击规则内容,筛选: XXX 这里应该是XXX的输入框,相当于标签一样带X,后续可以+自定义文字,比如 第五集,YYY. 更精细化.」 |
 | `M20` | **推翻 M3 的摆放**：chip 不是第二行副条，而是取代「筛选命中」标题位的输入样式控件；第二行整行删除、caption-only 退到 `title` 提示。chip 语义/作用域不变 | 本文 §6 V9；`docs/design/specs/feature-tg.md §9.5`；`TgFilterPanel.tsx`；`verify_bug1194_filter_input_placement.cjs`；git-bug `80dac98` 评论 | 用户 2026-12-08 22:30「问题说的很明确吧. 筛选改成输入框. 现在位置不对,样式不对,组件多了一行.」 |
+| `M21` | **推翻 M20 的「+ 添加文字」**：TG 筛选与媒体库共用 `TokenSearchInput`；点框即光标、输入即搜索、回车才固化标签；媒体库框同形态并在标题栏内单行不溢出 | 本文 §6 V10；`docs/design/specs/feature-tg.md §9.5`；`token-search-input.tsx` / `TgFilterPanel.tsx` / `FilesGlobalSearch.tsx`；`verify_bug1194_unified_search_input.cjs`；git-bug `80dac98` 评论 | 用户 2026-12-08 22:50「不需要多此一举的\"+ 添加文字\",点击就是光标,输入就是搜索. 媒体库的搜索框改成一样的. 媒体库现在样式是破的.」 |
 
 ## 变更记录
 
