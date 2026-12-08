@@ -15785,8 +15785,27 @@ pub async fn switch_episode_source(
 /// 不新写第二套删字节逻辑。
 #[derive(Deserialize)]
 pub struct DetachSourceReq {
+    /// BUG-1317：不能让 axum 把 query 直接反序列化成 `bool` —— serde_urlencoded
+    /// 只收 `true`/`false`，前端按端点契约发的 `deleteLocal=1` 会在 handler 之前
+    /// 被 400 拒绝（422/业务校验根本没机会跑，本地内容永远删不掉）。
+    /// 先收成字符串，由 `parse_delete_local` 统一解析并给出 422。
     #[serde(default, rename = "deleteLocal")]
-    pub delete_local: bool,
+    pub delete_local: Option<String>,
+}
+
+/// BUG-1317：`deleteLocal` 的 wire 契约。0/1/true/false 都接受（大小写和空白容忍），
+/// 缺省 false；非法值与空串 422（不是 axum 的 400，业务错误必须可检索）。
+fn parse_delete_local(raw: Option<&str>) -> Result<bool, ApiError> {
+    let Some(raw) = raw else { return Ok(false) };
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "1" | "true" => Ok(true),
+        "0" | "false" => Ok(false),
+        _ => Err(ApiError::with_code(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "invalid-delete-local",
+            &format!("invalid deleteLocal: {raw}"),
+        )),
+    }
 }
 
 pub async fn detach_episode_source(
@@ -15794,7 +15813,9 @@ pub async fn detach_episode_source(
     Path((id, item_id)): Path<(i64, i64)>,
     Query(req): Query<DetachSourceReq>,
 ) -> Result<impl IntoResponse, ApiError> {
-    if req.delete_local {
+    // BUG-1317：query 解析必须先于任何业务分支；非法值 422，不再让 axum 抢跑 400。
+    let delete_local = parse_delete_local(req.delete_local.as_deref())?;
+    if delete_local {
         let refs = st
             .store
             .item_episode_ref_count(item_id)
@@ -15822,8 +15843,8 @@ pub async fn detach_episode_source(
         .await
         .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()))?;
 
-    let mut body = json!({"ok": true, "localDeleted": req.delete_local});
-    if req.delete_local {
+    let mut body = json!({"ok": true, "localDeleted": delete_local});
+    if delete_local {
         // 引用已归零：复用 delete_media_item 的全部纪律（先清 TG 标记，再删字节，
         // 删失败如实带 bytesError），不在此处复制第二份逻辑。
         let deleted = delete_media_item(State(st.clone()), Path(item_id)).await?;
@@ -16297,6 +16318,55 @@ pub async fn scan_media_dir(
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
+    /// BUG-1317：`?deleteLocal=1` 必须进业务分支，不再被 axum 的裸 bool 400 拦在 handler 外。
+    #[test]
+    fn parse_delete_local_accepts_numeric_booleans_bug1317() {
+        assert_eq!(parse_delete_local(None).unwrap(), false);
+        assert_eq!(parse_delete_local(Some("1")).unwrap(), true);
+        assert_eq!(parse_delete_local(Some("true")).unwrap(), true);
+        assert_eq!(parse_delete_local(Some(" TRUE ")).unwrap(), true);
+        assert_eq!(parse_delete_local(Some("0")).unwrap(), false);
+        assert_eq!(parse_delete_local(Some("false")).unwrap(), false);
+        for bad in ["2", "yes", ""] {
+            let e = parse_delete_local(Some(bad)).unwrap_err();
+            assert_eq!(e.status, StatusCode::UNPROCESSABLE_ENTITY, "bad={bad}");
+        }
+    }
+
+    /// BUG-1317 端到端：`deleteLocal=1` 必须真的摘除备用源并删掉本地字节/条目，
+    /// 不能只在 query 解析层「没报 400」。装回裸 bool 时此用例连编译前契约都不成立。
+    #[tokio::test]
+    async fn detach_source_delete_local_numeric_string_removes_bytes_bug1317() {
+        let dir = scratch_dir("detach_delete_local_1");
+        let st = state_in_download_dir(&dir).await;
+
+        let series = st.store.create_series("S", None, "series", None, None).await.unwrap();
+        let main = st.store.upsert_media_item("local", "main", "m.mp4", "video", None, None, None, None).await.unwrap();
+        let ep = st.store.add_episode_ranged(series, main, 1, 1, None).await.unwrap();
+
+        let file = dir.join("alt.mp4");
+        std::fs::write(&file, vec![7u8; 321]).unwrap();
+        let alt = st.store.upsert_media_item(
+            "local", "alt", "a.mp4", "video",
+            Some(&file.to_string_lossy()), Some(321), None, None,
+        ).await.unwrap();
+        st.store.attach_episode_source(ep, alt).await.unwrap();
+        assert_eq!(st.store.item_episode_ref_count(alt).await.unwrap(), 1);
+
+        let result = detach_episode_source(
+            State(st.clone()),
+            Path((ep, alt)),
+            Query(DetachSourceReq { delete_local: Some("1".to_string()) }),
+        ).await;
+        assert!(result.is_ok(), "deleteLocal=1 必须被接受而不是 400");
+
+        assert!(!file.exists(), "备用源本地字节必须真的被删");
+        assert!(st.store.get_media_item(alt).await.unwrap().is_none(), "条目必须真的被删");
+        assert_eq!(st.store.item_episode_ref_count(alt).await.unwrap(), 0);
+        assert!(st.store.get_media_item(main).await.unwrap().is_some(), "主源不受影响");
+    }
     /// BUG-339：进程级 env 与**真实墙钟**都会跨并行测试互相干扰。凡以真实
     /// `sleep` / `Instant` 作断言阈值、且阈值在秒级的用例共用这一把锁，避免全量并行时
     /// CPU/磁盘争用把 400ms 掐断拉长、烧穿 2s 累计墙钟 ⇒ 时序用例假红。

@@ -354,6 +354,30 @@ flowchart LR
 
 证据落 `verify_shots/bug1316/`（ignored）：`ab-evidence.json` 含双方状态码、响应体、耗时与 daemon 日志尾。
 
+## 9.8 备用源摘除的 deleteLocal wire 契约（BUG-1317，2026-12-09）
+
+用户 bin 反馈：`400 Bad Request [DELETE http://127.0.0.1:19786/api/media/episodes/2703/sources/4177?deleteLocal=1]`，「来源被下后，次来源内容删除失败」。
+
+| 契约 | 规定 |
+|---|---|
+| wire 形式 | `deleteLocal` 接受 `1`/`0`/`true`/`false`（大小写/空白容忍），缺省 false；非法值与空串 422（稳定 code `invalid-delete-local`），**不得**由 axum query 提取器抢先 400 |
+| 执行链 | 解析先于任何业务分支；`true` 沿用 BUG-1087：refs==0 / refs>1 一律 422，引用只剩本集才走 `delete_media_item` 全链，`bytesError` 如实回传 |
+| 判据 | `verify_bug1317_delete_local_query.cjs` 自测 5/5（含裸 bool 装回必红）、静态 5/5、反向变异 9/9、真栈 8/8（旧 400 → 新 422/非法 422）；Rust 单测覆盖 1/0/true/false 与端到端删字节/删条目/主源不受影响 |
+
+证据 `verify_shots/bug1317/`：`ab-evidence.json`（旧 400 / 新 422 状态码与响应体）、`live-result.txt`、双方 daemon 日志（ignored，本地保留）。
+
+## 9.9 播放区间雪碧图与绿条合一（BUG-1318，待拍板）
+
+用户原话与截图见讨论节点 `M28`。现状：`SkipSegmentEditor` 把 16×10 雪碧格网格与按秒比率的绿带分成两块，单格约 37×23 px，「插入终点」文字重复覆盖每格；点格只写时间文本，不产生可见端点确认。
+
+| 方案 | 做法 | 风险 |
+|---|---|---|
+| A | 雪碧帧按 `index*interval/duration` 铺到绿条，绿带半透明覆盖、手柄保留，移除网格 | 帧密度受条高限制，需横向滚动/悬停放大 |
+| B | 保留网格、自适应列数放大，点帧后画「起/终」角标并同步高亮绿条手柄 | 仍两套坐标系，帧多时网格长 |
+| C | A+B 合流到同一 `segments` 真源，双向高亮 | 改动面最大 |
+
+**未拍板前不改代码**；判据在拍板后按所选方案落（两视口几何断言：帧时间比 = 手柄 left% = 绿带边界 ±2px）。
+
 ## 讨论节点台账
 
 | 代号 | 原话 / 时机 | 结论 | 落点 |
@@ -377,3 +401,5 @@ flowchart LR
 | `M24` | 2026-12-09 00:14 用户截图 3 +「卡片展开后的功能按钮两次描画的问题. 单个功能2个相同按钮. 需求是按钮位置固定不变,不应该随展开/收缩变换位置」 | 动作固定在折叠行唯一出口；展开详情零动作行；同类功能每卡一颗且展开前后坐标不变 | 本文件 §9.6；`TgMediaCard.tsx::TgCardDetail.hideActionRow`；`TgPanel.tsx::MessageBubble.fixedIngest/fixedTail`；`verify_bug1313_1314_single_card.cjs`；git-bug BUG-1314 |
 | `M25` | 2026-12-09 00:14 用户「收集规则点击后的默认全选问题,这里之前提过,默认是不选. 因为抽取内容是千分之1~10」 | **推翻 BUG-327 在本域的默认全选**：收集规则命中首屏零勾选，用户主动挑选；全选按钮保留 | 本文件 §9.5/§9.6；`TgFilterPanel.tsx` 首屏 effect；`verify_bug1315_filter_default_unselected.cjs`；git-bug BUG-1315 |
 | `M26` | 2026-12-09 用户 bin 反馈「入库预检出错,水印检测呢? 我记得筛选逻辑之前就定下了吧. : 未知：502 Bad Gateway: orig-tg unreachable at http://127.0.0.1:19787/api/tg/monitor/probe」 | **推翻「一律 unreachable」**：预检单独 120s 客户端、超时与连接失败分型；水印抽帧首帧从头部字节真解、跨时间裸字节如实 unknown，格式探测补尾部 moov 兜底；筛选逻辑（默认不选/chip）不动 | 本文件 §9.7；`orig-daemon/src/state.rs::build_probe_client` / `routes.rs::forward_tg_probe`；`orig-media/src/routes.rs::probe_tg_media_inner`；`verify_bug1316_probe_timeout_and_frames.cjs`；git-bug BUG-1316 `7b94cc3` |
+| `M27` | 2026-12-09 用户 bin 反馈「400 Bad Request [DELETE .../sources/4177?deleteLocal=1]，来源被下后，次来源内容删除失败」 | **推翻裸 bool query**：后端收字符串自行解析 1/0/true/false，非法值 422；BUG-1087 的引用计数与删字节纪律不动 | 本文件 §9.8；`orig-media/src/routes.rs::parse_delete_local/detach_episode_source`；`verify_bug1317_delete_local_query.cjs`；git-bug BUG-1317 `6a0d557` |
+| `M28` | 2026-12-09 用户截图 +「媒体库详情编辑这样不行啊.图片也看不清,点击也无法确认起始/终点. 我的设想是绿条按照比率上面显示雪碧图,就和播放的进度条一样. 你觉得呢?」 | **待拍板，未实现**：截图逐项转文字（598×230、16×10 雪碧格、`0:00`–`15:40` 每 10 秒、每格叠「插入终点」）；A 合一进度条 / B 网格加端点确认 / C 组合三案；未拍板前不改代码 | 本文件 §9.9（待拍板后补）；`SkipSegmentEditor.tsx`；git-bug BUG-1318 `0a8cae0` |

@@ -602,3 +602,4 @@ v5 虽复用 `strategy` 这个名字，但全局模式只收 `strategy/globalEna
 | verify_bug1313_1314_single_card.cjs | shell/tg（BUG-1313/1314 深链单卡 + 固定动作：静态核 replacement 内联、`hideActionRow`、固定行入库/整组/定位出口；真栈桩深链载荷，断言一层带边框卡壳、标题一次、每类动作恰好一次、详情零动作、展开前后三按钮中心坐标差 ≤2px；反向突变四项必红；常态 10/10） | S2 |
 | verify_bug1315_filter_default_unselected.cjs | shell/tg（BUG-1315 默认不选：静态核首屏 `setSelected(new Set())`；真栈桩两条缺字节命中，断言零勾选、全选框未选中非半选、入库按钮禁用、手选全选仍可选全部；反向突变装回默认全选必红；常态 5/5） | S2 |
 | verify_bug1316_probe_timeout_and_frames.cjs | engine/daemon+media（BUG-1316 预检 502 与抽帧：静态核 120s `probe_http` 仅 probe 用、4s `http` 保留、超时/连接失败分型、头部+尾部 moov、首帧 ok；纯函数自测 5/5、反向变异 10/10；真栈 A/B 见 `verify_shots/bug1316/ab-evidence.json`：旧 4s→502、新 9s→200；常态静态 6/6） | S2 |
+| verify_bug1317_delete_local_query.cjs | engine/media（BUG-1317 摘除备用源：静态核 `DetachSourceReq.delete_local` 为字符串、`parse_delete_local` 接 1/0/true/false、非法 422、BUG-1087 refs 422 保留；纯函数自测 5/5、反向变异 9/9；真栈 8/8 见 `verify_shots/bug1317/`：旧 400 → 新 422；Rust 端到端删字节单测） | S2 |
