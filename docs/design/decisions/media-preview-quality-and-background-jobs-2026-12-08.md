@@ -23,6 +23,7 @@ ref: docs/design/specs/feature-preview-frames.md；docs/design/specs/feature-pla
 | `M3` | 2026-12-08 16:28「设置播放区间的时候如果有雪碧图是不是可以浏览了?」 | 是。播放区间编辑保留时间标尺为真源；有雪碧图时叠加只读帧条，点帧只把对应秒数写入当前区间端点，不触发生成。无雪碧图时明确显示未生成，不把进度条按需生成偷渡进编辑面 | 本文 §4；`specs/feature-play-interval-toggle.md §8` |
 | `M4` | 2026-12-08 16:28「生成过程需要考虑时间轴,是不是浏览图先生成,雪碧图作为后台任务?」 | 是。一个生成作业分两段：先按时间轴取目标帧落 `media_item.poster`（浏览图先可见），再把整段时间轴抽成雪碧图（换图用）。两段仍归唯一编排真源 `ensure_preview_artifacts()`，共用 `transcode_slots()`；不是新增一套各自为政的 ffmpeg 拼图 | 本文 §5；`specs/feature-preview-frames.md §4.12` |
 | `M5` | 2026-12-08 16:28「底栏需要针对ffmpeg进行监听吗? 我想把图片生成转码放在后台任务列表里面」 | 底栏不新增 ffmpeg 常驻监听（守 11px 单行与全局低频读数）；图片生成作为有条目、有阶段、有取消的后台任务进入任务列表，底栏最多保留全局聚合语义，不逐进程刷字 | 本文 §6；`specs/shell-statusbar.md §8` |
+| `M6` | 2026-12-08 17:33「生成的图为什么有点清晰有的模糊? 一个视频,一样的参数,理应一样啊,这有办法解决吗?」 | BUG-1302 交付后复报另立 BUG-1303。同参不一致的根因不是质量参数，而是两条落库路径并存：`ensure_browse_poster_first()` 单帧直出一次编码；`ensure_sprite_manifest()` 从 JPEG 压缩过的雪碧图裁片二次编码。裁定 M4 的“浏览图先生成”必须收紧为“浏览图唯一来源”：sprite 路径（含命中缓存与 `/sprite`、`/sprite/frame/N`）永不写 `media_item.poster`。先以污染雪碧图的行为判据证红，再改实现 | 本文 §8；`specs/feature-preview-frames.md §4.15`；`verify_bug1303_preview_clarity_consistency.cjs`；git-bug BUG-1303 `1bc4a10` |
 
 ## §1 边界
 
@@ -78,3 +79,10 @@ ref: docs/design/specs/feature-preview-frames.md；docs/design/specs/feature-pla
 - L3：反向证伪（改回 `z-50`、取消 ffmpeg gate、区间面调用生成端点、拆出第二套 ffmpeg 拼图、底栏常驻 ffmpeg 明细均必须 FAIL+exit1）。
 - L4：真 daemon API 往返（配置 GET/PUT、任务创建/列表/取消、产物版本变化）。
 - L5：真浏览器 DOM（灯箱可见且在弹窗之上、配置控件禁用原因、区间帧条、任务列表文本）。
+
+## §8 清晰度一致性的收窄（M6 / BUG-1303）
+
+- M4 只规定了“浏览图先、雪碧图后”，没有禁止雪碧图路径回写浏览图；旧实现在缓存命中与生成完成后都会裁雪碧图写 `media_item.poster`，导致同参两条产物链并存。
+- 本裁定把 M4 收紧：浏览图唯一来源是 `ensure_browse_poster_first()` 的单帧直出 + `encode_poster_jpeg(posterQuality)` 一次编码；`ensure_sprite_manifest()` 只写换图用 jpg/json，任何路径都不写 `media_item.poster`。
+- 已落库的旧二次编码图不自动改写；对目标条目显式重新生成即按新路径落图。不新增版本键、不改参数语义。
+- 判据按 `docs/rules/verifier-first.md` 先写先跑：在当前 HEAD 上以污染雪碧图命中 `/sprite` 的方式验证浏览图被改写 ⇒ FAIL + exit 1，再动实现；反向突变验牙与证据随 BUG-1303 落地。

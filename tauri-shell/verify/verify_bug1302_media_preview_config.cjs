@@ -9,7 +9,7 @@
  * L4 真 daemon：配置 GET/PUT 往返 + 后台任务创建/列表/取消
  * L5 真浏览器 DOM：后台入队回执 + 灯箱 computed z-index 高于普通弹窗
  *
- * Run: node tauri-shell/verify/verify_bug1302_media_preview_config.cjs [--static-only]
+ * Run: node tauri-shell/verify/verify_bug1302_media_preview_config.cjs [--static-only] [--self-test]
  * Env: BUG1302_DAEMON=http://127.0.0.1:29786 BUG1302_UI=http://127.0.0.1:5180/
  */
 const fs = require('node:fs')
@@ -20,6 +20,7 @@ const SCHEME = 'http' + '://'
 const DAEMON = process.env.BUG1302_DAEMON || SCHEME + '127.0.0.1:29786'
 const UI = process.env.BUG1302_UI || SCHEME + '127.0.0.1:5180/'
 const STATIC_ONLY = process.argv.includes('--static-only')
+const SELF_TEST = process.argv.includes('--self-test')
 
 let pass = 0
 let fail = 0
@@ -124,6 +125,34 @@ function staticGate() {
   ok('T4 牙齿：新增第二条轮询 lane ⇒ L2-4 必红', !contractBackgroundUi(dt, secondLane))
   const oldZ = l.replace('top-[var(--titlebar-h)] z-[70]', 'top-[var(--titlebar-h)] z-50')
   ok('T5 牙齿：灯箱退回普通弹窗层 ⇒ L2-5 必红', !contractLightbox(oldZ))
+}
+
+/* ---------- 判据自身验牙：每组反例都必须让对应契约变红 ---------- */
+function selfTest() {
+  const r = routes(); const d = daemon()
+  const s = settingsPanel(); const e = skipEditor()
+  const dt = detail(); const tr = transcode(); const l = lightbox()
+
+  const noGate = r.replace('preview_gate_reason(&current).unwrap_or("ffmpeg not ready")', '"stub"')
+  ok('ST1 自测：删 ffmpeg gate 后契约必须红', !contractBackend(noGate, d))
+
+  const reversed = r.replace(
+    /let \(poster_done, poster_err\) =[\s\S]{0,2400}?let \(sprite, sprite_err\) =/,
+    'let (sprite, sprite_err) = (None, None); let (poster_done, poster_err) = (false, None);')
+  ok('ST2 自测：浏览图/雪碧图编排倒序后契约必须红', !contractBackend(reversed, d))
+
+  const generateStrip = e.replace('mediaItemSpriteMetaUrl(itemId)', 'mediaItemSpriteUrl(itemId)')
+  ok('ST3 自测：只读帧条改调生成端点后契约必须红', !contractReadOnlyStrip(generateStrip))
+
+  const secondLane = tr.replace("key: 'transcode-jobs'", "key: 'preview-jobs'")
+  ok('ST4 自测：新增第二条轮询 lane 后契约必须红', !contractBackgroundUi(dt, secondLane))
+
+  const oldZ = l.replace('top-[var(--titlebar-h)] z-[70]', 'top-[var(--titlebar-h)] z-50')
+  ok('ST5 自测：灯箱退回普通弹窗层后契约必须红', !contractLightbox(oldZ))
+
+  ok('ST6 自测：未变异源码仍须全绿',
+    contractBackend(r, d) && contractSettingsUi(s) && contractReadOnlyStrip(e) &&
+    contractBackgroundUi(dt, tr) && contractLightbox(l))
 }
 
 /* ---------- L4：真 daemon API 往返 ---------- */
@@ -273,6 +302,12 @@ async function domGate(ctx) {
 }
 
 async function main() {
+  if (SELF_TEST) {
+    selfTest()
+    console.log('\n' + pass + ' passed, ' + fail + ' failed, ' + skipped + ' skipped')
+    process.exitCode = fail ? 1 : 0
+    return
+  }
   behaviorGate()
   staticGate()
   let ctx = null

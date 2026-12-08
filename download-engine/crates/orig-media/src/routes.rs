@@ -7463,7 +7463,8 @@ fn sprite_poster_marker(dir: &std::path::Path, key: &str, rev: &str) -> std::pat
     dir.join(format!("{key}.{rev}.poster.done"))
 }
 
-/// 浏览图取雪碧图中间帧：与换图候选 `SpriteThumb` 的 `floor(count/2)` 同口径。
+/// BUG-1303 后不再参与落库；只为存量测试保留同口径对照。
+#[cfg(test)]
 fn sprite_poster_tile_index(count: u32) -> u32 {
     count / 2
 }
@@ -7493,84 +7494,6 @@ fn encode_poster_jpeg(tile: &image::RgbaImage, quality: u8) -> Result<Vec<u8>, S
         .encode(&rgb, w, h, image::ColorType::Rgb8.into())
         .map_err(|e| format!("encode browse poster: {e}"))?;
     Ok(out)
-}
-
-/// BUG-1201 M5：生成完成的**存储层唯一出口**。
-///
-/// 浏览图只从已经落盘的雪碧图裁中间帧（与换图候选 `SpriteThumb` 同格），不 spawn
-/// ffmpeg；JPEG 字节写 `media_item.poster`，再落完成标记。缓存命中但缺标记时也会补写，
-/// 避免「只生成了雪碧图、浏览图没有」的半产物状态。
-async fn persist_browse_poster(
-    st: &AppState,
-    id: i64,
-    manifest: &SpriteManifest,
-) -> Result<Option<String>, String> {
-    let item = st
-        .store
-        .get_media_item(id)
-        .await
-        .map_err(|e| e.to_string())?
-        .ok_or_else(|| "media item not found".to_string())?;
-    let dir = sprite_dir(st).await;
-    let key = proxy_content_key(item.content_hash.as_deref(), id);
-    let settings = read_media_preview_settings(st).await;
-    let rev = sprite_rev_of(&settings);
-    let (jpg, _) = sprite_files(&dir, &key, &rev);
-    let marker = sprite_poster_marker(&dir, &key, &rev);
-
-    if tokio::fs::metadata(&marker).await.is_ok() {
-        if let Some(poster) = item.poster.clone().filter(|p| !p.trim().is_empty()) {
-            return Ok(Some(poster));
-        }
-    }
-
-    let bytes = tokio::fs::read(&jpg)
-        .await
-        .map_err(|e| format!("read sprite for poster: {e}"))?;
-    let (cols, count, tw, th) = (manifest.cols, manifest.count, manifest.tile_w, manifest.tile_h);
-    let poster_quality = settings.poster_quality;
-    let encoded = tokio::task::spawn_blocking(move || -> Result<Vec<u8>, String> {
-        let img = image::load_from_memory(&bytes)
-            .map_err(|e| format!("decode sprite for poster: {e}"))?;
-        let idx = sprite_poster_tile_index(count);
-        let x0 = (idx % cols) * tw;
-        let y0 = (idx / cols) * th;
-        let x = x0.min(img.width().saturating_sub(1));
-        let y = y0.min(img.height().saturating_sub(1));
-        let w = tw.min(img.width() - x);
-        let h = th.min(img.height() - y);
-        if w == 0 || h == 0 {
-            return Err("sprite tile has zero size".to_string());
-        }
-        let tile = image::imageops::crop_imm(&img, x, y, w, h).to_image();
-        // BUG-1205：唯一编码出口。crop_imm(...).to_image() 是 Rgba8，
-        // 直接 write_to(Jpeg) 会被 JPEG 编码器拒绝（用户实报 Rgba8）。
-        encode_poster_jpeg(&tile, poster_quality)
-    })
-    .await
-    .map_err(|e| format!("poster task failed: {e}"))??;
-
-    let poster = format!(
-        "data:image/jpeg;base64,{}",
-        base64::Engine::encode(&base64::engine::general_purpose::STANDARD, &encoded)
-    );
-    let patch = crate::media::ItemPatch {
-        poster: Some(Some(poster.clone())),
-        ..Default::default()
-    };
-    let updated = st
-        .store
-        .update_media_item(id, &patch)
-        .await
-        .map_err(|e| format!("persist browse poster: {e}"))?;
-    if !updated {
-        return Err("persist browse poster: media item not found".to_string());
-    }
-    tokio::fs::write(&marker, format!("{key}\n{}", now_epoch_secs()))
-        .await
-        .map_err(|e| format!("write poster marker: {e}"))?;
-    emit_media_changed(st, json!({"type": "preview-poster", "itemId": id}));
-    Ok(Some(poster))
 }
 
 /// BUG-1206：雪碧图（换图用）的**磁盘事实**，与浏览图状态互不遮蔽。
@@ -7682,8 +7605,7 @@ async fn probe_preview_tile_dims(
         .unwrap_or((settings.tile_long, (settings.tile_long / 2).max(2)))
 }
 
-/// 浏览图落库唯一出口（单帧路径）。雪碧图命中路径仍走 `persist_browse_poster()`；
-/// 两条路径写同一 marker、同一 `media_item.poster`，后续读取无法区分来源。
+/// 浏览图落库唯一出口（BUG-1303）：只由单帧直出写入；雪碧图阶段永不写 `media_item.poster`。
 async fn persist_preview_poster(
     st: &AppState,
     id: i64,
@@ -7823,8 +7745,8 @@ async fn ensure_browse_poster_first(
     Ok(true)
 }
 
-/// M4 唯一编排真源：先浏览图，再走既有 `ensure_sprite_manifest()` 生成时间轴。
-/// 第一段失败不吞第二段（旧路径仍能从雪碧图补 poster）；两段都失败时按磁盘事实返回。
+/// M4/M6 唯一编排真源：先单帧浏览图，再走既有 `ensure_sprite_manifest()` 生成时间轴。
+/// 第一段失败不吞第二段，但第二段永远不回写浏览图；两段都失败时按磁盘事实返回。
 pub async fn ensure_preview_artifacts(
     st: &AppState,
     id: i64,
@@ -7897,12 +7819,11 @@ pub async fn ensure_sprite_manifest(
     // BUG-784/1301/1302：产物带版本后缀，内容键或质量配置变化即失效旧产物。
     let (jpg, json) = sprite_files(&dir, &key, &rev);
 
-    // 已生成：先补齐浏览图存储再回（文件坏了由 404/读失败暴露，不静默重造）。
-    // BUG-1201 M5：旧版本只落雪碧图，缓存命中时也必须把 poster 补上。
+    // 已生成：只返回换图清单（BUG-1303）。浏览图由编排第一阶段单帧直出补齐，
+    // 这里不读雪碧图、不写 media_item.poster；文件坏了由 404/读失败暴露。
     if let Ok(text) = tokio::fs::read_to_string(&json).await {
         if let Ok(m) = serde_json::from_str::<SpriteManifest>(&text) {
             if tokio::fs::metadata(&jpg).await.is_ok() {
-                persist_browse_poster(st, id, &m).await?;
                 return Ok(Some(m));
             }
         }
@@ -7914,11 +7835,10 @@ pub async fn ensure_sprite_manifest(
         map.entry(id).or_default().clone()
     };
     let _guard = lock.lock().await;
-    // 双检（等锁期间别人可能已生成）；同样补齐浏览图存储。
+    // 双检（等锁期间别人可能已生成）；仍只返回换图清单，不回写浏览图。
     if let Ok(text) = tokio::fs::read_to_string(&json).await {
         if let Ok(m) = serde_json::from_str::<SpriteManifest>(&text) {
             if tokio::fs::metadata(&jpg).await.is_ok() {
-                persist_browse_poster(st, id, &m).await?;
                 return Ok(Some(m));
             }
         }
@@ -8055,8 +7975,7 @@ pub async fn ensure_sprite_manifest(
     tokio::fs::write(&json, serde_json::to_string(&manifest).unwrap_or_default())
         .await
         .map_err(|e| format!("write sprite manifest: {e}"))?;
-    // BUG-1201 M5：ffmpeg 结束后才算「生成完成」——浏览图必须同时落库。
-    persist_browse_poster(st, id, &manifest).await?;
+    // BUG-1303：雪碧图生成完成只代表换图产物可用；浏览图由编排第一段负责。
     Ok(Some(manifest))
 }
 
@@ -16156,28 +16075,6 @@ mod tests {
         // 足以区分「合成白底」与旧 `to_rgb8()` 直接丢弃 alpha 的 [200,100,50]。
         assert!(transparent.iter().all(|&v| v >= 240),
             "alpha=0 must flatten toward white: opaque={opaque:?} transparent={transparent:?}");
-    }
-
-    /// BUG-1205：调用点必须走唯一编码出口。静态门让「helper 修了、调用点没换」不可表达。
-    #[test]
-    fn persist_browse_poster_uses_unique_jpeg_encoder_bug1205() {
-        let src = include_str!("routes.rs");
-        let start = src
-            .find("async fn persist_browse_poster")
-            .expect("persist_browse_poster must exist");
-        let end = src[start..]
-            .find("/// 纯读产物判据")
-            .map(|p| start + p)
-            .expect("function boundary must exist");
-        let body = &src[start..end];
-        assert!(
-            body.contains("encode_poster_jpeg(&tile, poster_quality)"),
-            "poster encoding must use the unique Rgba8 -> RGB8 encoder"
-        );
-        assert!(
-            !body.contains("tile.write_to"),
-            "direct Rgba8 write_to(Jpeg) is the reported failure"
-        );
     }
 
     /// BUG-1201：失败分型不能折叠成「生成失败」，原文要原样带回去给用户。

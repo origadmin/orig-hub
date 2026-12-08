@@ -7,7 +7,7 @@ decided-by: 用户（2026-11-27「首先是功能位置,我定位是在媒体库
 decided-at: 2026-11-27
 landed-in: tauri-shell/src/components/media/SeriesDetail.tsx,tauri-shell/src/components/media/Lightbox.tsx,tauri-shell/src/components/media/SkipSegmentEditor.tsx,tauri-shell/src/components/SettingsPanel.tsx,tauri-shell/src/api/media.ts,download-engine/crates/orig-media/src/routes.rs,download-engine/crates/orig-media/Cargo.toml,download-engine/crates/orig-daemon/src/routes.rs
 superseded-by: —
-scope: 媒体库详情「生成浏览图」：从视频显式生成并落库雪碧图（换图）与浏览图 poster（浏览），帧格可浏览并作为换图候选；质量配置、时间轴浏览、浏览图优先与后台任务由 BUG-1302 扩展
+scope: 媒体库详情「生成浏览图」：从视频显式生成并落库雪碧图（换图）与浏览图 poster（浏览），帧格可浏览并作为换图候选；质量配置、时间轴浏览、浏览图优先与后台任务由 BUG-1302 扩展；浏览图单帧直出唯一路径与清晰度一致性由 BUG-1303 锁定
 enforced-by: 改预览帧生成入口、质量配置、时间轴浏览、后台任务、批量端点、换图候选抽帧或 SpriteThumb 前先对齐本文件 §4–§7
 ref: docs/standards/module-spec.md；docs/design/specs/feature-playback.md §6.1 / §6.4；docs/design/specs/feature-transcode-budget.md §4 / §6；docs/standards/ui-entries.md；git-bug BUG-1201
 ---
@@ -34,13 +34,13 @@ ref: docs/standards/module-spec.md；docs/design/specs/feature-playback.md §6.1
   4. 把「换图器打开时几百个 `/sprite` 同时触发生成」的隐式风暴，收敛为**用户先显式生成、换图器纯读缓存**的两段式节奏；面板再次打开也从纯读状态端点回填，不再清零。
 - **不做什么**：
   - 不在播放器内触发；播放会话存活期 ffmpeg 恒 0（`feature-playback.md §6.1` / BUG-1044 A）不退让。
-  - 不新增第二套 ffmpeg 拼图逻辑；唯一生成真源是 `orig-media/routes.rs::ensure_sprite_manifest()`（`feature-transcode-budget.md §4`）。
+  - 不新增第二套 ffmpeg 拼图逻辑；时间轴雪碧图真源是 `orig-media/routes.rs::ensure_sprite_manifest()`，浏览图单帧真源是同一编排内的 `ensure_browse_poster_first()`（`feature-transcode-budget.md §4`）。
   - 不把视频本体塞进 `<img>` 当缩略图（黑框），不把抽帧结果直接写进 `media_episode_image`（那是「挂图」语义，不是可再生产物）。
   - 浏览图写 `media_item.poster`（机器可再生产物），不写 `media_series.poster` / `media_episode_image`（用户挂图语义）。
   - 不改投递形态、不改 `/raw` 直投默认、不改换图器 C2 候选层序。
 - **单一真源**：
-  - 生成：`ensure_sprite_manifest()`（`routes.rs:7141`）；批量端点只逐条调用它。
-  - 生成完成存储：`persist_browse_poster()` 只从已落盘的雪碧图裁剪，不 spawn ffmpeg；写 `media_item.poster` 与 `{content_key}.v4.poster.done` 完成标记（BUG-1301：`v3` 属于 160px 低清产物，rev 升级让旧缓存自动失效）。
+  - 编排：`ensure_preview_artifacts()` 是唯一入口，先单帧浏览图、后时间轴雪碧图；批量端点与后台作业只调它。
+  - 生成完成存储：浏览图由 `ensure_browse_poster_first()` 直接 ffmpeg 取单帧、经 `encode_poster_jpeg(posterQuality)` 一次编码写 `media_item.poster` 与 `{content_key}.<rev>.poster.done` 完成标记；`ensure_sprite_manifest()` 只写换图用 jpg/json，**绝不写浏览图**（BUG-1303）。
   - 产物命名：`sprite_files()` + `SPRITE_REV`（`routes.rs:7131-7138`）。
   - 失败退避：`SPRITE_FAIL_SUFFIX` / `SPRITE_BACKOFF_SECS` / `SPRITE_MAX_AUTO_ATTEMPTS`（`routes.rs:7950-7957`）。
   - 前端抽帧候选渲染：换图器 `SpriteThumb`（`SeriesDetail.tsx:246-339`），只读 `/sprite/meta` + `/sprite.jpg`，`data-ready=0` 不可点。
@@ -97,9 +97,9 @@ ref: docs/standards/module-spec.md；docs/design/specs/feature-playback.md §6.1
   | `has_poster` | `bool` | 卡片用浏览图是否已落库 | 与本次 `status` 成败独立 |
 
 - **实现约束**：
-  - 逐条串行调用 `ensure_sprite_manifest(&st, id).await`；`Ok(Some(_)) → ready`，`Ok(None) → not_applicable`，`Err(e) → classify_sprite_error(e)`；**返回前统一回读两种产物事实**（M8）：雪碧图在盘 ⇒ `has_sprite=true`，浏览图落库 ⇒ `poster`/`has_poster` 非空。
-  - `ensure_sprite_manifest()` 命中已有 json+jpg 或新生成完成后，都必须调用 `persist_browse_poster()`：从雪碧图中间帧裁剪并写 `media_item.poster` + 完成标记；缺标记时缓存命中也要补写，不 spawn ffmpeg。
-  - **M7 JPEG 色彩类型契约**：源雪碧图可能是带 alpha 的 PNG，`load_from_memory()` 得到 `Rgba8`；JPEG 编码器不接受 alpha，禁止把 `crop_imm().to_image()` 直接 `write_to(Jpeg)`。必须先经唯一出口 `encode_poster_jpeg()`：把 tile 按 alpha **合成到白底**再转 `Rgb8` 后编码。禁止 `to_rgb8()` 直接丢弃 alpha（透明像素会变黑，浏览图失真）。BUG-1301 追加：该出口用显式 JPEG 质量 88（不再依赖编码器默认 75），`/sprite/frame/N` 与浏览图共用同一出口。
+  - 逐条串行调用 `ensure_preview_artifacts(&st, id).await`；`Ok` 后按 M8 回读两种产物事实：雪碧图在盘 ⇒ `has_sprite=true`，浏览图落库 ⇒ `poster`/`has_poster` 非空；`Err(e) → classify_sprite_error(e)`。
+  - `ensure_sprite_manifest()` 命中已有 json+jpg 或新生成完成后只返回换图清单；**不再写 `media_item.poster`、不再裁剪雪碧图、不再补 poster 标记**（BUG-1303）。浏览图缺失时由 `ensure_browse_poster_first()` 单帧直出补齐。
+  - **M7 JPEG 色彩类型契约**：`encode_poster_jpeg()` 是 JPEG 唯一出口，把 `Rgba8` 按 alpha **合成到白底**再转 `Rgb8` 编码；禁止 `to_rgb8()` 丢弃 alpha。`crop_imm().to_image()` 不得直接 `write_to(Jpeg)`。BUG-1301 追加：出口用显式 JPEG 质量 88（不再依赖编码器默认 75），`/sprite/frame/N` 与浏览图共用同一出口。BUG-1303 追加：质量来自 `posterQuality` 配置，不来自雪碧图 mjpeg 压缩结果。
   - 批量全局互斥（`SPRITE_BATCH_LOCK`），同键并发仍由 `SPRITE_LOCKS` 单飞兜底；同一内容键已有 json+jpg ⇒ `ensure_sprite_manifest` 直接返回缓存，**不重复 spawn**。
   - 仍过 `transcode_slots().acquire()`（在 `ensure_sprite_manifest` 内部，不另开闸门）；生成结束 permit 由 RAII 释放，ffmpeg 回 0。
 - **失败语义**：端点自身 500 只表示整体处理失败；单条失败一律通过 `results[].status/reason` 如实返回，**不折叠成整体失败**。浏览图落库失败但雪碧图已在盘 ⇒ `sprite_only` + 原文原因；雪碧图不在盘才是 `failed`，原因原文保留。两种情况下已存产物都必须按事实显示。
@@ -181,7 +181,7 @@ ref: docs/standards/module-spec.md；docs/design/specs/feature-playback.md §6.1
 
 - **唯一编排真源**：`ensure_preview_artifacts(st, id)`；批量端点与后台作业都必须调用它，禁止各自拼 ffmpeg。
 - **阶段 1 · 浏览图**：先按时间轴取目标帧（`floor(count/2) * interval`，无 manifest 时按 `duration` 推导 interval），用配置中的 `posterQuality` 直接写 `media_item.poster` 与版本化完成标记；已存在合法浏览图时跳过，不重复 spawn。
-- **阶段 2 · 雪碧图**：再调用 `ensure_sprite_manifest()` 生成整段时间轴雪碧图；其内部缓存命中不得覆盖阶段 1 已落库浏览图（标记存在即保留）。
+- **阶段 2 · 雪碧图**：再调用 `ensure_sprite_manifest()` 生成整段时间轴雪碧图；该阶段无论缓存命中还是新生成都**不得写 `media_item.poster`**，也不得裁剪雪碧图补浏览图。阶段 1 的浏览图是唯一来源。
 - **闸门**：两段都过 `transcode_slots()`，同 item 仍由 `SPRITE_LOCKS` 单飞；播放会话期 ffmpeg 恒 0 不退让。
 - **失败语义**：浏览图失败但雪碧图成功 ⇒ `sprite_only` + 原文原因；雪碧图失败但浏览图已落库 ⇒ `poster_only` + 原文原因；两者都无 ⇒ `failed`。产物事实始终优先于本次成败。
 
@@ -197,6 +197,15 @@ ref: docs/standards/module-spec.md；docs/design/specs/feature-playback.md §6.1
 - `DialogShell` 普通弹窗仍 `z-50`；`Lightbox` 改 `z-[70]`，锚内容框 `top-[var(--titlebar-h)]` 不变。
 - 灯箱是当前最上层查看态：从生成面板点浏览图必须直接可见可点，不允许被生成面板遮住。判据读 computed `zIndex` 与命中顺序，不只数节点存在。
 
+### 4.15 浏览图清晰度一致性（BUG-1303）
+
+- 用户报障：同一视频、同样参数，生成的图有的清晰有的模糊。根因是两条并行落库路径：单帧直出只编码一次；`ensure_sprite_manifest()` 从已 JPEG 压缩的雪碧图裁片再编码一次，二次有损叠加导致同一参数产物不同。
+- **唯一浏览图来源**：`ensure_preview_artifacts()` 阶段 1 的 `ensure_browse_poster_first()`（ffmpeg 单帧 → `encode_poster_jpeg(posterQuality)` → `media_item.poster`）。
+- **雪碧图纯换图**：`ensure_sprite_manifest()` 只生成 jpg/json 清单，缓存命中与新生成都不写 `media_item.poster`；`/sprite`、`/sprite.jpg`、`/sprite/meta`、`/sprite/frame/N` 都是换图/浏览用途，不得改变浏览图像素。
+- **同参一致**：同一 `contentHash` + 同一 `sprite_rev_of(settings)` 下，浏览图只由单帧解码后一次 JPEG 编码得到；不得把 mjpeg `spriteQuality` 的压缩损失带进浏览图。
+- **旧产物**：已落库的二次编码浏览图不自动重写；用户对该条目重新生成后按新契约落单帧图（版本键不变但生成路径已变，必须可经显式生成刷新）。
+- **判据**：`verify_bug1303_preview_clarity_consistency.cjs` L2/L3 锁路径；L4 真 daemon 把当前版本雪碧图临时污染成红色 JPEG 并删 poster marker，命中 `/sprite` 后 `media_item.poster` 字节必须不变，finally 还原 jpg/marker/poster。
+
 ---
 
 ## 5. 更新频率与刷新模型
@@ -205,7 +214,7 @@ ref: docs/standards/module-spec.md；docs/design/specs/feature-playback.md §6.1
 - **节奏**：「生成全部」= 前端按剧集顺序**逐条** POST（每次 `item_ids` 仅 1 个 id），每条返回立刻回填该行并推进进度；点 `关闭 / 取消`、标题 ✕ 或 Esc 即 `AbortController.abort()`，停止提交后续条目。已在跑的单条不回滚，已落盘产物保留。
 - **后台模式**：面板「后台生成」提交 `POST /api/media/preview/jobs` 后即关闭面板；逐条进度在转码插件页「媒体图片」任务行呈现，取消走任务行，不再复用面板的 `AbortController`。
 - **门控条件**：入口只在媒体库详情（`SeriesDetail`）渲染；播放器打开期间不渲染此入口；生成中面板**仍可关闭**，关闭即取消；已提交请求的响应按 abort 语义丢弃，不写回已关闭面板。
-- **同源纪律**：批量生成仍只走 `ensure_sprite_manifest()` 一份真源；浏览图只从该真源产出的雪碧图裁剪，不新增第二条 ffmpeg 拼图、不新增第二份产物命名。
+- **同源纪律**：批量生成与后台作业都只走 `ensure_preview_artifacts()`；其中浏览图由单帧直出、雪碧图由 `ensure_sprite_manifest()` 生成，二者共用同一编排与版本键，不新增第二条 ffmpeg 拼图、不新增第二份产物命名。雪碧图命中不回写浏览图。
 - **性能判据**：同内容键重复点击 ⇒ 服务端读缓存、ffmpeg 进程数 0；再次打开面板 ⇒ 纯读状态端点回填，ffmpeg 进程数 0；换图器首开时每个视频最多 1 次 `/sprite/meta` 请求（`SpriteThumb` 的 `cbRef` + `AbortController` 防线保持，BUG-1057），不得出现「请求 → onReady → 父重渲染 → 再请求」循环。
 - **请求上界**：面板打开 1 次状态 GET + 每条视频 1 次 POST（取消后不再增加）；换图器「其他图片」层元数据 1 次 `cover-candidates`，分批 `PICK_RENDER_BATCH = 40` 渲染。
 
@@ -237,7 +246,7 @@ ref: docs/standards/module-spec.md；docs/design/specs/feature-playback.md §6.1
 
 1. 播放会话内存活期 ffmpeg 恒 0；入口不在播放器内，且打开播放器时不渲染（BUG-1044 A）。
 2. 显式生成期仍走 `transcode_slots()` 单闸门，上界沿用 BUG-997 / BUG-1044（≤2）；生成结束立即回 0。
-3. 唯一生成真源 `ensure_sprite_manifest()`；新增第二套 ffmpeg 拼图代码 ⇒ FAIL。
+3. 时间轴雪碧图唯一真源 `ensure_sprite_manifest()`；浏览图唯一真源 `ensure_browse_poster_first()`；二者统一由 `ensure_preview_artifacts()` 编排，新增第二套 ffmpeg 拼图代码 ⇒ FAIL。
 4. 同内容键已有产物时重复点击不得 spawn ffmpeg；内容键变化（换源 / 重缓存）必须能重新生成。
 5. `ready` 必须同时满足「雪碧图在盘 + 浏览图落库」；只产雪碧图 ⇒ 状态必须 `sprite_only`，且雪碧图仍可见可选，**不得**退化成 `missing`/整行隐藏（BUG-1206）。
 6. 纯读状态端点 / `/sprite/meta` / 换图器候选不得调用 `ensure_sprite_manifest()`、不得 spawn ffmpeg、不得写 DB。
@@ -250,6 +259,7 @@ ref: docs/standards/module-spec.md；docs/design/specs/feature-playback.md §6.1
 13. 播放区间帧条只读 `/sprite/meta` + `/sprite.jpg`，调用 `/sprite`（会生成）即 FAIL。
 14. 浏览图优先与雪碧图后台都必须由 `ensure_preview_artifacts()` 编排；另起第二套独立 ffmpeg 拼图即 FAIL。
 15. 后台任务列表不得常驻底栏；底栏逐进程刷 ffmpeg 明细即 FAIL。
+16. `ensure_sprite_manifest()` 在缓存命中或新生成后写 `media_item.poster`（含从雪碧图裁片二次编码）即 FAIL；命中 `/sprite`、`/sprite.jpg`、`/sprite/meta`、`/sprite/frame/N` 后浏览图像素变化即 FAIL（BUG-1303）。
 
 ---
 
@@ -367,3 +377,4 @@ M5 裁定后的收敛（2026-11-30）：三项不再当作独立 UI 补丁，而
 | `M14` | 2026-12-02 六条复报（红框错误筛选 / 换图逻辑 / 浏览图大小再发 / 次工具栏 px / TG 点击卡死 / TG 只看缺失） | **① 红框错误筛选**：文件域「全部水印判定」是恒空壳 —— 真栈 2210 条 `media_item` 仅 3 条非零判定（全 =2），且全在 `.blobs/<hash>`，而 `/api/files` 跳过一切 `.` 开头目录 ⇒ 文件域 `verdictOf()` 恒 0 ⇒「未标注」≡「全部」、「原厂·优质」恒 0 行、「脏水印」恒 0 行（全库 0 条）。按域界限 + 存在≠可用 + BUG-467 三条同向裁定：**撤销文件域次工具栏整行**，水印判定唯一落点回到网格分类视图（服务端过滤真收敛）；并移除文件域行集的 `watermarkVerdict` 过滤，杜绝「网格选了判定→切文件域整页 0 行」的跨视图污染。**② 换图受体**：逐帧入口只对 `pickTarget==='episode'` 开放 + onClick 受体守卫（`media_series` 无 `cover_frame_index`，cover 目标没有帧号可写）。**③ 浏览图大小**：两类图外框统一 `h-24 w-24` 固定槽 + 内图 `object-contain`（M11 的 P1 落地）。**④ 次工具栏 px**：三个下拉去掉 `h-7 text-[11px]` 覆写，回到 `NativeSelect` 默认 `h-8` + `text-xs`(12px) —— 11px 不在 `style.md` §3 的 13/12/10 三档里，h-7 与工具栏 h-8 同屏不齐。**⑤ TG 点击卡死**：频道/分组/监控三个 state 用模块级 last-known 初始化，数据 effect 去掉 `alive` 门槛（旧链路 health→3 页串行 fetchDialogs，538 频道期间纯空白）。**⑥ TG 只看缺失**：加 `onlyMissing` 开关，显示口径收敛到与 `ingest()` 同一个 `!m.downloaded` 判据 | 本文件 §3 / §9；`MediaLibraryPanel.tsx`；`SeriesDetail.tsx`；`TgPanel.tsx`；`TgFilterPanel.tsx`；判据 `verify_media_filter_surface.cjs` / `verify_poster_pick_target.cjs` / `verify_preview_frame_slots.cjs` / `verify_tg_panel_first_paint.cjs` / `verify_tg_filter_only_missing.cjs` |
 | `M15` | 2026-12-08「选帧的浏览图显示有问题,被不正常截取了. 生成图的清晰度也有问题,需要稍微再清晰点,现在打开就是马赛克.」 | 两项根因分离：① 选帧格按原生像素定位背景、显示槽却是弹性的 ⇒ 单格被切；统一改百分比背景映射（分母 `cols`，因为 ffmpeg 恒 10×10），两处消费点共用同一 helper。② 单格长边 160 + mjpeg `-q:v 7` + 默认 JPEG 75 ⇒ 放大即马赛克；长边提到 384、`-q:v 4`、JPEG 88，并升 `SPRITE_REV v4` 让旧低清缓存失效。守 BUG-1201 M5「唯一 ffmpeg 真源」不变 | 本文件 §4.1 / §4.10；`docs/design/decisions/sprite-frame-clarity-2026-12-08.md`；`download-engine/crates/orig-media/src/routes.rs`；`tauri-shell/src/lib/spriteFrame.ts` / `components/media/SeriesDetail.tsx`；git-bug BUG-1301 `5100ecd` |
 | `M16` | 2026-12-08 16:28「点击图片显示的浏览图在弹窗后面出现…清晰度还是不够…配置里面添加媒体库相关设置…设置播放区间的时候如果有雪碧图是不是可以浏览了…浏览图先生成,雪碧图作为后台任务…图片生成转码放在后台任务列表里面」 | BUG-1301 NG 退回；新开 BUG-1302。五项裁定：灯箱升到 `z-[70]`；四项媒体库质量配置受 ffmpeg gate 并参与产物版本键；区间编辑只读雪碧图帧条；`ensure_preview_artifacts()` 先浏览图后雪碧图；后台作业进任务列表，底栏不逐 ffmpeg 常驻 | 本文件 §4.11–§4.14 / §5 / §6 / §7；`decisions/media-preview-quality-and-background-jobs-2026-12-08.md`；`specs/feature-play-interval-toggle.md §8`；`specs/shell-statusbar.md §8`；git-bug BUG-1302 |
+| `M17` | 2026-12-08 17:33「生成的图为什么有点清晰有的模糊? 一个视频,一样的参数,理应一样啊」 | 新开 BUG-1303。根因是同一条视频有两条浏览图落库路径（单帧直出一次编码 vs 雪碧图裁片二次编码）。裁定浏览图只归单帧直出；`ensure_sprite_manifest()` 与全部 sprite 读端点只服务换图，绝不写 `media_item.poster`。判据先用污染雪碧图的行为证红，再改代码 | 本文件 §1 / §4.1 / §4.12 / §4.15 / §5 / §6.2；`verify_bug1303_preview_clarity_consistency.cjs`；git-bug BUG-1303 `1bc4a10` |

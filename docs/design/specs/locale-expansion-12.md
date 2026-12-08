@@ -8,7 +8,7 @@ decided-at: 2026-12-03
 landed-in: tauri-shell/src/i18n/index.ts；tauri-shell/src/i18n/locales/{ja-JP,ko-KR,zh-TW,de-DE,fr-FR,es-ES,ru-RU,zh-HK,th-TH,vi-VN}.json；scripts/check-i18n-keys.py；scripts/gen_locale_skeleton.py；tauri-shell/verify/verify_bug1239_locale_detection.cjs
 superseded-by: —
 scope: 界面语种包从 2 扩到 12；翻译源=英语（用户「以英语为基础」）；默认语种与缺键回退仍 zh-CN（用户「默认仍中文」）；系统语言精确匹配。不含媒体内容列表按语言切换（读法 B 已排除）
-enforced-by: 新增语种只放 JSON（BUG-236 机制）；check-i18n-keys.py 全语种 key 1:1；detectLanguage 只在已装语种里匹配
+enforced-by: 新增语种只放 JSON（BUG-236 机制）；12 语 key 1:1 是后续统一补足目标；当前修复回合只新增/补齐 zh-CN 与 en-US；detectLanguage 只在已装语种里匹配
 ref: BUG-1239(f61b8fc)；BUG-236(72e3e85, CLOSED)；docs/standards/dev.md §7；AGENTS.md §3/§8
 ---
 
@@ -65,6 +65,18 @@ ref: BUG-1239(f61b8fc)；BUG-236(72e3e85, CLOSED)；docs/standards/dev.md §7；
 - C 反向证伪 2 组：装回 zh 霸道硬编码 / REFERENCE 改回 zh-CN ⇒ 必判红。
 - 常态 + teeth **22/22 PASS**；`check-i18n-keys.py` 12 locales/2105 keys OK；`tsc --noEmit` exit 0。
 
+## 6. 当前补键范围收窄（2026-12-08 用户裁定）
+
+用户原话：
+
+> 多语言不处理,当前只处理中文和英文语种.其他后续统一补足,不浪费时间.
+
+本裁定的范围：
+
+- 12 语种机制、语言包清单、`detectLanguage()` 与 `DEFAULT_LANGUAGE` 均不撤，仍是 BUG-1239 的已落地能力。
+- 当前修复回合新增/修改 UI 文案时，只同步 `zh-CN.json` 与 `en-US.json`；不为其余 10 个语言包逐个补键。
+- 其余 10 个语言包的存量缺键记为后续统一补足债务，不作为当前缺陷修复的阻塞项，也不再为对齐它们反复消耗验证时间。
+
 ## 讨论节点台账
 
 | 节点 | 结论 | 落点 | 原话/时机 |
@@ -74,3 +86,4 @@ ref: BUG-1239(f61b8fc)；BUG-236(72e3e85, CLOSED)；docs/standards/dev.md §7；
 | `M3` | 以英语为基础=只做翻译源，默认仍中文 | REFERENCE=en-US；DEFAULT_LANGUAGE 不变 | 2026-12-03 AskUserQuestion「只做翻译源，默认仍中文」 |
 | `M4` | 读取系统语言显示正确的语言 ⇒ detectLanguage 精确匹配 + 繁简分流 | index.ts::detectLanguage + 判据 B 15 组 | 2026-12-03「读取系统语言显示正确的语言」 |
 | `M5` | 骨架先行：key 全量 + 17 核心词真译 + 其余继承英语，明确中间态 | gen_locale_skeleton.py + 本档 §4 | 本轮实现取舍（2105×10 全量真译不可一次完成） |
+| `M6` | 当前只处理 zh-CN / en-US，其他 10 语后续统一补足，不逐个补键也不阻塞本轮 | 本档 §6 + `.workbuddy-ai/memory/MEMORY.md` | 2026-12-08「多语言不处理,当前只处理中文和英文语种.其他后续统一补足,不浪费时间.」 |

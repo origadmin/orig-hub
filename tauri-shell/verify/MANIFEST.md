@@ -556,6 +556,8 @@
 | verify_bug1285_sticky_filter_section.cjs | shell/tg（BUG-1285 收集规则节头/底栏固定：S1 左栏外层无 `overflow-y-auto`；S2 外层为 flex 列容器；S3 规则节 `border-b` 仍在；S4 `#tg-filter-list-body` 仍是唯一内层滚动体；S5 订阅节 `shrink-0` 恒在底部。牙齿 T1–T2 装回外层滚动/去内层滚动各自必红 exit 1，常态 7/7） | S2 |
 | verify_bug1286_new_hits_sort.cjs | shell/tg（BUG-1286 收集规则进入时按 `newHits>0` 置顶：S1 挂载级 `ruleOrderRef` 快照；S2 快照只建一次；S3 排序键为新消息优先；S4 后续取序只读快照不每轮重排；S5 检索过滤沿用快照顺序；S6 点击已读只清 `newHits` 不重排。牙齿 T1–T3 去排序键/每轮重排/去快照取序各自必红 exit 1，常态 9/9） | S2 |
 | verify_bug1288_auto_numbering.cjs | shell/tg + standards（BUG-1288 自动计算第五模式：纯函数 `resolveAutoRule()` 覆盖 11-25 §4.3 七分支（B1 空季连续、B2 区间展开、B3 撞号追加、B3b 截图 EP10–EP110、B4 混合空槽、B5 全无号已有季、B6 全无号空季、B7 不连续歧义、forceAmbiguous）+ 静态 S1–S7（默认 auto、第五选项、规则名可见、歧义阻断、backend enum 映射、标准 D8 五模式）；牙齿 T1–T5 装回默认追加/删第五选项/隐藏推断/标准四选一/去掉区间短路各自必红 exit 1，常态 21/21） | S2 |
+| verify_bug1302_media_preview_config.cjs | shell/settings + engine/media（BUG-1302 预览图质量配置 / 只读帧条 / 浏览图优先 / 后台任务：L1 cargo 真跑四项配置与时间轴纯函数；L2 静态核配置/任务端点、ffmpeg gate、编排顺序、只读 meta+jpg、唯一轮询 lane、灯箱 `z-[70]`；L3 五组反向证伪（去 gate / 倒序 / 区间调用生成端点 / 第二轮询 lane / 灯箱回退）必红；L4 真 daemon GET/PUT 往返与任务创建/列表/取消；L5 真浏览器 DOM 后台按钮、入队回执、computed z-index。实测 22/22；`--self-test` 六组（五组反向变异 + 未变异正例）全过，`--static-only` 可脱真栈） | S2 |
+| verify_bug1303_preview_clarity_consistency.cjs | engine/media（BUG-1303 同视频同参数清晰度一致：L2 静态核 `ensure_sprite_manifest` 不再写 `media_item.poster`、浏览图唯一走 `ensure_browse_poster_first` 单帧直出、sprite/meta|jpg|frame 纯读；L3 四组装回雪碧图裁片落库/删单帧落库/倒序编排/只读端点触发生成必红；L4 真 daemon 临时污染当前版本雪碧图并删 poster marker 后命中 `/sprite`，断言 `media_item.poster` 字节不变，finally 还原 jpg/marker/poster；`--self-test` 五组不依赖实现状态） | S2 |
 
 ## 随 BUG-866 A 案下线（2026-11-10，不得再作门禁）
 
