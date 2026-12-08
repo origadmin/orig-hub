@@ -43,7 +43,7 @@ enforced-by: AGENTS.md（强制引用）+ 门禁脚本 + 验收探针
 2. UI 结论必须 `tauri-shell/verify/lib/cdp.cjs` 真实截图 + **量化断言**（几何读
    `getBoundingClientRect`，不读 className）；贴边/居中一律**视口相对**，禁止父容器相对。
 3. **判据先行，顺序不可倒置**：先写判据并锁定用户可观察契约（渲染结果/几何量/wire body/落库真源），在**未改动的旧实现**上跑出 `FAIL + exit 1`（证明判据描述的是需求缺口，而非现状复述），才允许改实现代码；改后判据转绿，再做反向突变验牙（装回旧实现必红、还原后复绿且文件指纹逐字节一致）。
-   禁止先写代码后补判据、禁止判据随代码改写而放宽、禁止判据断言实现细节（class 名 / 函数名 / 存在性）。验牙的七步执行步骤见 `docs/rules/automated-fix-executor.md §4`。
+   禁止先写代码后补判据、禁止判据随代码改写而放宽、禁止判据断言实现细节（class 名 / 函数名 / 存在性）。六步主流程、反向突变七步与证据模板的唯一真源是 [`docs/rules/verifier-first.md`](../rules/verifier-first.md)（AI 照做 SOP）。
 4. 夹具纪律：受控样本用完即清，并以「残留=0」断言收尾；禁止在用户数据上做破坏性验证。
 5. 引擎改动走 redeploy 握手：`--stop` → `cargo build --release -p <crate>`（**在
    `download-engine/` 下执行**）→ `sh scripts/sync-sidecars.sh` → `--start`。
