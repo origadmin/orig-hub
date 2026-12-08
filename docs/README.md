@@ -413,6 +413,7 @@
 | `docs/design/decisions/tg-plugin-reference-assessment-2026-12-01.md` | governance | engine+shell | draft | 2026-12-01 | 否 | 无（本轮只做查证 + 评估 + 完整方案，未改产品代码） |
 | `docs/design/decisions/tg-plugin-reference-migration-correction-2026-11-19.md` | governance | engine+shell | decided | 2026-11-19 | 否 | docs/design/decisions/module-restructure-2026-10-13/08-plugin-architecture.md；BUG-1095 |
 | `docs/design/decisions/tg-plugin-reference-migration-plan-2026-11-19.md` | governance | engine+shell | draft | 2026-11-19 | 否 | 待落地：orig-daemon plugins/routes/state、shell TemplateRenderer/PluginPage/api/daemon、orig-tg 适配层 |
+| `docs/design/decisions/tg-pre-download-media-inspection-2026-12-08.md` | tg | engine+shell | draft | 2026-12-08 | 否 | 本档（方案评估，不改产品代码） |
 | `docs/design/decisions/tg-saved-link-deep-ingest-forensics-2026-12-08.md` | tg | engine+shell | decided | 2026-12-08 | 否 | BUG-1269 证据追加 + 方案裁定「一步到位优先，触发明确失败条件才折中」；代码按 Full 方案开工 |
 | `docs/design/decisions/tg-secondary-menu-2026-10-20.md` | tg | shell | draft | 2026-10-20 | 否 | TGM-01 起分批实施（每批一个 BUG 范围内验收，BUG-331 纪律） |
 | `docs/design/decisions/tg-source-jump-2026-10-13.md` | tg | shell | draft | 2026-10-13 | 否 | 无（`TGJ-T01`~`TGJ-T04` 均未开工） |
