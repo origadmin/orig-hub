@@ -34,7 +34,7 @@ ref: AGENTS.md §3；docs/design/INDEX.md；docs/design/specs/feature-tg.md §9�
 | 事实落哪 | `cache_task`（`MEDIA_RUNTIME_TABLES`，随库复制不清零）；完成后写 `media_series` / `media_item` |
 | 下载域哪里看 | 下载面板的**入库分组行**（与普通下载行同域不同组）；底栏只读状态来自 `GET /api/activity` |
 | 媒体库怎么看结果 | 剧集详情「已缓存 N/M」+ 分集字节标志；错误/原因当前**分散**，见 §5（本轮确认的缺口） |
-| 组内容没归位怎么看 | 剧集详情 `series-gap-inline` → 「查看 N 条明细」，逐条给标识 / 缺失态 / 修复方式（§6） |
+| 组内容没归位怎么看 | 不做详情提示；底层补缓存缺口引擎保留在下载域，详情只表达逐集字节态（§6） |
 
 ## 1. 三条入口（不是两条）
 
@@ -124,44 +124,26 @@ flowchart LR
 - **错误可见**：§4.4 的优先级诊断必须可反证。
 - **门禁**：`npx tsc --noEmit`、`scripts/check-docs.py`、`tauri-shell/verify/MANIFEST.md`。
 
-## 6. 组内容缺失标识（BUG-1276 第二轮 NG）
+## 6. 组缺口提示移除记录（BUG-1306）
 
-通知撤掉不等于信息消失。剧集详情 `series-gap-inline` 必须可展开为逐条明细
-（`series-gap-detail` → `series-gap-entry-<messageId>`），每行回答四个问题：
+2026-12-04 的 `ING-2` 曾要求把组缺口降级为详情内联信息行并展开逐条明细。2026-12-08 用户
+复报「从来没看到这个需求……已经没有空间了还放这里」，并在冲突回抛后明确裁定
+**移除并撤档（Remove and retract）**。
 
-| 用户问题 | 字段 | 呈现 |
-|---|---|---|
-| 对应哪个视频 | `ManifestEntry.caption` / `fileName` / `messageId` | 明细行标题（有标题优先） |
-| 哪里缺失 | `state` + `hasBytes` | 无条目 / 已登记未编入 / 已编入但无字节 |
-| 怎么补足 | `state` | 未编入 → 「补缓存归位」走 `recacheSeriesGap`；无字节 → 「补字节」走 `cacheMissingEpisodes` |
-| 怎么修复 | 动作入口 | 组级 `series-recache-gap`；已编入无字节走分集补字节 |
-
-**明细口径铁律（2026-12-04 交付前自查，未交付不新开号）**：`series-gap-detail` 逐条
-**必须列后端下发的 `gapMsgIds`（真缺口序号），与「补缓存缺口」`compute_series_gaps`
-同一判定**——真缺口 = `state !== 'slotted'` 且**不是挂图消息**。挂图
-（`media_episode_image` 对应的 `messageId`）在 manifest 里也是 `registered_unslotted`，
-但它们按 BUG-049 不落盘、是集级设计不是丢失；后端 `derive_gap_msg_ids` 已是唯一真源
-（`compute_series_gaps` 亦复用它），**禁止**前端直接
-`entries.filter(state !== 'slotted')`——那会把「1 视频 + 51 图」的 55 条全列出来，
-与文案「缺 4 条」自相矛盾（用户原始日志正是 60/5/4）。也**禁止**前端用
-`mediaType==='photo'` 猜——挂图判定真源是 `media_episode_image` 关联，不是媒体类型。
-
-**`gap` 与 `gapMsgIds` 的关系（真栈 956 取证，不可混淆）**：`manifest.gap =
-unslotted.saturating_sub(imageCount)` 用**挂图行数**，`gapMsgIds` 用**挂图 messageId
-集合**过滤。挂图属于本组 `cache_task.items` 时（用户 60/5/4 场景）两者相等；当挂图经
-别路挂到本剧、其 messageId 不在本组 entries 里时（真栈 956：`total=7,imageCount=57,
-gap=0,gapMsgIds=7`），`gap` 被 saturating 压到 0、`gapMsgIds` 仍为 7。此时 `gap=0`
-⇒ 内联行不渲染，用户看不到明细，无矛盾。**明细条数 = `gapMsgIds.length`（补缓存同
-源），不硬绑 `gap` 字段**；装回无排挂图过滤必红。
-
-**刻意不做**：把 `season`/`episodeNo` 带进组清单（BUG-493）——组清单是传输域，只回答
-「哪几条要搬字节、搬完没」，槽位是组织域后来的决定；在明细里猜 S1E14 就是重新制造 BUG-493。
+- **撤回**：剧集详情不再渲染组缺口提示、逐条明细与「补录缺失内容」按钮；对应 i18n 文案、
+  `ui-entries.md` / `module-surfaces.md` 登记与旧 `verify_bug1276_gap_detail.cjs` 一并撤除。
+- **保留**：底层 `derive_gap_msg_ids` / `compute_series_gaps` 仍是补缓存真源，供下载/入库
+  修复链路独立调用；本裁定不删除补缓存能力，只撤销详情层的提示与它的专属判据。
+- **判据**：`tauri-shell/verify/verify_bug1306_remove_series_gap.cjs` 静态核撤档完成、反向
+  装回 UI/文案/规格/判据必红，真浏览器 DOM 读详情零缺口标记与零缺口文案。
+- **刻意不做**：不在详情另造旁路摘要、通知或多处并存；「不要这条提示」就是零条提示。
 
 ## 讨论节点台账
 
 | 代号 | 结论 | 落点 | 触发原话或时机 |
 |---|---|---|---|
 | `ING-1` | 入库入口是**三条**，查询筛选走频道单组入库，与频道流共用模板与提交函数 | §1；`feature-tg.md` §9；`TgPanel.tsx` `tgMode='search'` 分支 | 2026-12-04 用户「入库面：两条入口 不对. 还有一条查询筛选->走频道单组入库流程.」 |
-| `ING-2` | 告警撤掉后必须有**内容缺失标识**：哪个视频 / 哪里缺失 / 怎么补足 / 怎么修复 | §6；`SeriesDetail.tsx` `series-gap-detail`；BUG-1276 | 2026-12-04 用户「虽然没有弹窗需求,但是需要内容缺失标识…考虑了没有?」 |
+| `ING-2` | **已撤回（BUG-1306）**：原要求详情内容缺失标识与逐条明细；用户 2026-12-08 裁定移除并撤档，底层补缓存引擎保留 | 本文 §6 移除记录；`verify_bug1306_remove_series_gap.cjs` | 2026-12-04 用户「虽然没有弹窗需求,但是需要内容缺失标识…考虑了没有?」→ 2026-12-08「从来没看到这个需求…没有空间」 |
 | `ING-3` | 面板标准已有但**流程与跨层关联**缺失，本档补端到端链；媒体库错误原因链为确认缺口并给可执行落点 | §2–§4 | 2026-12-04 用户「没有设计,没有方案,没有逻辑,没有任何有效信息」 |
-| `ING-4` | 交付前自查推翻初版明细口径：直接 `filter(state !== 'slotted')` 会把挂图当缺失、条数远大于 `gap`；改为后端下发 `gapMsgIds`（排挂图真源 `series_image_msg_ids`）与 `manifest.gap` 同源 | §6 口径铁律；`media.rs` 后端 `manifest` 下发 + `SeriesDetail.tsx` 过滤 + `verify_bug1276` 判据 | 2026-12-04 交付前自查（后端 `compute_series_gaps` 与前端明细口径漂移） |
+| `ING-4` | 已随 `ING-2` 撤档：原明细口径收敛到后端 `gapMsgIds`；详情明细与专属判据已删，后端 `derive_gap_msg_ids` / `compute_series_gaps` 作为补缓存真源保留 | 本文 §6；`media.rs` / `routes.rs` 后端链路 | 2026-12-04 交付前自查；2026-12-08 BUG-1306 裁定 |
+| `ING-5` | 组缺口提示冲突回抛后用户选择「移除并撤档」：UI、文案、入口登记、旧判据一起撤，禁止旁路摘要或多处并存 | 本文 §6；`verify_bug1306_remove_series_gap.cjs`；BUG-1306 `3c7d3bd` | 2026-12-08 用户选择「Remove and retract」 |

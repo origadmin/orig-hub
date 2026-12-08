@@ -59,7 +59,6 @@ import {
   WATERMARK_VERDICT_DIRTY,
   watermarkVerdictLabelKey,
   getSeries,
-  getSeriesManifest,
   normalizeMediaSeries,
   mediaItemStreamUrl,
   mediaItemUrl,
@@ -67,7 +66,6 @@ import {
   getMediaItem,
   patchSeries,
   probeMediaStream,
-  recacheSeriesGap,
   recacheSeriesMissing,
   resetMediaStream,
   splitMediaSeries,
@@ -75,7 +73,7 @@ import {
 import { loadSeriesCatalog } from '../../lib/seriesCatalog'
 import { getCacheTasksForItems, setCacheTaskPriority } from '../../api/tg'
 import { createTranscodeJob, DEFAULT_TRANSCODE_PARAMS } from '../../api/transcode'
-import type { GroupManifest, TgCacheTask } from '../../types'
+import type { TgCacheTask } from '../../types'
 import { cleanTitle } from '../../lib/titleClean'
 import { cn, formatBytes } from '../../lib/utils'
 import { EpisodePlayStateDot } from './episodePlayState'
@@ -1061,47 +1059,6 @@ export function SeriesDetail(props: {
   )
 
   /**
-   * 组清单（D22-A② / BUG-296）：剧集详情的「缺集灰条」数据源。
-   *
-   * 与 `missingCount`（无字节分集数）**互补而非重复**：后者只数**已存在**的分集，
-   * 前者还能报出「连条目都没有 / 已登记未编入」的缺失序号 —— 那正是 BUG-296 的核心态。
-   * 低频动作（随详情变化拉一次），不进轮询路径。
-   */
-  const [manifest, setManifest] = useState<GroupManifest | null>(null)
-  /**
-   * BUG-1276 第二轮 NG：用户要的不是把告警删掉就完了，而是「对应哪个视频、哪里缺失、
-   * 怎么补足、怎么修复」。所以缺口行必须可展开成**逐条明细**：每条给出内容标识
-   * （caption / 文件名）、缺失态（无条目 / 已登记未编入 / 无字节）与对应修复动作。
-   */
-  const [gapExpanded, setGapExpanded] = useState(false)
-  /**
-   * BUG-1276 / ING-4：明细只列后端 `gapMsgIds`（非 slotted 且非挂图），
-   * 与「补缓存缺口」`compute_series_gaps` 同源。挂图在 manifest 里也是
-   * registered_unslotted，直接 `filter(state !== 'slotted')` 会把「1 视频 + 51 图」
-   * 的 55 条全列成缺失，与文案「缺 4 条」自相矛盾。序号集合是真源；
-   * `manifest.gap`（saturating 减挂图行数）在挂图不属本组 items 时会压到 0，
-   * 那种情况下内联行不渲染，明细也看不到，故不硬绑 gap 字段。
-   */
-  const gapEntries = useMemo(() => {
-    const gapIds = new Set(manifest?.gapMsgIds ?? [])
-    return (manifest?.entries ?? []).filter((e) => gapIds.has(e.messageId))
-  }, [manifest])
-  useEffect(() => {
-    let alive = true
-    setManifest(null)
-    getSeriesManifest(detail.id)
-      .then((m) => {
-        if (alive) setManifest(m)
-      })
-      .catch(() => {
-        if (alive) setManifest(null)
-      })
-    return () => {
-      alive = false
-    }
-  }, [detail.id, detail.episodeCount])
-
-  /**
    * 「优先下载」= 把该集的缓存任务提到队首（当前任务跑完后下一个跑它），**不抢占**、
    * 不弃单（缓存下载无断点续传，抢占会丢弃当前条目已下字节 —— 故不做立即打断）。
    * 再次点击 = 取消优先，回到 FIFO。priority 单一真源（引擎 cache_task.priority）。
@@ -1664,30 +1621,8 @@ export function SeriesDetail(props: {
       .finally(() => setCachingMissing(false))
   }
 
-  /**
-   * 组清单**真缺口**（D22-A② / BUG-296）：`gap` = 未编入数 − 挂图数（先减图片）。
-   *
-   * 与 `missingCount` 的区别见 `manifest` 注释 —— 这里补的是**连条目都没有 /
-   * 已登记未编入**的序号（`missing` + `registered_unslotted`），挂图不算。
-   */
-  const gapCount = manifest?.gap ?? 0
-  const [cachingGap, setCachingGap] = useState(false)
-  /** 一键补缓存真缺口：一次请求（引擎原子端点），挂图已由后端排除。 */
-  const cacheGap = () => {
-    if (cachingGap || gapCount === 0) return
-    setCachingGap(true)
-    recacheSeriesGap(detail.id)
-      .then((r) => {
-        onError(t('media.series.cacheGapQueued', { enqueued: r.enqueued }))
-        // 入队后组清单可能变化（新条目登记），刷新一次。
-        return getSeriesManifest(detail.id).then(setManifest)
-      })
-      .catch((e: unknown) => onError(e instanceof Error ? e.message : String(e)))
-      .finally(() => setCachingGap(false))
-  }
-
-  // BUG-942/1261：两类缺口分别收口到各自通知，禁止「缓存缺失 N 集」与组清单
-  // gapBar 共用一条通知后随 manifest 异步到位互相替换（用户称「乱跳」）。
+  // BUG-942/1261/1306：真·不可播（分集无字节）只走这一条通知；
+  // 组缺口提示已撤档，不再有第二条通知与其互相替换。
   useEffect(() => {
     const store = useStore.getState()
     if (missingCount <= 0) {
@@ -1708,21 +1643,7 @@ export function SeriesDetail(props: {
     })
   }, [missingCount, t])
 
-  /*
-   * BUG-1276 / WM11（2026-12-04 用户第四轮 NG）：**组清单缺口不再弹通知**。
-   *
-   * 用户原话：「组内共 60 条，已编入 5 条，缺 4 条 逻辑有严重问题。主版本完整，
-   * 确实的应该是补充源，弹窗影响观感和流程。且不符合基础逻辑，所有视频可播放且
-   * 完整 → 弹窗告诉你视频有缺失，有问题???」
-   *
-   * `manifest.gap` 的口径是「组内消息 − 已编入 − 挂图」，它回答的是
-   * **「组里还有几条内容没归位」**，不是「这部剧缺几集」。「缺 N 条」这个词把
-   * 未归位的补充源读成了内容缺失，而主版本每集都有字节时这条告警完全是噪音。
-   *
-   * 现在：真·不可播（`missingCount`，分集无字节）继续走通知；组清单缺口降级为
-   * 详情页内的**中性信息行 + 动作**（见 `series-gap-inline`），不进通知中心、
-   * 不打断流程、不与「缓存缺失 N 集」抢同一条通知。
-   */
+  /* BUG-1306：组缺口提示已按用户裁定移除并撤档；真·不可播（分集无字节）仍走上方通知。 */
 
   /**
    * 人工**拆剧**（D22-A⑥ / BUG-292 误并出口）：把选中条目移入新建手工剧集。
@@ -3537,94 +3458,6 @@ export function SeriesDetail(props: {
                   />
                 ) : null}
               </dl>
-              {/* BUG-1276：组清单缺口 = **中性信息**，不是告警。
-                  只在真有未归位内容时出现，措辞明确「不影响已编入的集」，
-                  动作仍是同一个「补缓存缺失」引擎（`recacheSeriesGap`）。 */}
-              {gapCount > 0 ? (
-                <div
-                  data-testid="series-gap-inline"
-                  data-gap={gapCount}
-                  className="flex flex-wrap items-center gap-x-2 gap-y-1 rounded border border-border-subtle bg-surface-2/50 px-2 py-1 text-[11px] leading-relaxed text-muted"
-                >
-                  <span className="min-w-0 flex-1">
-                    {t('media.series.gapInline', {
-                      gap: gapCount,
-                      slotted: manifest?.slotted ?? 0,
-                    })}
-                  </span>
-                  <button
-                    type="button"
-                    data-testid="series-gap-toggle"
-                    aria-expanded={gapExpanded}
-                    onClick={() => setGapExpanded((v) => !v)}
-                    className="h-6 shrink-0 rounded border border-border-subtle px-2 text-[11px] text-fg-mid hover:bg-surface-2"
-                  >
-                    {gapExpanded
-                      ? t('media.series.gapCollapse')
-                      : t('media.series.gapExpand', { n: gapEntries.length })}
-                  </button>
-                  <button
-                    type="button"
-                    data-testid="series-recache-gap"
-                    disabled={cachingGap}
-                    title={t('media.series.cacheGapHint')}
-                    onClick={() => cacheGap()}
-                    className="h-6 shrink-0 rounded border border-border-subtle px-2 text-[11px] text-fg-mid hover:bg-surface-2 disabled:opacity-50"
-                  >
-                    {cachingGap ? t('media.series.caching') : t('media.series.cacheGap')}
-                  </button>
-                </div>
-              ) : null}
-              {/* BUG-1276 第二轮 NG：逐条缺失明细 —— 回答「哪个视频 / 哪里缺失 / 怎么补」。 */}
-              {gapExpanded && gapEntries.length > 0 ? (
-                <div
-                  data-testid="series-gap-detail"
-                  className="rounded border border-border-subtle bg-surface-2/30"
-                >
-                  <p className="border-b border-border-subtle/60 px-2 py-1 text-[10px] leading-relaxed text-muted">
-                    {t('media.series.gapFixHint')}
-                  </p>
-                  {gapEntries.map((e) => {
-                    const label =
-                      e.caption?.trim() ||
-                      e.fileName ||
-                      t('media.series.gapUnknownTitle', { id: e.messageId })
-                    const where =
-                      e.state === 'missing'
-                        ? t('media.series.gapStateMissing')
-                        : e.state === 'registered_unslotted'
-                          ? t('media.series.gapStateUnslotted')
-                          : t('media.series.gapStateNoBytes')
-                    const fix =
-                      e.state === 'slotted'
-                        ? t('media.series.gapFixBytes')
-                        : t('media.series.gapFixRecache')
-                    return (
-                      <div
-                        key={e.messageId}
-                        data-testid={`series-gap-entry-${e.messageId}`}
-                        data-state={e.state}
-                        data-has-bytes={e.hasBytes ? '1' : '0'}
-                        className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 border-b border-border-subtle/40 px-2 py-1 last:border-b-0"
-                      >
-                        <span
-                          className="min-w-0 flex-1 truncate text-[11px] text-fg-mid"
-                          title={label}
-                        >
-                          {label}
-                        </span>
-                        <span className="shrink-0 text-[10px] text-rose-500">{where}</span>
-                        <span className="shrink-0 text-[10px] text-muted">{fix}</span>
-                        {e.msgDate ? (
-                          <span className="shrink-0 text-[10px] tabular-nums text-muted">
-                            {fmtDate(e.msgDate * 1000)}
-                          </span>
-                        ) : null}
-                      </div>
-                    )
-                  })}
-                </div>
-              ) : null}
               {/* 标签（BUG-632 → BUG-635 再判）。
                   BUG-632 曾把标签提到说明之前；用户 2026-10-31 复核第 2 条要求
                   「标签和说明上下互换」⇒ 说明回到上方、标签回到下方，
@@ -3893,8 +3726,8 @@ export function SeriesDetail(props: {
               BUG-269 的双 disclosure 矛盾随之消失，介绍区 `series-desc-toggle` 不受影响）。 */}
           {/* 头部行已并入上方 Tab 行（BUG-593）：「播放全部」在 Tab 行右端，
               「缓存缺失 N 集」并入下方缺口条 —— 这一行不再单独存在。 */}
-          {/* BUG-942：缺口补缓存的两颗操作（补全缺失 / 补缺口）已随缺口通知迁至
-              右下角通知中心（`series-gap` 通知的 action），此处不再内联按钮。 */}
+          {/* BUG-942 / BUG-1306：补缺操作只留在右下角通知中心的分集缺口 action；
+              组缺口提示已撤档，此处不再内联补缺口按钮。 */}
           {/*
             BUG-427（用户第六次报「播放按钮位置拍板错乱」）：行尾是
             `[▶][时长]`，而该列是 `auto` 宽 + 整行右对齐 ⇒

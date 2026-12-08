@@ -337,10 +337,9 @@
 | `docs/design/decisions/TG-FILTER-DOWNLOAD-EVAL.md` | tg | engine+shell | draft | — | 否 | 无 |
 | `docs/design/decisions/TG-GROUP-COVER.md` | tg | engine+shell | draft | — | 否 | 无 |
 | `docs/design/decisions/api-boundary-and-data-consistency-audit-2026-11-20.md` | governance | engine+shell | decided | 2026-11-20 | 否 | 评估档（本轮只读评估，不改代码；修复项分级列入 §5） |
+| `docs/design/decisions/architecture-and-shell-standard-recheck-2026-12-08.md` | governance | engine+shell | draft | 2026-12-08 | 否 | 建档 BUG-1304 ~ BUG-1308；BUG-1306 组缺口撤档已实施并出 bin，动作条契约仍 OPEN |
 | `docs/design/decisions/aria2-backend-and-cdn-accel-2026-11-14.md` | delivery | engine+shell | decided | 2026-11-14 | 否 | 引擎与后端产品代码未动（评估/施工契约）；前端 UI 缺陷由 BUG-993 / BUG-994 单独落地 |
-| `docs/design/decisions/base-logic-contract-gate-2026-12-08.md` | media-library | engine+shell | decided | 2026-12-08 | 否 | BUG-1300 入库面动作集 + 换图同帧契约 + 判据分层 L1–L5 |
-| `docs/design/decisions/sprite-frame-clarity-2026-12-08.md` | media-library | engine+shell | decided | 2026-12-08 | 否 | BUG-1301 单格显示几何 + 分辨率/编码 + rev v4 |
-| `docs/design/decisions/media-preview-quality-and-background-jobs-2026-12-08.md` | media-library | engine+shell | decided | 2026-12-08 | 否 | BUG-1302 预览图质量配置 + 区间雪碧图浏览 + 浏览图优先 + 后台任务 |
+| `docs/design/decisions/base-logic-contract-gate-2026-12-08.md` | media-library | engine+shell | decided | 2026-12-08 | 否 | BUG-1300 入库面动作契约 + cover_frame_index 全链 + 基础契约门禁（反向证伪 + 真栈 API/URL） |
 | `docs/design/decisions/bittorrent-extension-assessment-2026-09-29.md` | download | docs | draft | 2026-09-29 | 否 | 无 |
 | `docs/design/decisions/boot-gate-tg-nonblocking-2026-11-20.md` | tg | shell | decided | 2026-11-20 | 否 | tauri-shell/src/store/useStore.ts、tauri-shell/src/api/tg.ts、tauri-shell/verify/verify_bug1096_boot_gate_tg_timeout.cjs |
 | `docs/design/decisions/boot-time-regression-analysis-2026-12-01.md` | governance | engine+shell | draft | 2026-12-01 | 否 | 无（本轮只做查证 + 方案，未改产品代码） |
@@ -371,6 +370,7 @@
 | `docs/design/decisions/m15-five-reports-2026-12-02.md` | ux | shell | decided | 2026-12-02 | 否 | tauri-shell/src/shell/MainLayout.tsx,tauri-shell/src/components/ui/badge.tsx,tauri-shell/src/domains/download/TaskRow.tsx,tauri-shell/src/components/tg/TgCredentialPanel.tsx,tauri-shell/src/components/TgFilterPanel.tsx,tauri-shell/src/components/MediaLibraryPanel.tsx |
 | `docs/design/decisions/media-episode-image-handover-2026-09-28.md` | media-episode | engine+shell | draft | 2026-09-28 | 否 | 无 |
 | `docs/design/decisions/media-library-layout-design-2026-09-28.md` | media-library | engine+shell | draft | 2026-09-28 | 否 | 无 |
+| `docs/design/decisions/media-preview-quality-and-background-jobs-2026-12-08.md` | media-library | engine+shell | decided | 2026-12-08 | 否 | BUG-1302；媒体库预览图质量配置 / 播放区间雪碧图浏览 / 浏览图优先生成 / 后台任务列表 |
 | `docs/design/decisions/media-special-videos-design-2026-10-31.md` | governance | docs | draft | 2026-10-31 | 否 | 无 |
 | `docs/design/decisions/monitor-counter-disk-io-and-poster-forensics-2026-12-07.md` | governance | engine+shell | decided | 2026-12-07 | 否 | 取证档 + §4.1（P1 已按用户裁定 A 落地到 BUG-1292：`stat_from_at` 双游标 + `POST /api/tg/monitor/stat-reset` + 节头「重新统计」+ 判据 10/10、teeth 6/6）；P2 方向已定、参数待确认；P3 归 BUG-1268/1240 |
 | `docs/design/decisions/nine-point-ux-and-logic-ruling-2026-11-20.md` | ux | shell | decided | 2026-11-20 | 否 | 2026-11-21 复审撤回「全部 9 点已落地」——M2/M3 可证落地；M1/M5 卡片布局最初「源码已改但用户端旧插件未重装」，已于同日 BUG-1130 重装 v0.2.1 到用户端并对齐过期规格（待 GUI 终验）；M4/M6/M7 需 CDP 真渲染复核；M8 防新增只堵精确同名，存量 11 条未并、标题变体未覆盖，属未修复。详见 §8。 |
@@ -398,6 +398,7 @@
 | `docs/design/decisions/remaining-bugs-plan-2026-11-27.md` | governance | docs | draft | 2026-11-27 | 否 | 无 |
 | `docs/design/decisions/series-detail-ia-revision-proposal-2026-10-29.md` | media-episode | engine+shell | draft | 2026-10-29 | 否 | 无 |
 | `docs/design/decisions/share-core-boundary-2026-11-16.md` | governance | engine+shell | decided | 2026-11-16 | 否 | docs/design/specs/feature-share.md §1（不做什么 / 边界硬约束） |
+| `docs/design/decisions/sprite-frame-clarity-2026-12-08.md` | media-library | engine+shell | decided | 2026-12-08 | 否 | BUG-1301；单格背景百分比映射 + 单格长边 384 + JPEG 高质量编码 + SPRITE_REV v4 |
 | `docs/design/decisions/stream-ingest-plugin-2026-11-19.md` | governance | engine+shell | decided | 2026-11-19 | 否 | projects/orig-hub-stream-ingest（独立插件项目）；hub 侧零改动（复用 `/api/media/ohc`、`/ohc/meta`、`/ohc/segment` 与声明式 `PluginPage`） |
 | `docs/design/decisions/tg-core-action-and-image-basics-2026-11-24.md` | tg | shell | decided | 2026-11-24 | 否 | tauri-shell/src/components/tg/TgCardSpec.tsx（viewMedia/primaryAction）、tauri-shell/src/components/tg/TgMediaCard.tsx（onMediaActivate/primaryAction）、tauri-shell/src/components/TgPanel.tsx（入库主位/相册单层网格/服务消息弱化）、docs/rules/tg-card-standard.md §5、tauri-shell/verify/verify_tg_card_standard.cjs（+2 牙） |
 | `docs/design/decisions/tg-data-flow-and-monitor-assessment-2026-12-03.md` | tg | engine+shell | decided | 2026-12-03 | 否 | 已实施（BUG-1251 ①②③；判据 verify_bug1251_tg_data_flow.cjs） |
@@ -412,7 +413,7 @@
 | `docs/design/decisions/tg-plugin-reference-assessment-2026-12-01.md` | governance | engine+shell | draft | 2026-12-01 | 否 | 无（本轮只做查证 + 评估 + 完整方案，未改产品代码） |
 | `docs/design/decisions/tg-plugin-reference-migration-correction-2026-11-19.md` | governance | engine+shell | decided | 2026-11-19 | 否 | docs/design/decisions/module-restructure-2026-10-13/08-plugin-architecture.md；BUG-1095 |
 | `docs/design/decisions/tg-plugin-reference-migration-plan-2026-11-19.md` | governance | engine+shell | draft | 2026-11-19 | 否 | 待落地：orig-daemon plugins/routes/state、shell TemplateRenderer/PluginPage/api/daemon、orig-tg 适配层 |
-| `docs/design/decisions/tg-saved-link-deep-ingest-forensics-2026-12-08.md` | tg | engine+shell | decided | 2026-12-08 | 否 | BUG-1269 证据追加 + 阶段推进；代码未动，方案 A/B/C 待拍板 |
+| `docs/design/decisions/tg-saved-link-deep-ingest-forensics-2026-12-08.md` | tg | engine+shell | decided | 2026-12-08 | 否 | BUG-1269 证据追加 + 方案裁定「一步到位优先，触发明确失败条件才折中」；代码按 Full 方案开工 |
 | `docs/design/decisions/tg-secondary-menu-2026-10-20.md` | tg | shell | draft | 2026-10-20 | 否 | TGM-01 起分批实施（每批一个 BUG 范围内验收，BUG-331 纪律） |
 | `docs/design/decisions/tg-source-jump-2026-10-13.md` | tg | shell | draft | 2026-10-13 | 否 | 无（`TGJ-T01`~`TGJ-T04` 均未开工） |
 | `docs/design/decisions/tg-ux-assessment-summary.md` | tg | engine+shell | draft | — | 否 | 无 |
@@ -444,7 +445,7 @@
 | `docs/design/specs/feature-playback-loop.md` | delivery | shell | decided | 2026-11-14 | 否 | tauri-shell/src/components/media/VideoPlayer.tsx、MediaViewer.tsx、CollectionPlayer.tsx、VirtualOhcPlayer.tsx、i18n/locales/{zh-CN,en-US}.json、docs/standards/ui-entries.md |
 | `docs/design/specs/feature-playback.md` | delivery | engine+shell | decided | 2026-11-13 | 否 | tauri-shell/src/lib/decodeHealth.ts、tauri-shell/src/lib/playbackCompat.ts、tauri-shell/src/components/PlaybackCompatStatus.tsx、tauri-shell/src/components/media/VideoPlayer.tsx、tauri-shell/src/components/MediaViewer.tsx、tauri-shell/src/components/SettingsPanel.tsx、tauri-shell/src/components/MediaLibraryPanel.tsx、tauri-shell/public/samples/compat/、i18n/locales/{zh-CN,en-US}.json |
 | `docs/design/specs/feature-plugins.md` | governance | engine+shell | draft | 2026-11-23 | 否 | 无（本次只出设计，不改产品代码） |
-| `docs/design/specs/feature-preview-frames.md` | media-library | engine+shell | implemented | 2026-11-27 | 是 | tauri-shell/src/components/media/SeriesDetail.tsx,tauri-shell/src/api/media.ts,download-engine/crates/orig-media/src/routes.rs,download-engine/crates/orig-media/Cargo.toml,download-engine/crates/orig-daemon/src/routes.rs |
+| `docs/design/specs/feature-preview-frames.md` | media-library | engine+shell | implemented | 2026-11-27 | 是 | tauri-shell/src/components/media/SeriesDetail.tsx,tauri-shell/src/components/media/Lightbox.tsx,tauri-shell/src/components/media/SkipSegmentEditor.tsx,tauri-shell/src/components/SettingsPanel.tsx,tauri-shell/src/api/media.ts,download-engine/crates/orig-media/src/routes.rs,download-engine/crates/orig-media/Cargo.toml,download-engine/crates/orig-daemon/src/routes.rs |
 | `docs/design/specs/feature-proxy-panel.md` | download | shell | decided | 2026-11-13 | 否 | tauri-shell/src/components/SettingsPanel.tsx + src/types.ts + src/api/daemon.ts + download-engine/crates/orig-daemon/src/{config,routes}.rs（BUG-948 实现提交） |
 | `docs/design/specs/feature-share.md` | delivery | engine+shell | decided | 2026-11-15 | 否 | download-engine/crates/orig-daemon/src/{share,zip_stream,share_page.html,routes,state,main}.rs；tauri-shell/src/api/{daemon,share}.ts、domains/share/{SharePanel,ShareIcon,ShareConfirmDialog}.tsx、domains/share/useShare.ts、components/{SettingsPanel,ShareSettings}.tsx、shell/{MainLayout,Sidebar}.tsx、i18n/locales/{zh-CN,en-US}.json；docs/standards/ui-entries.md、docs/audit/module-surfaces.md |
 | `docs/design/specs/feature-stream-ingest.md` | delivery | engine+shell | decided | 2026-11-19 | 否 | projects/orig-hub-stream-ingest；hub 侧零改动（复用 /api/media/ohc、/ohc/meta、/ohc/segment 与 PluginPage/TemplateRenderer） |

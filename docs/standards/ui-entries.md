@@ -170,10 +170,6 @@
 | `series-cover-option-pending` | 缩略图未就绪的占位 | 弹窗 · 候选格 | 未就绪的格子**不可点**（`data-ready=0`）；「黑框但可点」即 FAIL（C5，BUG-709 原始形态） |
 | `series-cover-loading` | 候选池加载中（文字） | 弹窗 | 只陈述状态；不得用空态冒充「没有图」 |
 | `series-cover-pick-more` | 候选滚动加载状态条 | 弹窗 · 网格底 | BUG-1059：`data-has-more=1` 时提示滚动加载，`0` 时「已全部加载」；首屏只渲染一批，不得一次性挂载全部候选（图片请求洪峰） |
-| `series-gap-inline` | 组清单未归位内容的中性信息行（含「补缓存缺失」动作） | 媒体库详情 · 总览信息列 | BUG-1276：**不是通知**、不阻断流程；`gap>0` 才渲染；动作 `series-recache-gap` 走同一 `recacheSeriesGap` 引擎 |
-| `series-gap-toggle` | 展开/收起逐条缺失明细 | 媒体库详情 · `series-gap-inline` 行内 | BUG-1276：`aria-expanded` 反映展开态；文案给条数；条数取后端 `gapMsgIds`（非 slotted 且非挂图），与「缺 N 条」恒等 |
-| `series-gap-detail` | 逐条缺失明细容器 | 媒体库详情 · 缺口行下方 | BUG-1276/ING-4：每行回答「哪个视频（caption/fileName/messageId）· 哪里缺失（state）· 怎么补（动作）」；只列 `gapMsgIds` 序号，禁止把挂图当缺失 |
-| `series-gap-entry-<messageId>` | 单条缺失内容（标题 / 缺失态 / 修复方式） | 媒体库详情 · 明细行 | BUG-1276：`data-state` / `data-has-bytes` 给出判据；挂图不在其中（后端排 `media_episode_image`）；修复走组级 `series-recache-gap` |
 | `series-preview-frames` | 详情级「生成浏览图」入口 | 媒体库详情 · `series-actions` | BUG-1201：只在本剧有视频集时渲染；非播放会话动作，点开生成面板而非直接起 ffmpeg |
 | `series-cover-generate` | 换图器内「生成本集浏览图」 | 换图弹窗 · 层选择下方 | BUG-1201：只对有本体的视频集渲染；生成成功后候选帧重挂载，不得关弹窗才能用 |
 | `preview-frames-dialog` | 生成 / 浏览面板 | 弹窗 · 主区 | BUG-1201：`DialogShell` 承载，点框外不关（BUG-560）；播放会话中不得渲染 |

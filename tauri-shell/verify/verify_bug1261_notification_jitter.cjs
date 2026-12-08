@@ -10,15 +10,15 @@
  * 「组内共 60 条，已编入 5 条，缺 4 条 逻辑有严重问题。主版本完整，确实的应该是
  * 补充源，弹窗影响观感和流程……所有视频可播放且完整 → 弹窗告诉你视频有缺失？」
  *
- * 所以「两条通知互相顶替」这个缺陷**由构造消除**：只剩一条通知（真·不可播），
- * 组缺口降级为详情页内联信息行。本判据随之从「两条通知的序列」改为
- * 「一条通知 + 一条内联行」的静态守卫 —— 原真栈通知序列探针已无观测对象。
+ * 所以「两条通知互相顶替」这个缺陷**由构造消除**：只剩一条通知（真·不可播）。
+ * 2026-12-08 BUG-1306 用户裁定组缺口提示「移除并撤档」，详情内联行也已删除。
+ * 本判据随之改为「一条通知 + 零组缺口 UI」的静态守卫 —— 原真栈通知序列探针已无观测对象。
  *
  *   S1 分集无字节仍走通知（series-cache-missing）
  *   S2 组缺口**不再**推通知（无 series-gap / 无 gapBar 文案进 pushNotification）
- *   S3 组缺口以内联行呈现（series-gap-inline）+ 动作入口保留
+ *   S3 组缺口详情提示已撤档（无 series-gap-inline / 无 series-recache-gap）
  *   S4 规格登记 BUG-1261 / BUG-1276 约束
- *   牙齿：把组缺口装回通知必红；删内联行必红
+ *   牙齿：把组缺口装回通知必红；装回详情缺口 UI 必红
  *
  * 用法：node verify_bug1261_notification_jitter.cjs [--teeth]
  */
@@ -45,12 +45,12 @@ const s1 = (d) =>
   d.includes("id: 'series-cache-missing'") &&
   d.includes("store.dismissNotification('series-cache-missing')")
 const s2 = (d) => !d.includes("id: 'series-gap'") && !/pushNotification\(\{[\s\S]{0,400}?gapBar/.test(d)
-const s3 = (d) => /data-testid="series-gap-inline"/.test(d) && /series-recache-gap/.test(d)
+const s3 = (d) => !/data-testid="series-gap-inline"/.test(d) && !/series-recache-gap/.test(d)
 
 function staticChecks(detail, spec) {
   check('S1 分集无字节仍走通知（series-cache-missing）', s1(detail))
   check('S2 组缺口不再推通知', s2(detail))
-  check('S3 组缺口以内联行呈现且动作入口保留', s3(detail))
+  check('S3 组缺口详情提示已撤档', s3(detail))
   check(
     'S4 规格登记 BUG-1261 / BUG-1276 约束',
     /BUG-1261/.test(spec) && /BUG-1276/.test(spec) && /不重置 TTL/.test(spec),
@@ -63,8 +63,8 @@ function teeth(detail) {
     "useStore.getState().pushNotification({ id: 'series-gap', kind: 'warn', message: t('media.series.gapBar', { gap: 1 }) })\n  const missingCount =",
   )
   check('T 牙齿：把组缺口装回通知 ⇒ S2 必红', s2(withToast) === false, '')
-  const noInline = detail.replace(/data-testid="series-gap-inline"/g, 'data-testid="zzz"')
-  check('T 牙齿：删掉内联行 ⇒ S3 必红', s3(noInline) === false, '')
+  const withInline = detail + '<div data-testid="series-gap-inline"><button data-testid="series-recache-gap">x</button></div>'
+  check('T 牙齿：装回详情缺口 UI ⇒ S3 必红', s3(withInline) === false, '')
 }
 
 const detail = stripComments(read('tauri-shell/src/components/media/SeriesDetail.tsx'))

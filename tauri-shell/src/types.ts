@@ -684,12 +684,6 @@ export interface GroupManifest {
   imageCount: number
   /** 真缺口 = 未编入数 − 挂图数 */
   gap: number
-  /**
-   * BUG-1276：真缺口**序号集合**（非 slotted 且非挂图），后端 `derive_gap_msg_ids`
-   * 下发，与「补缓存缺口」`compute_series_gaps` 同源。组缺口明细**只列这些序号**，
-   * 条数恒等于 `gap`；禁止前端直接 `filter(state !== 'slotted')`（会把挂图当缺失）。
-   */
-  gapMsgIds: number[]
   entries: ManifestEntry[]
 }
 
