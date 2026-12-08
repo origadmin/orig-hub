@@ -323,11 +323,22 @@ flowchart LR
 | 匹配口径 | 多 chip 取 **AND**：一个单元可见 ⇔ 每个 chip 都能在该单元**至少一个成员的 `caption`** 中找到。`file_name` 只作显示兜底，绝不参与匹配；大小写按 SQLite LIKE 的 ASCII 折叠语义 |
 | 有界范围 | 只对**已加载**命中做本地过滤（D1=A）；翻页仍走服务端游标，chip 不生成新端点、不改 `filter.hits` 服务端总数 |
 | 计数 | 头部 `tg-filter-hit-count` 显示「可见单元 / 已加载单元」；`data-visible` / `data-total` 与可见集同源 |
-| 勾选 | 首次默认全选限定可见可入库单元（BUG-327 保留）；「全选」按钮只切换可见可入库单元；被 chip 隐去但仍选中的单元在底栏单列计数并可一键清除，防止「看不见却被入库」 |
+| 勾选 | **BUG-1315：首次默认不选**（抽取命中仅千分之 1~10；BUG-327 的缓存任务默认全选口径不适用本域）；「全选」按钮只切换可见可入库单元；被 chip 隐去但仍选中的单元在底栏单列计数并可一键清除，防止「看不见却被入库」 |
 | 提交 | `ingest()` 只下发 `selected ∩ 可见单元`；chip 变化不改变用户已做的减法（touched 集合原样保留） |
 | 禁止 | 旧常驻条 `tg-filter-precise*` / 集号控件 / 「季号暂缓」说明；把 `file_name` 当作 chip 匹配源；在副条静态写「匹配文件名」 |
 
 判据：`verify_bug1194_keyword_chips.cjs` 须覆盖静态结构、chip 增删与 AND 收敛、旧条装回判红、caption-only、可见计数与全选作用域、L5 真 DOM 读 chip 文本与删除/追加后的列表收敛；`verify_bug1309_caption_only_copy.cjs` 单独锁住可见文案与后端注释口径。
+
+## 9.6 2026-12-09 四项 UI 空间/渲染修正（BUG-1312/1313/1314/1315）
+
+| BUG | 契约 | 判据 |
+|---|---|---|
+| BUG-1312 | 「全部订阅」分组模式下 `tg.channelSearchScope`（「频道」）与输入框**同一行**：容器 `flex items-center`、标签 `shrink-0`、输入框 `flex-1`，中心 Y 差 ≤8px、容器高 ≤44px；搜索行为不变 | `verify_bug1312_subscription_search_one_row.cjs` |
+| BUG-1313 | 收藏深链展开后只有**一层带边框卡壳**：深内容卡 `replacement` 走 `variant='inline'`，标题只渲染一次；浅 URL 不重复 | `verify_bug1313_1314_single_card.cjs` |
+| BUG-1314 | `openInApp`/`ingest`/`ingestGroup` 全部固定在宿主卡折叠行，`TgCardDetail` 用 `hideActionRow` 关掉展开动作行；同一功能每卡恰好一颗，中心坐标在展开前后差 ≤2px | `verify_bug1313_1314_single_card.cjs` |
+| BUG-1315 | 收集规则命中工作台首屏 `selected` 为空集、全选框未选中且非半选、入库按钮禁用；手选/全选仍可用；换规则与翻页不得偷偷恢复全选 | `verify_bug1315_filter_default_unselected.cjs` |
+
+判据均含静态锚 + 真栈 CDP DOM/截图，反向突变（装回旧实现）必须 FAIL、字节还原后复绿。
 
 ## 讨论节点台账
 
@@ -347,3 +358,7 @@ flowchart LR
 | `M19` | 2026-12-08 用户「点击规则内容,筛选: XXX 这里应该是XXX的输入框,相当于标签一样带X,后续可以+自定义文字,比如 第五集,YYY. 更精细化.」 | 窄范围重启 BUG-1194：关键词 chip 取代静态说明；可删可加、多片 AND、只匹配 caption、全选只作用可见单元；不恢复集号/季号控件与 f2f9caf4 旧条 | 本文件 §9.5；裁定档 `tg-filter-precise-filter-evaluation-2026-11-26.md` M3/V8；`TgFilterPanel.tsx`；`verify_bug1194_keyword_chips.cjs`；git-bug BUG-1194 `80dac98` 重开 |
 | `M20` | 2026-12-08 22:30 用户 NG「问题说的很明确吧. 筛选改成输入框. 现在位置不对,样式不对,组件多了一行. 完全一点也没有根据需求操作.」+ 截图逐项：红框圈住标题位「筛选命中」，第二行有「匹配 消息正文（caption）」+ 标签 `极品公子 ×` + `+ 添加文字` | **推翻 M3 的摆放**：chip 控件取代标题位、与返回/状态按钮同一行；第二行整行删除；caption-only 口径退到控件 `title`。chip 语义与作用域不变 | 本文件 §9.5；裁定档 `tg-filter-precise-filter-evaluation-2026-11-26.md` M20/V9；`TgFilterPanel.tsx`；`verify_bug1194_filter_input_placement.cjs`；git-bug BUG-1194 `80dac98` 评论 |
 | `M21` | 2026-12-08 22:50 用户「不需要多此一举的\"+ 添加文字\",点击就是光标,输入就是搜索. 媒体库的搜索框改成一样的. 媒体库现在样式是破的.」 | **推翻 M20 的展开按钮**：TG 筛选与媒体库共用 `TokenSearchInput`；点框即光标、输入即搜索、回车固化标签；媒体库框同形态且标题栏内单行不溢出 | 本文件 §9.5；裁定档 `tg-filter-precise-filter-evaluation-2026-11-26.md` M21/V10；`token-search-input.tsx` / `TgFilterPanel.tsx` / `FilesGlobalSearch.tsx`；`verify_bug1194_unified_search_input.cjs`；git-bug BUG-1194 `80dac98` 评论 |
+| `M22` | 2026-12-09 00:14 用户截图 1 +「这个要缩减成一行,两个布局浪费了空间」 | 「全部订阅」的「频道」标签与频道搜索框并入同一行，取消标签独占行 | 本文件 §9.6；`TgPanel.tsx` 分组搜索区；`verify_bug1312_subscription_search_one_row.cjs`；git-bug BUG-1312 |
+| `M23` | 2026-12-09 00:14 用户截图 2 +「收藏的链接内容渲染双重卡片有问题」 | 深链 `replacement` 卡内联渲染，外层卡内不再出现第二张带边框卡；标题/浅链接不重复 | 本文件 §9.6；`docs/rules/tg-card-standard.md` §4；`TgPanel.tsx::LinkEmbeds`；`verify_bug1313_1314_single_card.cjs`；git-bug BUG-1313 |
+| `M24` | 2026-12-09 00:14 用户截图 3 +「卡片展开后的功能按钮两次描画的问题. 单个功能2个相同按钮. 需求是按钮位置固定不变,不应该随展开/收缩变换位置」 | 动作固定在折叠行唯一出口；展开详情零动作行；同类功能每卡一颗且展开前后坐标不变 | 本文件 §9.6；`TgMediaCard.tsx::TgCardDetail.hideActionRow`；`TgPanel.tsx::MessageBubble.fixedIngest/fixedTail`；`verify_bug1313_1314_single_card.cjs`；git-bug BUG-1314 |
+| `M25` | 2026-12-09 00:14 用户「收集规则点击后的默认全选问题,这里之前提过,默认是不选. 因为抽取内容是千分之1~10」 | **推翻 BUG-327 在本域的默认全选**：收集规则命中首屏零勾选，用户主动挑选；全选按钮保留 | 本文件 §9.5/§9.6；`TgFilterPanel.tsx` 首屏 effect；`verify_bug1315_filter_default_unselected.cjs`；git-bug BUG-1315 |

@@ -8,7 +8,8 @@
  * 结果用途（同一轮裁定）：**筛出列表 + 手动勾选入库**。故本面板只做三件事——
  * 列出命中、勾选、提交入库；不自动入库、不改监控关系、不动已入库消息。
  *
- * 默认勾选口径沿用 BUG-327 的裁定：**缺字节 = 要下载的 ⇒ 默认全选**，用户只做减法。
+ * BUG-1315（2026-12-09 用户裁定）：收集规则命中默认**不选**——抽取内容只占千分之 1~10，
+ * 旧 BUG-327「缺字节 = 要下载的 ⇒ 默认全选」只适用于缓存任务工作台，不适用于本域。
  * 「手动勾选」指提交动作由用户触发，不是指初始零选中——零选中配灰按钮正是上一轮
  * 被投诉的形态（「选中的=要下载的，实际全部非选中」）。
  *
@@ -713,7 +714,7 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
    * 计数是服务端现算的便宜数字（`count_filter_hits`），用它当闸门，一次新增只付
    * 一次列表钱。
    *
-   * 为什么不自动重选：勾选是工作台态（默认全选、用户做减法，BUG-327/341）。
+   * 为什么不自动勾选：勾选是工作台态（BUG-1315 默认不选、用户主动挑选，BUG-341）。
    * 并入时沿用 `loadMore` 的同一套增量规则 —— 只补**没被用户碰过**的单元，
    * 用户显式取消过的绝不静默勾回。
    */
@@ -797,7 +798,7 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
     setHasMore(false)
     setNewUnitKeys(new Set())
     setNewSinceVisitKeys(new Set())
-    // 换规则 = 新工作台：默认全选态复位，「新来的」标记也要清零（否则上一规则的
+    // 换规则 = 新工作台：勾选态复位，「新来的」标记也要清零（否则上一规则的
     // 视觉强调会随新列表延续下来），等首屏到位后重来（见下方 didInitSelect）。
     didInitSelect.current = false
     touchedRef.current = new Set()
@@ -891,7 +892,7 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
   }, [])
 
   /** 可勾选 = 当前**可见**单元里组内还有缺字节成员、且本会话尚未提交过的单元。
-   *  BUG-1194 / M3：chip 隐去的单元不得进入默认全选/全选作用域。 */
+   *  BUG-1194 / M3：chip 隐去的单元不得进入全选作用域（BUG-1315 默认不选）。 */
   const visibleSelectable = useMemo(
     () => chipFilteredUnits.filter(
       (u) => visibleUnits.some((v) => v.key === u.key)
@@ -901,14 +902,13 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
     [chipFilteredUnits, visibleUnits, submitted],
   )
 
-  // 默认全选**可见**可入库单元（BUG-327 裁定：选中的 = 要下载的，用户只做减法）。
-  // 只在**首屏到位后执行一次**：不能随单元变化重跑——翻页追加新单元时
-  // 那会把用户已取消的勾选全部还原（见 loadMore 的增量合并）。
+  // BUG-1315：首屏默认不选。只在**首屏到位后执行一次**：不能随单元变化重跑——
+  // 翻页追加新单元时不得替用户改勾选（见 loadMore 的增量合并）。
   useEffect(() => {
     if (didInitSelect.current || loading || visibleUnits.length === 0) return
     didInitSelect.current = true
-    setSelected(new Set(visibleSelectable.map((u) => u.key)))
-  }, [loading, visibleUnits, visibleSelectable])
+    setSelected(new Set())
+  }, [loading, visibleUnits])
 
   const allChecked = visibleSelectable.length > 0 && visibleSelectable.every((u) => selected.has(u.key))
   const someChecked = visibleSelectable.some((u) => selected.has(u.key))

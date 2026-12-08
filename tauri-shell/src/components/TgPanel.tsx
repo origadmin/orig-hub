@@ -4435,9 +4435,10 @@ export function TgPanel(
                 {activeGroup.title} ({activeGroup.count})
               </h3>
             </header>
-            <div className="border-b border-border-subtle/60 px-3 pb-2 pt-2">
+            {/* BUG-1312：范围标签与搜索框同一行，不再让「频道」独占一行浪费空间。 */}
+            <div className="flex items-center gap-2 border-b border-border-subtle/60 px-3 py-1.5">
               <span
-                className="mb-1 block text-[12px] text-muted"
+                className="shrink-0 text-[12px] text-muted"
                 data-testid="tg-group-search-scope"
               >
                 {t('tg.channelSearchScope')}
@@ -4449,8 +4450,8 @@ export function TgPanel(
                 placeholder={t('tg.searchPlaceholder')}
                 ariaLabel={t('tg.globalSearchClear')}
                 clearTestid="tg-group-search-clear"
-                containerClassName="relative"
-                inputClassName="h-8 text-xs"
+                containerClassName="relative min-w-0 flex-1"
+                inputClassName="h-full text-xs"
               />
             </div>
             <div className="min-h-0 flex-1 overflow-y-auto p-1.5">
@@ -5199,7 +5200,8 @@ const LinkEmbeds = memo(function LinkEmbeds({
 
   /* BUG-1269：replacement 只允许一条深链；preview 未回或解不出时把调用方给的浅层
      详情原样还回去，不产生空白展开区，也不把浅 URL 渲染成两张卡。 */
-  const renderedLinks = variant === 'replacement' ? links.slice(0, 1) : links
+  const replacement = variant === 'replacement'
+  const renderedLinks = replacement ? links.slice(0, 1) : links
   const replacementFallback =
     variant === 'replacement' &&
     renderedLinks.every((url) => {
@@ -5263,20 +5265,25 @@ const LinkEmbeds = memo(function LinkEmbeds({
               onToggle={() => setOpenKeys((prev) => ({ ...prev, [url]: !prev[url] }))}
               onOpenContent={onOpen}
               tone="nested"
+              /* BUG-1313：replacement 深卡是外层卡的内容段，内联呈现不画第二张边框卡。 */
+              variant={replacement ? 'inline' : 'card'}
               withThumb={p.hasThumb}
               active={open}
-              hideTitle={variant === 'replacement'}
+              hideTitle={replacement}
               testId="tg-link-row"
               /* §0：来源芯片不进折叠行（否则标题行又多出一种形态）；
-                 lead/tail 与三面同槽同集。 */
+                 lead/tail 与三面同槽同集。
+                 BUG-1314：replacement 的动作已固定在宿主卡折叠行，这里不再重复。 */
               lead={<span className={TG_CARD_SPEC.leadPlaceholderClass} aria-hidden="true" />}
-              tail={
+              tail={replacement ? (
+                <span className="w-0 shrink-0" aria-hidden="true" />
+              ) : (
                 <TgCardOpenInAppButton
                   label={t('tg.linkOpenInApp')}
                   testId="tg-link-open-app"
                   onClick={() => onOpen(p.chatId, p.messageId)}
                 />
-              }
+              )}
               /* BUG-1267 / BUG-1280 NG：链接卡 preview 端点不带登记态，无法确证
                  已入库 ⇒ 按「未入库不得修正」不显示修正归属，只有入库动作。
                  写路径与其余各面共用同一弹窗；登记态就绪后由 feed 面承担纠错。 */
@@ -5297,6 +5304,7 @@ const LinkEmbeds = memo(function LinkEmbeds({
                   tone="nested"
                   caption={p.item.caption}
                   testId="tg-link-detail"
+                  hideActionRow={replacement}
                   /* 跳转唯一出口 = APP 内定位。此前链接卡另有一个
                      `<a target="_blank">` 网页外跳（tg.linkOpenOriginal），
                      是用户明确点名的「禁止的网页外跳」，已删除。 */
@@ -5600,6 +5608,23 @@ const MessageBubble = memo(function MessageBubble(props: {
      入队被引用媒体的消息号；普通消息（含 caption 夹带链接）继续走原路径。 */
   const deep = useDeepLinkIngestTarget(m.caption, m.chatId, m.messageId)
   const { sourceUrl } = deep
+  /* BUG-1313/1314：深链已解析出可入库内容时，动作全部固定在本卡折叠行；
+     展开只补内容段，不再画第二张卡、不再重画同一功能按钮。 */
+  const replacement = useMemo(() => {
+    const url = deep.links?.[0]
+    const p = url ? deep.previews?.[url] : undefined
+    if (!p) return undefined
+    const items = previewCacheItems(p)
+    const single = previewCacheSingle(p)
+    if (items.length === 0 || !single) return undefined
+    return {
+      chatId: p.chatId,
+      messageId: p.messageId,
+      single,
+      group: p.album && p.album.length > 1 && onLinkIngestGroup ? items : undefined,
+      title: titleFromCaption(m.caption) ?? deepCardTitle(p),
+    }
+  }, [deep.links, deep.previews, m.caption, onLinkIngestGroup])
   /* BUG-1269 M9：折叠行标题与展开深卡同源，都不能是浅层 URL / 正文引导行。 */
   if (deep.deepTitle) view.title = deep.deepTitle
   const handleCacheIngest = () => {
@@ -5649,6 +5674,41 @@ const MessageBubble = memo(function MessageBubble(props: {
         onClick={handleCacheIngest}
       />
     ) : null
+  /* BUG-1314：按钮唯一出口 = 折叠行。深链解析后，单条/整组入库与定位都落行槽，
+     展开详情只呈现内容，不再生成同功能第二颗按钮。 */
+  const fixedIngest = replacement ? (
+    <span className="flex shrink-0 items-center gap-2">
+      {onLinkIngest ? (
+        <TgCardActionButton
+          action="ingest"
+          label={t('tg.linkIngest')}
+          testId="tg-link-ingest"
+          title={t('tg.linkIngestHint')}
+          onClick={() => {
+            /* BUG-1269：深链是相册时「缓存入库」入队被引用 album 全体成员，
+               与展开前走 deep.resolve() 的写路径同语义（不是收藏消息自身）。 */
+            if (replacement.group) onLinkIngestGroup?.(replacement.group)
+            else onLinkIngest?.(replacement.single)
+          }}
+        />
+      ) : null}
+      {replacement.group ? (
+        <TgCardActionButton
+          action="ingestGroup"
+          label={t('tg.linkIngestGroup', { n: replacement.group.length })}
+          testId="tg-link-ingest-group"
+          onClick={() => onLinkIngestGroup?.(replacement.group!)}
+        />
+      ) : null}
+    </span>
+  ) : ingestPrimary
+  const fixedTail = replacement ? (
+    <TgCardOpenInAppButton
+      label={t('tg.linkOpenInApp')}
+      testId="tg-link-open-app"
+      onClick={() => onOpenLink(replacement.chatId, replacement.messageId)}
+    />
+  ) : undefined
   /* 视频点开进播放器，图片走 TgThumb 默认 Lightbox；"在 TG 中查看"降级到展开详情兜底。 */
   const mediaActivate = onPreview && m.type === 'video' ? () => onPreview(m) : undefined
   return (
@@ -5664,7 +5724,8 @@ const MessageBubble = memo(function MessageBubble(props: {
         tone="primary"
         status={statusNode}
         lead={<span className={TG_CARD_SPEC.leadPlaceholderClass} aria-hidden="true" />}
-        primaryAction={ingestPrimary}
+        primaryAction={fixedIngest}
+        tail={fixedTail}
         onMediaActivate={mediaActivate}
         onTag={onTagClick}
         tagTestId="caption-tag"

@@ -73,6 +73,7 @@ className、动作按钮的 `data-card-action` 序列与 className 必须**完�
 | 3 | `ingest` | 文字按钮「缓存入库」 | 展开详情动作区（三面都有） |
 | 4 | `ingestGroup` | 文字按钮「整组入库」 | 仅相册单元，展开详情动作区末 |
 | 5 | `reingest` | 文字按钮「修正归属」 | BUG-1267 固定尾槽 + `TgCardReingestButton` 唯一出口、同一张卡只有一颗、展开详情不重复；**BUG-1280 NG（2026-12-05 用户裁定）推翻「恒定显示」**：与入库动作按登记态二选一——未入库只有入库动作（无修正归属），已入库只有修正归属（无入库按钮）。判据 = `media_item` 登记态（feed 同源带出 `registered`），禁用 `downloaded` 冒充；不得异步 by-refs 推断（闪烁）。preview 无登记态证据时按未入库处理。 |
+| — | **BUG-1313/1314（2026-12-09 用户裁定）** | 深链 `replacement` 面 | 深内容在宿主卡内**内联**呈现，不再画第二张带边框卡；`openInApp` / `ingest` / `ingestGroup` **只在宿主折叠行固定槽**各出现一次，展开详情通过 `hideActionRow` 关掉整条动作行——同一功能不画两遍，按钮坐标不随展开/收缩变化。其余三面的行槽/详情动作口径不变。判据：`verify_bug1313_1314_single_card.cjs`。 |
 
 - 所有文字按钮**只能**由 `TgCardActionButton` 渲染，外观从 `TG_CARD_SPEC.actionClass` 取。
 - **禁止动作**：`external` / `openInBrowser` / `<a target="_blank">` / `ExternalLink` 图标 /

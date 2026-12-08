@@ -289,6 +289,11 @@ export function TgCardDetail(props: {
   progress?: ReactNode
   /** 面专属动作（入库面 = 缓存入库；链接卡 = 单条/整组入库） */
   actions?: ReactNode
+  /**
+   * BUG-1314：动作行固定在本卡折叠行，不在展开详情里再画一遍。
+   * 深链 replacement 面传 true —— 同一功能一行一按钮，展开/收缩不改变按钮位置。
+   */
+  hideActionRow?: boolean
   belowCaption?: ReactNode
   /** ★ 2026-11-24 M1：媒体点击 = 看图，视频调用方可注入此项进播放器。 */
   onMediaActivate?: (view: TgCardView) => void
@@ -303,8 +308,9 @@ export function TgCardDetail(props: {
 }) {
   const { t } = useTranslation()
   const {
-    view, tone = 'nested', variant = 'inline', caption, status, progress, actions, belowCaption,
-    onMediaActivate, onOpenContent, openLabel, openTestId = 'tg-hit-view-in-tg', testId, dataAttrs, children,
+    view, tone = 'nested', variant = 'inline', caption, status, progress, actions, hideActionRow = false,
+    belowCaption, onMediaActivate, onOpenContent, openLabel, openTestId = 'tg-hit-view-in-tg',
+    testId, dataAttrs, children,
   } = props
   return (
     <div
@@ -368,19 +374,21 @@ export function TgCardDetail(props: {
       {/* BUG-1211 M1 / §4 动作行：openInApp 恒在且真实可调；其余动作按白名单顺序追加。
           移出缩略图右侧列，作为外壳内独立的底部行（分隔线 + 内距 + 右对齐）——
           窄列下不再随文字换行到卡片边界之外。 */}
-      <div
-        className={cn(
-          TG_CARD_SPEC.actionRowClass,
-          'justify-end border-t border-border-subtle/40 pt-2',
-        )}
-      >
-        <TgCardOpenInAppButton
-          label={openLabel ?? t('media.viewInTg')}
-          testId={openTestId}
-          onClick={() => onOpenContent(view.channelId, view.messageId)}
-        />
-        {actions}
-      </div>
+      {hideActionRow ? null : (
+        <div
+          className={cn(
+            TG_CARD_SPEC.actionRowClass,
+            'justify-end border-t border-border-subtle/40 pt-2',
+          )}
+        >
+          <TgCardOpenInAppButton
+            label={openLabel ?? t('media.viewInTg')}
+            testId={openTestId}
+            onClick={() => onOpenContent(view.channelId, view.messageId)}
+          />
+          {actions}
+        </div>
+      )}
       {children}
     </div>
   )

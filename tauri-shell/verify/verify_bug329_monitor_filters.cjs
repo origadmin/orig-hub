@@ -44,7 +44,7 @@ const OUT = path.resolve(__dirname, '..', '..', 'verify_shots', 'bug329-monitor-
 const APP = process.env.VERIFY_APP_URL || 'http://127.0.0.1:5180/'
 const PANEL_SRC = path.resolve(__dirname, '..', 'src', 'components', 'TgPanel.tsx')
 const FILTER_SRC = path.resolve(__dirname, '..', 'src', 'components', 'TgFilterPanel.tsx')
-const STORE_SRC = path.resolve(__dirname, '..', '..', 'download-engine', 'crates', 'orig-tg', 'src', 'store.rs')
+const STORE_SRC = path.resolve(__dirname, '..', '..', 'download-engine', 'crates', 'orig-media', 'src', 'store.rs')
 const DAEMON = process.env.VERIFY_DAEMON_URL || 'http://127.0.0.1:19786'
 const EXPECT_LEGACY = process.argv.includes('--expect-legacy')
 const WITH_NEW_CHANNEL = process.argv.includes('--with-new-channel')
@@ -156,6 +156,8 @@ async function openTgPanel(page) {
     const el = document.querySelector('[data-testid="nav-tg"]')
     if (el) el.click()
   })
+  await page.waitForFunction(() => !!document.querySelector('[data-testid="tg-monitor-menu"]'), { timeout: 20000 })
+  await page.evaluate(() => document.querySelector('[data-testid="tg-monitor-menu"]')?.click())
   await page.waitForFunction(
     () => document.querySelectorAll('[data-testid="tg-monitor-row"]').length > 0,
     { timeout: 20000 },
@@ -276,9 +278,10 @@ async function main() {
       /filters\.filter\(/.test(panelSrc),
   )
   check(
-    '源码：结果面板默认全选「缺字节」单元 + 半选走 indeterminate',
-    // BUG-341 单元级：默认全选的是可勾**单元**（相册/单条），不再是消息条目
-    /selectableUnits\.map\(\(u\) => u\.key\)/.test(filterSrc) &&
+    '源码：结果面板默认不选（BUG-1315）+ 半选走 indeterminate',
+    // BUG-1315：抽取命中只有千分之 1~10，首屏不得替用户勾选。
+    /setSelected\(new Set\(\)\)/.test(filterSrc) &&
+      !/setSelected\(new Set\(visibleSelectable\.map/.test(filterSrc) &&
       /selectAllRef\.current\.indeterminate\s*=/.test(filterSrc),
   )
   const storeSrc = fs.readFileSync(STORE_SRC, 'utf8')
@@ -295,7 +298,7 @@ async function main() {
   )
   check(
     '源码：图片不再被排除出入库（可勾判定只看缺字节；能否成剧集由后端 kind 预切保证）',
-    !/type\s*!==\s*'photo'/.test(filterSrc) &&
+    /const pickable = !submitted\.has\(k\)/.test(filterSrc) &&
       /members\.some\(\(m\) => !m\.downloaded\)/.test(filterSrc) &&
       /selected\.has\(u\.key\)/.test(filterSrc),
   )
@@ -568,26 +571,26 @@ async function main() {
     }),
   )
 
-  // ── B5 默认全选可入库条目 ────────────────────────────────────────
+  // ── B5 默认不选（BUG-1315） ──────────────────────────────────────
   if (EXPECT_LEGACY) {
     check(
-      `[反向证伪] 旧行为：默认一条都不选（实测 ${p0.checked} 条选中）`,
-      p0.checked === 0,
-      `checked=${p0.checked} —— 若这里也 PASS，说明脚本对「默认全选」没有牙齿`,
+      `[反向证伪] 旧行为：默认全选（实测 ${p0.checked}/${p0.pickable} 条选中）`,
+      p0.pickable > 0 && p0.checked === p0.pickable,
+      `checked=${p0.checked}/${p0.pickable} —— 若这里也 PASS，说明脚本对「默认不选」没有牙齿`,
     )
   } else {
     check(
-      `B5a 默认全选可入库条目（${p0.checked}/${p0.pickable}，应为 ${p0.pickable}/${p0.pickable}）`,
-      p0.pickable > 0 && p0.checked === p0.pickable,
+      `B5a 默认不选可入库条目（${p0.checked}/${p0.pickable}，应为 0/${p0.pickable}）`,
+      p0.pickable > 0 && p0.checked === 0,
       JSON.stringify(p0),
     )
     check(
       `B5b 全选框 checked=${p0.allChecked}、半选=${p0.allIndeterminate}`,
-      p0.allChecked === true && p0.allIndeterminate === false,
+      p0.allChecked === false && p0.allIndeterminate === false,
     )
     check(
-      `B5c 入库按钮可用（disabled=${p0.btnDisabled}、文案="${p0.btnText}"、已选文案="${p0.countText}"）`,
-      p0.btnDisabled === false && new RegExp(String(p0.pickable)).test(p0.btnText || ''),
+      `B5c 入库按钮禁用（disabled=${p0.btnDisabled}、文案="${p0.btnText}"、已选文案="${p0.countText}"）`,
+      p0.btnDisabled === true && /已选 0 条/.test(p0.countText || ''),
     )
     check(
       `B5d 按钮高 ${p0.btnRect && p0.btnRect.h}px（应 ≥ 36）、字号 ${p0.btnFontSize}px（应 ≥ 13）`,
@@ -733,8 +736,8 @@ async function main() {
               )
             } else {
               check(
-                `B9 图片行可勾选（${pp.photoRows.length} 张照片，disabled 全 false 且默认选中）`,
-                pp.photoRows.every((r) => r.disabled === false && r.checked === true),
+                `B9 图片行可勾选（${pp.photoRows.length} 张照片，disabled 全 false 且默认不选）`,
+                pp.photoRows.every((r) => r.disabled === false && r.checked === false),
                 JSON.stringify(pp.photoRows),
               )
             }

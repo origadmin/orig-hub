@@ -598,3 +598,6 @@ v5 虽复用 `strategy` 这个名字，但全局模式只收 `strategy/globalEna
 
 替代覆盖：`../../scripts/verify_bug935_proxy_split.py` A0–A14 真栈 live matrix（含四类非法写 400 零副作用）+ `--self-test` C1–C14；`../../scripts/verify_zero_876_tg_proxy.py` 27 项静态链；`shot_bug935_proxy.cjs` 六张 CDP 真截图。
 `docs/standards/interfaces.md` §2.4 第 8 条的证据引用已同步从本历史脚本改指 `verify_bug935_proxy_split.py` A 组。
+| verify_bug1312_subscription_search_one_row.cjs | shell/tg（BUG-1312 订阅搜索单行：静态核 flex items-center / shrink-0 / flex-1、无 `mb-1 block`；真栈视口相对中心 Y 差 ≤8px、容器高 ≤44px；反向突变两行布局必红；常态 5/5） | S2 |
+| verify_bug1313_1314_single_card.cjs | shell/tg（BUG-1313/1314 深链单卡 + 固定动作：静态核 replacement 内联、`hideActionRow`、固定行入库/整组/定位出口；真栈桩深链载荷，断言一层带边框卡壳、标题一次、每类动作恰好一次、详情零动作、展开前后三按钮中心坐标差 ≤2px；反向突变四项必红；常态 10/10） | S2 |
+| verify_bug1315_filter_default_unselected.cjs | shell/tg（BUG-1315 默认不选：静态核首屏 `setSelected(new Set())`；真栈桩两条缺字节命中，断言零勾选、全选框未选中非半选、入库按钮禁用、手选全选仍可选全部；反向突变装回默认全选必红；常态 5/5） | S2 |

@@ -260,7 +260,7 @@ async function runLive() {
     await openChannel(page)
     /* 折叠态先确认外层入口存在，且没有抢先产生任何入队任务。 */
     const collapsed = await page.evaluate(() => ({
-      ingest: !!document.querySelector('[data-testid="bubble-cache-ingest"]'),
+      ingest: !!document.querySelector('[data-testid="bubble-cache-ingest"], [data-testid="tg-link-ingest"]'),
       posts: window.__bug1269.calls.filter(
         (c) => c.method === 'POST' && c.url.includes('/api/tg/cache/tasks')).length,
     }))
@@ -309,7 +309,7 @@ async function runLive() {
     await page.screenshot(path.join(SHOTS, '01-deep-expansion.png'))
 
     /* 外层「缓存入库」提交：捕获真实 POST body。 */
-    await page.evaluate(() => document.querySelector('[data-testid="bubble-cache-ingest"]')?.click())
+    await page.evaluate(() => document.querySelector('[data-testid="bubble-cache-ingest"], [data-testid="tg-link-ingest"]')?.click())
     if (!await waitFor(page, () => !!document.querySelector('[data-testid="tg-filter-cache-dialog"]'))) {
       throw new Error('ingest dialog not opened')
     }
