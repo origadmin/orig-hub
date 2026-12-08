@@ -300,6 +300,27 @@ flowchart LR
 - 真栈：同一条规则不得同时出现在 A 与 B（按 `data-filter-id` 求交集必须为空）。
 - 反向证伪：历史过滤改回全量 ⇒ `verify_bug1275_status_geometry.cjs` T5 必红；装回已停止徽标 ⇒ T4 必红。
 
+### 9.5 命中工作台：关键词 chip 精细筛选（BUG-1194 / M3，2026-12-08）
+
+> M2（2026-11-27）撤回了 f2f9caf4 的「关键字 + 集号 + 季号暂缓」常驻条，原因是样式拥挤不可用。
+> M3（2026-12-08）由用户重新点名，只重启**关键词 chip**这一窄范围；集号/季号控件仍不做，旧条仍禁止。
+
+| 项 | 契约 |
+|---|---|
+| 位置 | 命中工作台副条（原 `tg.filterMatchOn` 静态说明处），一行内完成；不新增第二行控件、不改变标题栏几何 |
+| 初始态 | 进入规则时 chip 列表 = `[filter.keyword]`（trim 后非空才入列）；`filter.keyword` 变化即重置 |
+| 形态 | `筛选：` + 每个 chip 一个可删除标签（文本 + `×`） + `+ 添加文字` 内联入口；chip 文字 ≥12px、删除热区 ≥24px，新增入口按钮 ≥36px；副条总高保持单行 |
+| 追加 | 输入框支持回车提交，也支持 `,` / `，` 分隔一次输入多个（例 `第五集,YYY` → 两个 chip）；空串/重复不新增；总 chip 上限 12 |
+| 删除 | 任一 chip 的 `×` 可删，包括初始规则关键词；删空 = 显示全部命中（不是隐藏面板、不是报错） |
+| 匹配口径 | 多 chip 取 **AND**：一个单元可见 ⇔ 每个 chip 都能在该单元**至少一个成员的 `caption`** 中找到。`file_name` 只作显示兜底，绝不参与匹配；大小写按 SQLite LIKE 的 ASCII 折叠语义 |
+| 有界范围 | 只对**已加载**命中做本地过滤（D1=A）；翻页仍走服务端游标，chip 不生成新端点、不改 `filter.hits` 服务端总数 |
+| 计数 | 头部 `tg-filter-hit-count` 显示「可见单元 / 已加载单元」；`data-visible` / `data-total` 与可见集同源 |
+| 勾选 | 首次默认全选限定可见可入库单元（BUG-327 保留）；「全选」按钮只切换可见可入库单元；被 chip 隐去但仍选中的单元在底栏单列计数并可一键清除，防止「看不见却被入库」 |
+| 提交 | `ingest()` 只下发 `selected ∩ 可见单元`；chip 变化不改变用户已做的减法（touched 集合原样保留） |
+| 禁止 | 旧常驻条 `tg-filter-precise*` / 集号控件 / 「季号暂缓」说明；把 `file_name` 当作 chip 匹配源；在副条静态写「匹配文件名」 |
+
+判据：`verify_bug1194_keyword_chips.cjs` 须覆盖静态结构、chip 增删与 AND 收敛、旧条装回判红、caption-only、可见计数与全选作用域、L5 真 DOM 读 chip 文本与删除/追加后的列表收敛；`verify_bug1309_caption_only_copy.cjs` 单独锁住可见文案与后端注释口径。
+
 ## 讨论节点台账
 
 | 代号 | 原话 / 时机 | 结论 | 落点 |
@@ -315,3 +336,4 @@ flowchart LR
 | `M13` | 2026-12-04 22:16 用户「TG插件 筛选 需要添加过滤已入库,提供修正归属快速点击过滤的方案,而不是从几万条里面猜」+ 两项选择题确认 | 登记态作为列表可见性维度：「只看已入库」按 `media_item` 登记、与字节态正交；修正归属仍逐条/逐组点、沿用 §5.2 恒定入口；服务端过滤 + 一条 IN 批量判登记态，禁前端二次推断。「正交可叠加」部分**已被 M17 推翻** | 本文件 §5.4；`TgFilterPanel.tsx` 标题栏 `tg-filter-only-registered`；`Store::filter_messages` + `MonitorFilterHit.registered`；`verify_bug1280_registered_filter.cjs`；git-bug BUG-1280 `87d6ce6` |
 | `M17` | 2026-12-04 23:08 用户 bin 验收 NG「只看缺失 / 只看已入库 1. 已入库筛选错误. 2. 2个的逻辑考虑了没有? 是否排他?」+ 选择题裁定「互斥排他」+「已入库(不可构选),筛选空!」 | **推翻 M13 的「可叠加」**：两开关互斥排他，点一个关另一个。另定位「筛选空」根因＝release TG sidecar 进程仍是 12/3 旧二进制（19787 端口，返回无 `registered` 字段、忽略 `onlyRegistered`），前端新代码把 undefined 当 false ⇒ 全筛空；前端必须识别字段缺失并显式提示版本过旧，禁止静默空列表 | 本文件 §5.4「M17 NG」段；`TgFilterPanel.tsx` 互斥切换 + 字段缺失守卫；`verify_bug1280_registered_filter.cjs` 增 S11/S12 + 牙齿；git-bug BUG-1280 `87d6ce6` NG 退回 `stage:分析` |
 | `M18` | 2026-12-05 00:28 用户「修正已入库条目的归属剧集 破限了，出现了没有剧集条目被创建的情况。本质上是没有入库的视频也允许修正的错误逻辑……这是最简单的逻辑啊」 | **推翻 M16 的「部分登记只重归已登记」与 BUG-1263 的「未登记成员同目标补登记」**：状态唯一——已入库才可修正；单元全成员登记才可出现在「只看已入库」；未入库不进修正、不补登记、不先建剧集（否则留下空剧集）。修正归属不做成复杂状态机 | 本文件 §5.4「M18 NG」；`store.rs::filter_messages_inner` 全成员 `NOT EXISTS` + 新单测；`TgFilterPanel.tsx` / `TgPanel.tsx` 守门；`verify_bug1280_registered_filter.cjs` S13/S14 + 4 条牙齿；git-bug BUG-1280 `87d6ce6` |
+| `M19` | 2026-12-08 用户「点击规则内容,筛选: XXX 这里应该是XXX的输入框,相当于标签一样带X,后续可以+自定义文字,比如 第五集,YYY. 更精细化.」 | 窄范围重启 BUG-1194：关键词 chip 取代静态说明；可删可加、多片 AND、只匹配 caption、全选只作用可见单元；不恢复集号/季号控件与 f2f9caf4 旧条 | 本文件 §9.5；裁定档 `tg-filter-precise-filter-evaluation-2026-11-26.md` M3/V8；`TgFilterPanel.tsx`；`verify_bug1194_keyword_chips.cjs`；git-bug BUG-1194 `80dac98` 重开 |

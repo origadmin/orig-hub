@@ -304,6 +304,33 @@ const unitKeyOf = (h: TgMonitorFilterHit) =>
 /** 消息键：`<chatId>:<messageId>`（跨频道，故不能只用 messageId） */
 const keyOf = (h: TgMonitorFilterHit) => `${h.channelId}:${h.messageId}`
 
+/**
+ * BUG-1194 / M3：关键词 chip 的唯一匹配真源。
+ * 用户 2026-10-22 裁定「筛的是内容，内容在 caption 不在 file_name」继续有效；
+ * ASCII 折叠与 SQLite LIKE 默认语义一致，文件名只用于显示兜底，绝不进这里。
+ */
+const foldAscii = (s: string | null | undefined) =>
+  String(s ?? '').replace(/[A-Z]/g, (c) => c.toLowerCase())
+
+export function chipMatchesUnit(
+  chips: readonly string[],
+  members: readonly TgMonitorFilterHit[],
+): boolean {
+  const text = members.map((m) => foldAscii(m.caption)).join('\n')
+  return chips.every((chip) => text.includes(foldAscii(chip)))
+}
+
+/** 一次输入拆多片：中英文逗号/换行分隔，空片与重复片丢弃，上限 12 片。 */
+export function parseKeywordChips(raw: string | null | undefined): string[] {
+  const out: string[] = []
+  for (const part of String(raw ?? '').split(/[,，\n\r]+/)) {
+    const chip = part.trim()
+    if (chip && !out.includes(chip)) out.push(chip)
+    if (out.length >= 12) break
+  }
+  return out
+}
+
 /** TG 内容标题原文：caption 首行 → 文件名；两者都无返回 null。
  *  BUG-1231：这是**唯一**的标题真源，零清洗、零拼接、零翻译注入。
  *  文件名这一级必须留：大量视频消息没有 caption、只有文件名（BUG-220）。 */
@@ -508,12 +535,46 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
   const units = useMemo(() => groupHits(hits), [hits])
 
   /**
+   * BUG-1194 / M3（§9.5）：筛选词 chip。首片来自规则的 keyword，可删除、可追加；
+   * chip 只在**已加载命中**上做本地 AND 收敛，服务端 filter.hits 总数不变。
+   */
+  const [keywordChips, setKeywordChips] = useState<string[]>(() => parseKeywordChips(filter.keyword))
+  const [chipDraft, setChipDraft] = useState('')
+  const [chipInputOpen, setChipInputOpen] = useState(false)
+  useEffect(() => {
+    setKeywordChips(parseKeywordChips(filter.keyword))
+    setChipDraft('')
+    setChipInputOpen(false)
+  }, [filter.id, filter.keyword])
+
+  const chipFilteredUnits = useMemo(
+    () => units.filter((u) => chipMatchesUnit(keywordChips, u.members)),
+    [units, keywordChips],
+  )
+
+  const addKeywordChips = useCallback((raw: string) => {
+    const parts = parseKeywordChips(raw)
+    if (parts.length === 0) return
+    setKeywordChips((prev) => {
+      const next = [...prev]
+      for (const p of parts) if (!next.includes(p)) next.push(p)
+      return next.slice(0, 12)
+    })
+    setChipDraft('')
+    setChipInputOpen(false)
+  }, [])
+  const removeKeywordChip = useCallback((index: number) => {
+    setKeywordChips((prev) => prev.filter((_, i) => i !== index))
+  }, [])
+
+  /**
    * M14：列表可见单元。`onlyMissing` 时剔掉「整组都已有字节」的单元 ——
    * 判据与 `ingest()` 的 `!m.downloaded` 完全一致，杜绝「显示一套、下载另一套」。
    * 部分缺失的单元照常显示（用户要能看见「这一组里还差哪几集」）。
    */
   const visibleUnits = useMemo(() => {
-    let out = units
+    // BUG-1194 / M3：先按关键词 chip 收敛，再叠加字节态/登记态开关。
+    let out = chipFilteredUnits
     // BUG-1280 NG（2026-12-05 用户裁定）：状态唯一——「已入库」= 单元内所有成员都已登记。
     // 旧口径 some() 把部分登记相册整组暴露为可修正，导致未入库成员被拖进修正路径。
     // M17：后端缺字段时不做本地过滤（undefined 当 false 会全筛空），保留列表 + 显式提示。
@@ -523,9 +584,14 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
     // M14：字节态开关；M17 起与登记态互斥（handler 保证不会同时为 true）。
     if (onlyMissing) out = out.filter((u) => u.members.some((m) => !m.downloaded))
     return out
-  }, [units, onlyMissing, onlyRegistered, registeredUnsupported])
-  /** 被过滤隐去的单元数 —— 空态要说清「不是没有命中，是被开关筛掉了」。 */
-  const hiddenByMissing = units.length - visibleUnits.length
+  }, [chipFilteredUnits, onlyMissing, onlyRegistered, registeredUnsupported])
+  /** 被开关/chip 隐去的单元数 —— 空态要说清「不是没有命中，是被筛掉了」。 */
+  const hiddenByMissing = chipFilteredUnits.length - visibleUnits.length
+  /** 被 chip/开关隐藏但仍处于勾选态的单元：必须显式报数并可一键清掉，禁「看不见却被入库」。 */
+  const hiddenSelectedKeys = useMemo(() => {
+    const visible = new Set(visibleUnits.map((u) => u.key))
+    return [...selected].filter((k) => !visible.has(k))
+  }, [selected, visibleUnits])
 
   /** BUG-1109：组内落位顺序 = TG 发布序（messageId 升序），不是 itemId 升序。 */
   const unitRefs = useCallback(
@@ -743,24 +809,28 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
     })
   }, [])
 
-  /** 可勾选 = 组内还有缺字节成员、且本会话尚未提交过的单元（图片同样可下载；
-   *  是否进「剧集」由后端 kind 预切决定）。整组已入库或已提交的单元不再可勾。 */
-  const selectableUnits = useMemo(
-    () => units.filter((u) => !submitted.has(u.key) && u.members.some((m) => !m.downloaded)),
-    [units, submitted],
+  /** 可勾选 = 当前**可见**单元里组内还有缺字节成员、且本会话尚未提交过的单元。
+   *  BUG-1194 / M3：chip 隐去的单元不得进入默认全选/全选作用域。 */
+  const visibleSelectable = useMemo(
+    () => chipFilteredUnits.filter(
+      (u) => visibleUnits.some((v) => v.key === u.key)
+        && !submitted.has(u.key)
+        && u.members.some((m) => !m.downloaded),
+    ),
+    [chipFilteredUnits, visibleUnits, submitted],
   )
 
-  // 默认全选可入库单元（BUG-327 裁定：选中的 = 要下载的，用户只做减法）。
-  // 只在**首屏到位后执行一次**：不能随 `units` 变化重跑——翻页追加新单元时
+  // 默认全选**可见**可入库单元（BUG-327 裁定：选中的 = 要下载的，用户只做减法）。
+  // 只在**首屏到位后执行一次**：不能随单元变化重跑——翻页追加新单元时
   // 那会把用户已取消的勾选全部还原（见 loadMore 的增量合并）。
   useEffect(() => {
-    if (didInitSelect.current || loading || units.length === 0) return
+    if (didInitSelect.current || loading || visibleUnits.length === 0) return
     didInitSelect.current = true
-    setSelected(new Set(selectableUnits.map((u) => u.key)))
-  }, [loading, units, selectableUnits])
+    setSelected(new Set(visibleSelectable.map((u) => u.key)))
+  }, [loading, visibleUnits, visibleSelectable])
 
-  const allChecked = selectableUnits.length > 0 && selectableUnits.every((u) => selected.has(u.key))
-  const someChecked = selectableUnits.some((u) => selected.has(u.key))
+  const allChecked = visibleSelectable.length > 0 && visibleSelectable.every((u) => selected.has(u.key))
+  const someChecked = visibleSelectable.some((u) => selected.has(u.key))
   const selectAllRef = useRef<HTMLInputElement>(null)
   // 半选只能走 DOM 属性：`<input checked>` 表达不了 indeterminate，
   // 半选与「没选」长得一模一样，用户会以为自己没勾上（BUG-327）。
@@ -779,9 +849,19 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
   }, [])
 
   const toggleAll = useCallback(() => {
-    for (const u of selectableUnits) touchedRef.current.add(u.key)
-    setSelected(allChecked ? new Set() : new Set(selectableUnits.map((u) => u.key)))
-  }, [allChecked, selectableUnits])
+    // chip 后仍可见、且可入库的单元才是「全选」作用域（M3 / D3=A）。
+    const scope = chipFilteredUnits.filter((u) => visibleSelectable.some((v) => v.key === u.key))
+    for (const u of scope) touchedRef.current.add(u.key)
+    setSelected(allChecked ? new Set() : new Set(scope.map((u) => u.key)))
+  }, [allChecked, chipFilteredUnits, visibleSelectable])
+
+  const clearHiddenSelected = useCallback(() => {
+    setSelected((prev) => {
+      const next = new Set(prev)
+      for (const k of hiddenSelectedKeys) next.delete(k)
+      return next
+    })
+  }, [hiddenSelectedKeys])
 
   /**
    * 提交入库：按**单元**一组一次请求（BUG-341；组 = 相册，即用户口径的「组数据」）。
@@ -977,8 +1057,11 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
   }, [onIngested, t])
 
   const ingest = useCallback(async () => {
-    await submitIngest(units.filter((u) => selected.has(u.key)), false)
-  }, [units, selected, submitIngest])
+    // BUG-1194 / M3：被 chip/开关隐藏但仍勾选的单元不下发，杜绝「看不见却被入库」。
+    const visibleKeys = new Set(visibleUnits.map((u) => u.key))
+    const picked = chipFilteredUnits.filter((u) => selected.has(u.key) && visibleKeys.has(u.key))
+    await submitIngest(picked, false)
+  }, [chipFilteredUnits, visibleUnits, selected, submitIngest])
 
   /**
    * BUG-1168：重归只做一次选择。目标剧集弹窗提交后直接带着 `choice` 进这里，
@@ -1150,8 +1233,9 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
         >
           ← {t('tg.filterBack')}
         </Button>
+        {/* BUG-1194 / M3：标题不再重复规则名；规则名以可编辑 chip 出现在副条。 */}
         <h3 className="min-w-0 flex-1 truncate text-[14px] font-semibold text-fg-strong">
-          {t('tg.filterTitle', { label: filter.label })}
+          {t('tg.filterHitsTitle')}
         </h3>
         {/* M15（2026-12-02 用户：「你按钮加载哪里? 不能破坏布局」）：
             只看缺失的开关从**副条**移到标题栏，与计数并排。
@@ -1206,13 +1290,59 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
         </span>
       </header>
 
-      {/* M15：副条恢复原样（只放匹配说明），不再承载任何控件。 */}
-      <div className="shrink-0 border-b border-border-subtle/60 px-3 py-1.5 text-[12px] text-muted">
-        {/* label≡keyword 去重（BUG-330 v3）：两者相同时副条只留匹配说明，
-            不再渲染第二串与标题完全相同的关键词（用户「同一文字显示 2 串」）。 */}
-        {filter.label === filter.keyword
-          ? t('tg.filterMatchOn')
-          : `“${filter.keyword}” · ${t('tg.filterMatchOn')}`}
+      {/*
+       * BUG-1194 / M3：原副条静态「筛选：XXX」改成关键词 chip ——
+       * 首片 = 规则 keyword，X 可删，可再追加自定义文字（逗号分隔多片）。
+       * 只占这一行，不新增集号/季号控件（M2 已 NG 的旧条不恢复）。
+       */}
+      <div
+        className="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-border-subtle/60 px-3 py-1.5 text-[12px] text-muted"
+        data-testid="tg-filter-chip-bar"
+      >
+        <span className="shrink-0">{t('tg.filterMatchOn')}</span>
+        {keywordChips.map((chip, i) => (
+          <span
+            key={`${i}:${chip}`}
+            className="inline-flex h-7 shrink-0 items-center gap-1 rounded border border-border-subtle bg-surface-2 px-2 text-[12px] text-fg-mid"
+            data-testid="tg-filter-keyword-chip"
+          >
+            {chip}
+            <button
+              type="button"
+              className="flex h-6 w-6 shrink-0 items-center justify-center rounded hover:bg-accent/10"
+              aria-label={t('tg.filterKeywordChipRemove')}
+              title={t('tg.filterKeywordChipRemove')}
+              onClick={() => removeKeywordChip(i)}
+              data-testid="tg-filter-chip-remove"
+            >
+              ×
+            </button>
+          </span>
+        ))}
+        {chipInputOpen ? (
+          <input
+            autoFocus
+            value={chipDraft}
+            onChange={(e) => setChipDraft(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') { e.preventDefault(); addKeywordChips(chipDraft) }
+              if (e.key === 'Escape') { setChipDraft(''); setChipInputOpen(false) }
+            }}
+            onBlur={() => { addKeywordChips(chipDraft); setChipInputOpen(false) }}
+            placeholder={t('tg.filterKeywordChipHint')}
+            aria-label={t('tg.filterKeywordChipHint')}
+            className="h-8 min-w-0 flex-1 rounded border border-border-subtle bg-surface px-2 text-[12px] text-fg-strong"
+            data-testid="tg-filter-chip-input"
+          />
+        ) : null}
+        <button
+          type="button"
+          className="flex h-9 shrink-0 items-center rounded-md border border-border-subtle px-2 text-[12px] text-fg-mid hover:border-accent/40 hover:text-fg-strong"
+          onClick={() => setChipInputOpen(true)}
+          data-testid="tg-filter-chip-add"
+        >
+          {t('tg.filterKeywordChipAdd')}
+        </button>
       </div>
 
       {/* M17：旧后端（TG sidecar 进程未随 bin 更新）不返回 registered 字段 ⇒
@@ -1511,20 +1641,36 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
             className="min-w-0 flex-1 truncate text-[12px] text-muted"
             data-testid="tg-filter-selected-count"
           >
-            {t('tg.filterSelected', { n: selected.size })}
+            {t('tg.filterSelected', { n: selected.size - hiddenSelectedKeys.length })}
           </span>
           {/* 未选中仍渲染、只禁用（BUG-327）：按钮消失比灰着更难找。 */}
           <Button
             className="h-9 shrink-0 px-4 text-[13px] font-semibold"
             onClick={() => void ingest()}
-            disabled={ingesting || selected.size === 0}
+            disabled={ingesting || selected.size - hiddenSelectedKeys.length === 0}
             data-testid="tg-filter-ingest"
           >
             {ingesting
               ? t('tg.filterIngesting')
-              : t('tg.filterIngest', { n: selected.size })}
+              : t('tg.filterIngest', { n: selected.size - hiddenSelectedKeys.length })}
           </Button>
         </div>
+        {hiddenSelectedKeys.length > 0 ? (
+          <div
+            className="mt-1 flex items-center gap-2 text-[12px] text-fg-mid"
+            data-testid="tg-filter-chip-hidden-selected"
+          >
+            <span>{t('tg.filterChipHiddenNotice', { n: hiddenSelectedKeys.length })}</span>
+            <button
+              type="button"
+              className="h-6 shrink-0 rounded border border-border-subtle px-2 text-[12px]"
+              onClick={clearHiddenSelected}
+              data-testid="tg-filter-chip-hidden-clear"
+            >
+              {t('tg.filterChipHiddenClear')}
+            </button>
+          </div>
+        ) : null}
         {notice ? (
           <p className="mt-1 text-[12px] text-fg-mid" data-testid="tg-filter-notice">
             {notice}
