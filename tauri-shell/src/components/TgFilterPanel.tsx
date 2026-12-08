@@ -1308,10 +1308,61 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
         >
           ← {t('tg.filterBack')}
         </Button>
-        {/* BUG-1194 / M3：标题不再重复规则名；规则名以可编辑 chip 出现在副条。 */}
-        <h3 className="min-w-0 flex-1 truncate text-[14px] font-semibold text-fg-strong">
-          {t('tg.filterHitsTitle')}
-        </h3>
+        {/*
+         * BUG-1194 / M19+M20：标题位就是筛选输入框——规则关键词作可删标签，点「+ 添加文字」
+         * 就地展开输入。M20（用户 NG「位置不对/样式不对/组件多了一行」）删掉整个第二行副条：
+         * 控件与返回/状态按钮同一行、单行不换行、超宽横向滚动；caption-only 口径退到 title 提示。
+         */}
+        <div
+          className="flex h-9 min-w-0 flex-1 items-center gap-1.5 overflow-x-auto whitespace-nowrap rounded-md border border-border-subtle bg-surface px-2 text-[12px] text-muted"
+          data-testid="tg-filter-chip-bar"
+          title={t('tg.filterMatchOn')}
+          aria-label={t('tg.filterKeywordChipHint')}
+        >
+          {keywordChips.map((chip, i) => (
+            <span
+              key={`${i}:${chip}`}
+              className="inline-flex h-6 shrink-0 items-center gap-0.5 rounded bg-accent/10 px-1.5 text-[12px] text-fg-strong"
+              data-testid="tg-filter-keyword-chip"
+            >
+              {chip}
+              <button
+                type="button"
+                className="flex h-5 w-5 shrink-0 items-center justify-center rounded text-muted hover:bg-accent/20 hover:text-accent"
+                aria-label={t('tg.filterKeywordChipRemove')}
+                title={t('tg.filterKeywordChipRemove')}
+                onClick={() => removeKeywordChip(i)}
+                data-testid="tg-filter-chip-remove"
+              >
+                ×
+              </button>
+            </span>
+          ))}
+          {chipInputOpen ? (
+            <input
+              autoFocus
+              value={chipDraft}
+              onChange={(e) => setChipDraft(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') { e.preventDefault(); addKeywordChips(chipDraft) }
+                if (e.key === 'Escape') { setChipDraft(''); setChipInputOpen(false) }
+              }}
+              onBlur={() => { addKeywordChips(chipDraft); setChipInputOpen(false) }}
+              placeholder={t('tg.filterKeywordChipHint')}
+              aria-label={t('tg.filterKeywordChipHint')}
+              className="h-7 w-32 shrink-0 rounded border border-border-subtle bg-surface-2 px-2 text-[12px] text-fg-strong"
+              data-testid="tg-filter-chip-input"
+            />
+          ) : null}
+          <button
+            type="button"
+            className="flex h-7 shrink-0 items-center rounded px-1 text-[12px] text-fg-mid hover:text-accent"
+            onClick={() => setChipInputOpen(true)}
+            data-testid="tg-filter-chip-add"
+          >
+            {t('tg.filterKeywordChipAdd')}
+          </button>
+        </div>
         {/* M15（2026-12-02 用户：「你按钮加载哪里? 不能破坏布局」）：
             只看缺失的开关从**副条**移到标题栏，与计数并排。
             副条原本只有一行匹配说明（`py-1.5` ≈ 20px），塞进 `h-4` 复选框后
@@ -1364,61 +1415,6 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
             : t('tg.filterHits', { n: units.length })}
         </span>
       </header>
-
-      {/*
-       * BUG-1194 / M3：原副条静态「筛选：XXX」改成关键词 chip ——
-       * 首片 = 规则 keyword，X 可删，可再追加自定义文字（逗号分隔多片）。
-       * 只占这一行，不新增集号/季号控件（M2 已 NG 的旧条不恢复）。
-       */}
-      <div
-        className="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-border-subtle/60 px-3 py-1.5 text-[12px] text-muted"
-        data-testid="tg-filter-chip-bar"
-      >
-        <span className="shrink-0">{t('tg.filterMatchOn')}</span>
-        {keywordChips.map((chip, i) => (
-          <span
-            key={`${i}:${chip}`}
-            className="inline-flex h-7 shrink-0 items-center gap-1 rounded border border-border-subtle bg-surface-2 px-2 text-[12px] text-fg-mid"
-            data-testid="tg-filter-keyword-chip"
-          >
-            {chip}
-            <button
-              type="button"
-              className="flex h-6 w-6 shrink-0 items-center justify-center rounded hover:bg-accent/10"
-              aria-label={t('tg.filterKeywordChipRemove')}
-              title={t('tg.filterKeywordChipRemove')}
-              onClick={() => removeKeywordChip(i)}
-              data-testid="tg-filter-chip-remove"
-            >
-              ×
-            </button>
-          </span>
-        ))}
-        {chipInputOpen ? (
-          <input
-            autoFocus
-            value={chipDraft}
-            onChange={(e) => setChipDraft(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter') { e.preventDefault(); addKeywordChips(chipDraft) }
-              if (e.key === 'Escape') { setChipDraft(''); setChipInputOpen(false) }
-            }}
-            onBlur={() => { addKeywordChips(chipDraft); setChipInputOpen(false) }}
-            placeholder={t('tg.filterKeywordChipHint')}
-            aria-label={t('tg.filterKeywordChipHint')}
-            className="h-8 min-w-0 flex-1 rounded border border-border-subtle bg-surface px-2 text-[12px] text-fg-strong"
-            data-testid="tg-filter-chip-input"
-          />
-        ) : null}
-        <button
-          type="button"
-          className="flex h-9 shrink-0 items-center rounded-md border border-border-subtle px-2 text-[12px] text-fg-mid hover:border-accent/40 hover:text-fg-strong"
-          onClick={() => setChipInputOpen(true)}
-          data-testid="tg-filter-chip-add"
-        >
-          {t('tg.filterKeywordChipAdd')}
-        </button>
-      </div>
 
       {/* M17：旧后端（TG sidecar 进程未随 bin 更新）不返回 registered 字段 ⇒
           显式提示，禁止把 undefined 当 false 静默筛空。 */}

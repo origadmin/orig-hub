@@ -10,7 +10,9 @@
  * L1 纯口径函数：copyOk / commentOk / sqlOk（自测与牙齿共用，不依赖当前实现）。
  * L2 静态：zh-CN/en-US 的 tg.filterMatchOn、store.rs 匹配注释与筛选 SQL。
  * L3 反向：旧文案 / 旧注释 / caption OR file_name 各自必红。
- * L5 真 DOM：打开规则命中面板，副条文字不含「文件名」且明示消息正文。
+ * L5 真 DOM：打开规则命中面板，筛选控件的 caption 提示不含「文件名」且明示消息正文。
+ *   M20（2026-12-08 用户 NG「组件多了一行」）：第二行副条整行删除，口径改为控件 title 提示，
+ *   故本判据从「副条可见文字」改为「控件 title」——需求变更驱动的判据重写，非随代码放宽。
  *
  * Run: node tauri-shell/verify/verify_bug1309_caption_only_copy.cjs [--static-only] [--self-test] [--teeth]
  */
@@ -136,16 +138,15 @@ async function domGate() {
     )
     const snap = await page.evaluate(() => {
       const panel = document.querySelector('[data-testid="tg-filter-panel"]')
-      const rows = Array.from(panel.querySelectorAll('div'))
-      const sub = rows.find((el) => /匹配|Matches/.test(el.textContent || '') && el.children.length <= 3)
+      const bar = panel.querySelector('[data-testid="tg-filter-chip-bar"]')
       return {
-        text: (sub?.textContent || '').trim(),
+        text: (bar?.getAttribute('title') || '').trim(),
         rows: panel.querySelectorAll('[data-testid="tg-filter-hit"], [data-testid="tg-filter-group"]').length,
       }
     })
     ok('R0 真命中面板可打开', snap.rows > 0, `rows=${snap.rows}`)
-    ok('R1 副条不再宣称匹配文件名', !/文件名|file ?name/i.test(snap.text), JSON.stringify(snap.text))
-    ok('R2 副条明示匹配消息正文', /消息正文|caption|message text/i.test(snap.text), JSON.stringify(snap.text))
+    ok('R1 控件提示不再宣称匹配文件名', !/文件名|file ?name/i.test(snap.text), JSON.stringify(snap.text))
+    ok('R2 控件提示明示匹配消息正文', /消息正文|caption|message text/i.test(snap.text), JSON.stringify(snap.text))
     const out = path.join(ROOT, 'verify_shots', 'bug1309-caption-only-copy')
     fs.mkdirSync(out, { recursive: true })
     await page.screenshot(path.join(out, 'copy.png'))
