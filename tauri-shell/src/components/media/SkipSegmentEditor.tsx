@@ -1,8 +1,13 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Button } from '../ui/button'
 import { useTranslation } from '../../i18n'
 import { fmtDuration } from '../../lib/tgmedia'
 import { cn } from '../../lib/utils'
+import {
+  mediaItemSpriteJpgUrl,
+  mediaItemSpriteMetaUrl,
+} from '../../api/media'
+import { spriteTileBackground } from '../../lib/spriteFrame'
 
 /**
  * 区间编辑器（BUG-753 的标尺 + BUG-791 的**播放区间语义**）。
@@ -51,6 +56,16 @@ export function fmtTimecode(sec: number | null): string {
 
 type Seg = { start: string; end: string }
 
+/** BUG-1302 M3：只读雪碧图清单。字段与后端 `SpriteManifest` 一致，不需要全量。 */
+type SkipSpriteMeta = {
+  image?: string
+  cols: number
+  count: number
+  interval: number
+  tile_w: number
+  tile_h: number
+}
+
 /**
  * BUG-1202：新增播放区间的落点真源 = **现有区间的尾部之后**，不是补前面的空缺。
  *
@@ -84,12 +99,63 @@ export function SkipSegmentEditor(props: {
   onChange: (next: Seg[]) => void
   /** 任一改动都算「碰过」，保存时才会下发（三态之一）。 */
   onTouch: () => void
+  /** BUG-1302 M3：有视频条目时叠加只读时间轴帧条；不传则维持纯标尺。 */
+  itemId?: number
 }) {
   const { t } = useTranslation()
-  const { duration, segments, onChange, onTouch } = props
+  const { duration, segments, onChange, onTouch, itemId } = props
   const trackRef = useRef<HTMLDivElement | null>(null)
   const [drag, setDrag] = useState<{ i: number; edge: 'start' | 'end' } | null>(null)
+  const [sprite, setSprite] = useState<SkipSpriteMeta | null>(null)
+  const [spriteMissing, setSpriteMissing] = useState(false)
   const D = duration && duration > 0 ? duration : null
+
+  // 只读：/sprite/meta 404 就显示未生成；本组件绝不调用 /sprite（生成端点）。
+  useEffect(() => {
+    if (!itemId) {
+      setSprite(null)
+      setSpriteMissing(false)
+      return
+    }
+    const ctrl = new AbortController()
+    void fetch(mediaItemSpriteMetaUrl(itemId), { signal: ctrl.signal })
+      .then((r) => {
+        if (!r.ok) throw new Error('sprite meta unavailable')
+        return r.json()
+      })
+      .then((m: SkipSpriteMeta) => {
+        if (ctrl.signal.aborted) return
+        if (!m || !m.cols || !m.count || m.interval <= 0 || !m.tile_w || !m.tile_h) {
+          setSprite(null)
+          setSpriteMissing(true)
+          return
+        }
+        setSprite(m)
+        setSpriteMissing(false)
+      })
+      .catch(() => {
+        if (ctrl.signal.aborted) return
+        setSprite(null)
+        setSpriteMissing(true)
+      })
+    return () => ctrl.abort()
+  }, [itemId])
+
+  /** 点帧只把对应秒数写进当前（最后一段）区间端点，不另存帧号状态。 */
+  const fillFromFrame = (edge: 'start' | 'end', index: number) => {
+    if (!sprite) return
+    const sec = Math.round(index * sprite.interval)
+    if (!segments.length) {
+      onChange([{ start: edge === 'start' ? String(sec) : '', end: edge === 'end' ? String(sec) : '' }])
+      onTouch()
+      return
+    }
+    const i = segments.length - 1
+    onChange(
+      segments.map((g, idx) => (idx === i ? { ...g, [edge]: String(sec) } : g)),
+    )
+    onTouch()
+  }
 
   const update = (i: number, edge: 'start' | 'end', raw: string) => {
     const next = segments.map((g, idx) => (idx === i ? { ...g, [edge]: raw } : g))
@@ -204,6 +270,65 @@ export function SkipSegmentEditor(props: {
           </div>
         )
       })}
+
+      {/* BUG-1302 M3：有雪碧图时只读浏览时间轴；点帧只写秒数，绝不在此触发生成。 */}
+      {itemId ? (
+        <div className="flex flex-col gap-1" data-testid="episode-skip-sprite">
+          <p className="text-[10px] text-muted">{t('media.skipSpriteHint')}</p>
+          {sprite ? (
+            <div
+              className="grid gap-px rounded border border-border-subtle bg-surface-2/40 p-1"
+              style={{ gridTemplateColumns: `repeat(${sprite.cols}, minmax(0, 1fr))` }}
+              data-testid="episode-skip-sprite-strip"
+              data-cols={sprite.cols}
+              data-count={sprite.count}
+            >
+              {Array.from({ length: sprite.count }, (_, i) => {
+                const sec = Math.round(i * sprite.interval)
+                const label = fmtTimecode(sec)
+                return (
+                  <div
+                    className="relative min-w-0"
+                    key={i}
+                    data-testid={`episode-skip-sprite-frame-${i}`}
+                    data-seconds={sec}
+                  >
+                    <button
+                      type="button"
+                      className="block w-full"
+                      style={{
+                        ...spriteTileBackground(mediaItemSpriteJpgUrl(itemId), sprite.cols, i),
+                        aspectRatio: `${sprite.tile_w} / ${sprite.tile_h}`,
+                      }}
+                      onClick={() => fillFromFrame('start', i)}
+                      title={`${label} · ${t('media.skipSpriteFillStart')}`}
+                      aria-label={`${label} ${t('media.skipSpriteFillStart')}`}
+                      data-testid={`episode-skip-sprite-start-${i}`}
+                    />
+                    <span className="pointer-events-none absolute left-0 top-0 bg-black/60 px-0.5 text-[9px] tabular-nums text-white">
+                      {label}
+                    </span>
+                    <button
+                      type="button"
+                      className="absolute bottom-0 right-0 bg-black/70 px-0.5 text-[9px] text-white"
+                      onClick={() => fillFromFrame('end', i)}
+                      title={`${label} · ${t('media.skipSpriteFillEnd')}`}
+                      aria-label={`${label} ${t('media.skipSpriteFillEnd')}`}
+                      data-testid={`episode-skip-sprite-end-${i}`}
+                    >
+                      {t('media.skipSpriteFillEnd')}
+                    </button>
+                  </div>
+                )
+              })}
+            </div>
+          ) : spriteMissing ? (
+            <p className="text-[10px] text-muted" data-testid="episode-skip-sprite-missing">
+              {t('media.skipSpriteMissing')}
+            </p>
+          ) : null}
+        </div>
+      ) : null}
 
       {D ? (
         <div className="flex flex-col gap-1">

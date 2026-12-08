@@ -27,7 +27,13 @@ import { copyToClipboard } from '../../lib/env'
 import { cn } from '../../lib/utils'
 import { refreshWithFeedback } from '../../lib/refreshFeedback'
 import { fmtDuration, fmtSize } from '../../lib/tgmedia'
-import { listMediaItems, type MediaItem } from '../../api/media'
+import {
+  cancelPreviewJob,
+  listMediaItems,
+  listPreviewJobs,
+  type MediaItem,
+  type PreviewJob,
+} from '../../api/media'
 import { fetchTgTools, type TgTools } from '../../api/tg'
 import {
   cancelTranscodeJob,
@@ -114,6 +120,18 @@ function jobsSignature(js: TranscodeJob[]): string {
     .join('|')
 }
 
+/** BUG-1302 M5：媒体图片任务签名，与转码任务共用同一条轮询 lane。 */
+function previewJobsSignature(js: PreviewJob[]): string {
+  return js
+    .map(
+      (j) =>
+        `${j.id}:${j.status}:${j.completed}/${j.total}:${j.currentItem ?? ''}:${j.cancelRequested ? 1 : 0}:${j.reason ?? ''}`,
+    )
+    .join('|')
+}
+
+const previewLive = (j: PreviewJob) => j.status === 'queued' || j.status === 'running'
+
 /** 转码错误的**有界人类摘要**（BUG-971：原始技术串不得直出，只进复制报告）。 */
 function transcodeErrorSummary(raw: string, t: (k: string, o?: Record<string, string | number>) => string): string {
   const lines = raw.split('\n').filter((l) => l.trim() !== '')
@@ -140,6 +158,8 @@ export function TranscodePanel(props: {
 
   const [jobs, setJobs] = useState<TranscodeJob[]>([])
   const [jobsError, setJobsError] = useState<string | null>(null)
+  /** BUG-1302 M5：媒体图片生成任务（与转码任务共用同一轮询 lane）。 */
+  const [previewJobs, setPreviewJobs] = useState<PreviewJob[]>([])
   /** 次工具栏状态分段（默认全部 —— 一进来先看全局，再收窄）。 */
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all')
   /** 并发徽标真源 = GET /queue（读端点只读；**不轮询**，见文件头铁律 5）。 */
@@ -165,6 +185,8 @@ export function TranscodePanel(props: {
   const jobsRef = useRef<TranscodeJob[]>([])
   /** 上一条已落地的快照签名（等值短路）。 */
   const jobsSigRef = useRef('')
+  const previewJobsRef = useRef<PreviewJob[]>([])
+  const previewSigRef = useRef('')
 
   /** ffmpeg 检查：与播放/设置同一真源（`/api/tools`），不另起一套探测。 */
   const refreshTools = useCallback(async () => {
@@ -203,11 +225,10 @@ export function TranscodePanel(props: {
   }, [refreshTools, refreshQueueCfg])
 
   /**
-   * **本页唯一的刷新链**（BUG-973）：注册一条 lane 到全局更新循环。
+   * **本页唯一的刷新链**（BUG-973 + BUG-1302 M5）：注册一条 lane 到全局更新循环。
    *
-   * - 一个端点（`/transcode/jobs`）—— queue 已退出轮询；
-   * - 5s 一拍（`MIN_INTERVAL_MS` 硬下限，想快也快不了）；
-   * - `gate` = 存在 queued/running ⇒ 全部终态后**零请求**；
+   * - 一条 lane、一次 tick 同时拉转码任务与媒体图片任务 —— **不新建第二条轮询源**；
+   * - 5s 一拍（`MIN_INTERVAL_MS` 硬下限），两类任务都终态后降到 30s 兜底；
    * - 签名等值短路 ⇒ 没有可见变化就不重渲染；
    * - 抛错交给 poller 退避（×2 → 60s）。
    */
@@ -219,20 +240,28 @@ export function TranscodePanel(props: {
       jobsRef.current = d
       setJobs(d)
     }
+    const applyPreview = (d: PreviewJob[]) => {
+      const sig = previewJobsSignature(d)
+      if (sig === previewSigRef.current) return
+      previewSigRef.current = sig
+      previewJobsRef.current = d
+      setPreviewJobs(d)
+    }
     const un = addPollLane({
       key: 'transcode-jobs',
       /*
        * 分档而不是两条 lane：有任务在跑 5s（§D1 上限频率），全部终态 30s 兜底。
        * 兜底存在的唯一理由：**外部入队**（另一窗口 / 脚本 / 引擎重启后的恢复）
        * 没有 SSE 事件可发（`SseEvent` 只有下载与 activity 两类），不兜底就永远看不见。
-       * 空闲 30s 一次单请求 = 2 rpm，不构成「循环刷新」。
        */
-      intervalMs: () => (jobsRef.current.some(isLive) ? 5000 : 30000),
+      intervalMs: () =>
+        jobsRef.current.some(isLive) || previewJobsRef.current.some(previewLive) ? 5000 : 30000,
       tick: async () => {
         try {
-          const d = await fetchTranscodeJobs()
+          const [d, pd] = await Promise.all([fetchTranscodeJobs(), listPreviewJobs()])
           if (!aliveRef.current) return
           apply(d)
+          applyPreview(pd)
           setJobsError(null)
         } catch (e) {
           if (!aliveRef.current) return
@@ -312,6 +341,16 @@ export function TranscodePanel(props: {
       setActionError(e instanceof Error ? e.message : String(e))
     }
   }
+  /** BUG-1302 M5：取消只停止后续条目，已落盘产物保留。 */
+  const onCancelPreview = async (id: string) => {
+    try {
+      await cancelPreviewJob(id)
+      await runPollLaneNow('transcode-jobs')
+    } catch (e) {
+      setActionError(e instanceof Error ? e.message : String(e))
+    }
+  }
+
   const onRemove = async (id: number) => {
     try {
       await deleteTranscodeJob(id)
@@ -628,6 +667,61 @@ export function TranscodePanel(props: {
                 onPlayCollection={setPlayJobId}
               />
             ))
+          )}
+        </div>
+
+        {/* BUG-1302 M5：媒体图片生成任务。逐条明细在这里，底栏不常驻 ffmpeg 进程字。 */}
+        <div
+          className="shrink-0 border-t border-border-subtle px-3 py-2"
+          data-testid="preview-jobs-section"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <p className="text-[11px] font-medium text-fg-strong">{t('transcode.mediaImageJobs')}</p>
+            <span className="text-[10px] tabular-nums text-muted" data-testid="preview-jobs-count">
+              {previewJobs.length}
+            </span>
+          </div>
+          {previewJobs.length === 0 ? (
+            <p className="mt-1 text-[10px] text-muted" data-testid="preview-jobs-empty">
+              {t('transcode.mediaImageEmpty')}
+            </p>
+          ) : (
+            <div className="mt-1 flex max-h-24 flex-col gap-1 overflow-y-auto">
+              {[...previewJobs].reverse().map((j) => (
+                <div
+                  key={j.id}
+                  className="flex items-center gap-2 rounded border border-border-subtle bg-surface-2/40 px-2 py-1"
+                  data-testid={`preview-job-${j.id}`}
+                  data-status={j.status}
+                >
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-[10px] text-fg-strong">
+                      {j.status} ·{' '}
+                      {t('transcode.mediaImageProgress', {
+                        done: j.completed,
+                        total: j.total,
+                        current: j.currentItem ?? '—',
+                      })}
+                    </p>
+                    {j.reason ? (
+                      <p className="truncate text-[10px] text-warning" data-testid={`preview-job-reason-${j.id}`}>
+                        {t('transcode.mediaImageReason', { reason: j.reason })}
+                      </p>
+                    ) : null}
+                  </div>
+                  {previewLive(j) ? (
+                    <button
+                      type="button"
+                      className="shrink-0 text-[10px] text-muted hover:text-fg-strong"
+                      onClick={() => void onCancelPreview(j.id)}
+                      data-testid={`preview-job-cancel-${j.id}`}
+                    >
+                      {t('transcode.mediaImageCancel')}
+                    </button>
+                  ) : null}
+                </div>
+              ))}
+            </div>
           )}
         </div>
       </PageTemplate>

@@ -5,10 +5,10 @@ module: engine+shell
 date: 2026-11-27
 decided-by: 用户（2026-11-27「首先是功能位置,我定位是在媒体库或者媒体库详情. 操作是点击后需求化所有图片,雪碧图,浏览图,等等从视频获取. 评估并补充完整功能,模块和设计,然后修复添加这个问题. 并结合当前换图优化设计功能.」）
 decided-at: 2026-11-27
-landed-in: tauri-shell/src/components/media/SeriesDetail.tsx,tauri-shell/src/api/media.ts,download-engine/crates/orig-media/src/routes.rs,download-engine/crates/orig-media/Cargo.toml,download-engine/crates/orig-daemon/src/routes.rs
+landed-in: tauri-shell/src/components/media/SeriesDetail.tsx,tauri-shell/src/components/media/Lightbox.tsx,tauri-shell/src/components/media/SkipSegmentEditor.tsx,tauri-shell/src/components/SettingsPanel.tsx,tauri-shell/src/api/media.ts,download-engine/crates/orig-media/src/routes.rs,download-engine/crates/orig-media/Cargo.toml,download-engine/crates/orig-daemon/src/routes.rs
 superseded-by: —
-scope: 媒体库详情「生成浏览图」：从视频显式生成并落库雪碧图（换图）与浏览图 poster（浏览），帧格可浏览并作为换图候选；BUG-1201 需求簇的模块规格
-enforced-by: 改预览帧生成入口、批量端点、换图候选抽帧或 SpriteThumb 前先对齐本文件 §4–§7
+scope: 媒体库详情「生成浏览图」：从视频显式生成并落库雪碧图（换图）与浏览图 poster（浏览），帧格可浏览并作为换图候选；质量配置、时间轴浏览、浏览图优先与后台任务由 BUG-1302 扩展
+enforced-by: 改预览帧生成入口、质量配置、时间轴浏览、后台任务、批量端点、换图候选抽帧或 SpriteThumb 前先对齐本文件 §4–§7
 ref: docs/standards/module-spec.md；docs/design/specs/feature-playback.md §6.1 / §6.4；docs/design/specs/feature-transcode-budget.md §4 / §6；docs/standards/ui-entries.md；git-bug BUG-1201
 ---
 
@@ -165,14 +165,45 @@ ref: docs/standards/module-spec.md；docs/design/specs/feature-playback.md §6.1
 - **背景定位唯一实现**：`tauri-shell/src/lib/spriteFrame.ts::spriteTileBackground(image, cols, index)` 返回 `backgroundImage` / `backgroundSize` / `backgroundPosition` / `backgroundRepeat`。`backgroundSize = ${cols*100}% ${cols*100}%`，位置按 `col/(cols-1)`、`row/(cols-1)` 百分比取值（`cols===1` 取 `0%`）。**分母恒是 `cols`**，不是 `manifest.rows` —— ffmpeg 恒生成 `tile=10x10`，`rows` 只是有效帧行数。
 - **消费点**：换图器候选 `SpriteThumb` 与逐帧面板 `frame-pick-cell` 必须都调该 helper；禁止各自写 `-col*tile_w px` 原生像素定位（`max-h-full` / 弹性槽会把单格截掉一截）。两处显示槽还必须按 manifest 的 `tile_w / tile_h` 设 `aspectRatio`，竖版单格不能被固定 16:9 槽拉伸。
 - **生成参数**：`sprite_tile_dims()` 长边 384（横 384×216 / 竖 216×384 / 方 384×384，均为偶数）；ffmpeg `-q:v 4`；`SPRITE_REV = v4`。旧 v3 产物不再命中，显式生成后自然换新。
-- **真源边界**：仍只有 `ensure_sprite_manifest()` 一处 ffmpeg，浏览图继续从同一张雪碧图裁中间帧；本条只改显示几何与同一产物的分辨率/编码质量。
+- **真源边界**：BUG-1301 的几何修复（百分比背景映射）继续有效；「只有一处 ffmpeg」由 BUG-1302 M4 扩展为「一处编排真源内的两段 ffmpeg」，见 §4.12。
+
+### 4.11 媒体库预览图质量配置（BUG-1302 M2）
+
+- **设置键**：`media.preview.tile_long`（默认 384，256/384/512/768）、`media.preview.sprite_quality`（默认 4，2–6，越小越清晰）、`media.preview.poster_quality`（默认 88，75/88/92/95）、`media.preview.interval_min_secs`（默认 4，2–30）。
+- **端点**：
+  - `GET /api/media/preview/settings` → `{ ffmpegEnabled, ffmpegAvailable, configurable, tileLong, spriteQuality, posterQuality, intervalMinSecs }`。
+  - `PUT /api/media/preview/settings` 只接受上述四个数值键；未知键、越界值 ⇒ 422；`ffmpegEnabled=false` 或 ffmpeg 不可解析 ⇒ 409，原因原文返回。
+- **gate 真源**：`ffmpegEnabled` 读 `ffmpeg.enabled`，`ffmpegAvailable` 走 `resolve_ffmpeg_tool_from()` 同一解析链；配置页控件 `disabled={!configurable}` 且必须显示不可配置原因，禁止空灰开关。
+- **产物失效**：产物版本键 = `v4-<tile_long>-<sprite_quality>-<poster_quality>-<interval_min_secs>`，参与 jpg/json/poster.done 文件名；配置改变后旧产物不再命中，显式生成即换新版，不手动清缓存。
+- **默认行为**：缺省键继续使用 BUG-1301 的 384 / 4 / 88 / 4；配置只改变参数，不改变 M5「完成即存储」与产物消费者边界。
+
+### 4.12 浏览图优先、雪碧图随后（BUG-1302 M4）
+
+- **唯一编排真源**：`ensure_preview_artifacts(st, id)`；批量端点与后台作业都必须调用它，禁止各自拼 ffmpeg。
+- **阶段 1 · 浏览图**：先按时间轴取目标帧（`floor(count/2) * interval`，无 manifest 时按 `duration` 推导 interval），用配置中的 `posterQuality` 直接写 `media_item.poster` 与版本化完成标记；已存在合法浏览图时跳过，不重复 spawn。
+- **阶段 2 · 雪碧图**：再调用 `ensure_sprite_manifest()` 生成整段时间轴雪碧图；其内部缓存命中不得覆盖阶段 1 已落库浏览图（标记存在即保留）。
+- **闸门**：两段都过 `transcode_slots()`，同 item 仍由 `SPRITE_LOCKS` 单飞；播放会话期 ffmpeg 恒 0 不退让。
+- **失败语义**：浏览图失败但雪碧图成功 ⇒ `sprite_only` + 原文原因；雪碧图失败但浏览图已落库 ⇒ `poster_only` + 原文原因；两者都无 ⇒ `failed`。产物事实始终优先于本次成败。
+
+### 4.13 后台图片任务端点（BUG-1302 M5）
+
+- `POST /api/media/preview/jobs`：请求 `{ itemIds: number[] }`（1..=200，去重保序），返回 `{ jobId }`；创建后立刻返回，逐条处理在后台执行。
+- `GET /api/media/preview/jobs`：只读快照，字段 `{ jobId, status, total, done, currentItemId, reason, startedAt, finishedAt }`；状态取 `queued|running|done|cancelled|failed`。
+- `POST /api/media/preview/jobs/:id/cancel`：幂等取消；只停止后续条目，已落盘产物保留。
+- 任务列表落在转码插件页「媒体图片」区；注册到全局唯一更新循环，空闲零请求。底栏不新增 ffmpeg 常驻明细（`shell-statusbar.md §8`）。
+
+### 4.14 灯箱叠层（BUG-1302 M1）
+
+- `DialogShell` 普通弹窗仍 `z-50`；`Lightbox` 改 `z-[70]`，锚内容框 `top-[var(--titlebar-h)]` 不变。
+- 灯箱是当前最上层查看态：从生成面板点浏览图必须直接可见可点，不允许被生成面板遮住。判据读 computed `zIndex` 与命中顺序，不只数节点存在。
 
 ---
 
 ## 5. 更新频率与刷新模型
 
-- **通道**：面板打开 1 次纯读 `GET /sprite/status` + 用户显式逐条 `POST /sprite/generate`；无轮询、无 SSE、无定时器。
+- **通道**：面板打开 1 次纯读 `GET /sprite/status` + 用户显式逐条 `POST /sprite/generate`；无轮询、无 SSE、无定时器。后台作业另走 `GET /api/media/preview/jobs`，注册到全局唯一更新循环（有活 5s / 空闲 30s）。
 - **节奏**：「生成全部」= 前端按剧集顺序**逐条** POST（每次 `item_ids` 仅 1 个 id），每条返回立刻回填该行并推进进度；点 `关闭 / 取消`、标题 ✕ 或 Esc 即 `AbortController.abort()`，停止提交后续条目。已在跑的单条不回滚，已落盘产物保留。
+- **后台模式**：面板「后台生成」提交 `POST /api/media/preview/jobs` 后即关闭面板；逐条进度在转码插件页「媒体图片」任务行呈现，取消走任务行，不再复用面板的 `AbortController`。
 - **门控条件**：入口只在媒体库详情（`SeriesDetail`）渲染；播放器打开期间不渲染此入口；生成中面板**仍可关闭**，关闭即取消；已提交请求的响应按 abort 语义丢弃，不写回已关闭面板。
 - **同源纪律**：批量生成仍只走 `ensure_sprite_manifest()` 一份真源；浏览图只从该真源产出的雪碧图裁剪，不新增第二条 ffmpeg 拼图、不新增第二份产物命名。
 - **性能判据**：同内容键重复点击 ⇒ 服务端读缓存、ffmpeg 进程数 0；再次打开面板 ⇒ 纯读状态端点回填，ffmpeg 进程数 0；换图器首开时每个视频最多 1 次 `/sprite/meta` 请求（`SpriteThumb` 的 `cbRef` + `AbortController` 防线保持，BUG-1057），不得出现「请求 → onReady → 父重渲染 → 再请求」循环。
@@ -190,6 +221,7 @@ ref: docs/standards/module-spec.md；docs/design/specs/feature-playback.md §6.1
 | `pending` | 前端单条请求在途（**本地态**，后端不返回） | `media.previewFrames.generating` | 否 |
 | `ready` | manifest + jpg 在盘，且浏览图完成标记 + `poster` 已落库 | `media.previewFrames.ready` | 是 |
 | `sprite_only` | manifest + jpg 在盘，但浏览图未落库（含浏览图编码失败） | `media.previewFrames.spriteOnly` | 是（换图），浏览图失败仍可重试 |
+| `poster_only` | 浏览图已落库但 manifest + jpg 未生成（BUG-1302 阶段 1 成功、阶段 2 失败/取消） | `media.previewFrames.posterOnly` | 否（换图不可用），保留浏览图，可重试雪碧图 |
 | `not_applicable` | 非 video / 无本地字节 / 无时长（`Ok(None)`） | `media.previewFrames.notApplicable` | 否 |
 | `not_found` | 条目不存在 | `media.previewFrames.notFound` | 否 |
 | `disabled` | ffmpeg 插件关闭 | `media.previewFrames.disabled` | 否，指向设置 |
@@ -213,6 +245,11 @@ ref: docs/standards/module-spec.md；docs/design/specs/feature-playback.md §6.1
 8. `data-ready=0` 的换图候选不可点；视频候选必须渲染为抽帧格，不得 `<img src=video>`。
 9. 失败分型必须落到 §6.1 的枚举与原文原因，不允许统一折叠成「生成失败」。
 10. 规格先于代码：本文件落盘后才允许改产品代码（`docs/standards/module-spec.md`）。
+11. 质量配置未过 ffmpeg gate 时不得写入；UI 控件禁用且显示原因，PUT 409。
+12. 配置参与产物版本键；改配置后旧文件名不再命中，禁止「参数改了仍读旧图」。
+13. 播放区间帧条只读 `/sprite/meta` + `/sprite.jpg`，调用 `/sprite`（会生成）即 FAIL。
+14. 浏览图优先与雪碧图后台都必须由 `ensure_preview_artifacts()` 编排；另起第二套独立 ffmpeg 拼图即 FAIL。
+15. 后台任务列表不得常驻底栏；底栏逐进程刷 ffmpeg 明细即 FAIL。
 
 ---
 
@@ -225,7 +262,8 @@ ref: docs/standards/module-spec.md；docs/design/specs/feature-playback.md §6.1
   - `tauri-shell/verify/verify_bug1201_preview_frames.cjs`：常态断言入口 / 批量端点 / 状态分型 / 单飞真源 / **生成完成存储（poster）** / **纯读状态端点** / **逐条可取消** / 播放期隔离 / 双语键 / UI 登记；`--teeth` 逐项反向变异必须 FAIL + exit 1（装回第二套 ffmpeg、移除播放期隔离、去掉 `data-ready=0` 禁用、把失败折叠成统一文案、绕过 `ensure_sprite_manifest`、回退整批 POST、删掉 poster 落库、把只读端点改回生成、busy 期禁关闭各自判红）。
   - `download-engine/verify/verify_bug1201_live_api.py --base <daemon>`：需 dev 栈运行；断言 422 边界、单条结果形状与状态分型、同键二次缓存命中、**ready 条目的 `poster` 非空且 `media_item.poster` 已落库**、**纯读 status 不触发生成**、生成结束 ffmpeg 归零；无 video 样本时相应项标 SKIP 不算绿。
   - `cargo test -p orig-media browse_poster_tests`：Rgba8 透明 tile 必须能编成合法 JPEG（magic `FF D8 FF`），且透明像素合成白底而非黑；反向证伪：把 `encode_poster_jpeg()` 换回直接 `write_to(Jpeg)` 必须 FAIL。
-- **正向（真栈）**：媒体库详情点「生成浏览图」→ 面板列出本剧全部视频集；点「生成全部」后逐行变 `ready`，帧格真实出图；同一批再次点击不新增 ffmpeg 进程（`GET /api/media/transcode/active.count` 回 0）；打开换图器，本剧层的视频候选 `data-ready=1` 且可点选；换图写入后详情主图变化。
+  - `tauri-shell/verify/verify_bug1302_media_preview_config.cjs`：L1 配置边界纯函数 + L2 静态结构 + L3 反向证伪 + L4 真 daemon API + L5 真浏览器 DOM（灯箱层级、配置 gate、区间帧条、任务列表）。
+- **正向（真栈）**：媒体库详情点「生成浏览图」→ 面板列出本剧全部视频集；点「生成全部」后逐行变 `ready`，帧格真实出图；同一批再次点击不新增 ffmpeg 进程（`GET /api/media/transcode/active.count` 回 0）；打开换图器，本剧层的视频候选 `data-ready=1` 且可点选；换图写入后详情主图变化。点浏览图开灯箱可见且在弹窗之上；区间编辑有雪碧图时帧条可读；后台生成在任务列表逐条推进与取消。
 - **反向（必须 FAIL + exit 1）**：① 在播放器打开状态下让入口渲染或让 `/sprite` 触发生成；② 换图器出现 `<img src=视频本体>` 或 `data-ready=0` 仍可点；③ 后端批量端点绕开 `ensure_sprite_manifest()` 自行 spawn ffmpeg；④ 把 `throttled` / `disabled` / `exhausted` 折叠成同一个「生成失败」；⑤ 换图器打开时同一 item 的 `/sprite` 请求随父重渲染递增（BUG-1057 回归）。
 - **门禁归属**：`npx tsc --noEmit`、`cargo test -p orig-media`、`cargo check -p orig-daemon`、`scripts/check-docs.py --changed-only docs/design/specs/feature-preview-frames.md`、`scripts/check_ui_entries.py`、`scripts/check-i18n-keys.py`、`tauri-shell/verify/MANIFEST.md`。
 - **交付**：`scripts/check-delivery.py` PASS，`bin/orig-hub.exe` 更新；真机 GUI 验收交用户（`BUG-1201` 保持 OPEN 直到用户按编号确认）。
@@ -241,6 +279,7 @@ ref: docs/standards/module-spec.md；docs/design/specs/feature-playback.md §6.1
 | 2026-11-30 | 用户交付后判 NG（三项承诺未兑现：卡死 / 只有帧图无浏览图 / 每次进入清零重新生成）；git-bug 复报 + stage 退回 `分析`，本文件补 M4 根因台账；本轮未改产品代码 | git-bug BUG-1201 `68b8dd6` 复报评论；本文件 M4 |
 | 2026-11-30 | 用户裁定「所有生成的图要么为了浏览，要么为了换图；核心还是生成完成存储」，否定逐项产品形态选项并要求三项一起修；本文件先落 M5 规格：一次生成完成落 poster + sprite 两类存储，纯读状态回填，逐条可取消 | 用户原话 M5；本文件 §1 / §4.1 / §4.5 / §4.6 / §5 / §6 / §7；git-bug BUG-1201 |
 | 2026-11-30 | 用户复报「图片生成异常: encode browse poster: The encoder or decoder for Jpeg does not support the color type `Rgba8`」；补 M7 JPEG 色彩类型契约，回写 BUG-1201（不新开号） | 用户原话 M7；本文件 §4.1；git-bug BUG-1201 `68b8dd6` |
+| 2026-12-08 | BUG-1301 交付后用户复报清晰度仍不足，并提出灯箱层级、质量配置、区间雪碧图浏览、浏览图优先与后台任务；新开 BUG-1302，BUG-1301 NG 退回。规格先落 M16 五项裁定，再动代码 | 用户原话 M1–M5；`decisions/media-preview-quality-and-background-jobs-2026-12-08.md`；本文件 §4.11–§4.14 / §5 / §6 / §7；git-bug BUG-1302 |
 
 ## 复报诊断（2026-11-30，交付后 NG）
 
@@ -327,3 +366,4 @@ M5 裁定后的收敛（2026-11-30）：三项不再当作独立 UI 补丁，而
 | `M13` | 2026-12-02「从图片来看,底部是脱离整体框的,所有导致移动上去底部框圆角被破坏.我感觉需要重新设计这个组件,让点击按钮不在超出规格.」 | 确认不是“样式回退”，而是全宽贴片依赖父级裁切 + `backdrop-blur` 合成层导致底部方角露出。裁定：收口为唯一 `PosterPickButton`，按钮自带 `rounded-b-lg` 与父框对齐，去掉 `backdrop-blur`，聚焦环改 inset；仍保持全宽底部贴片，不改成图外按钮。已落地并加静态判据 | 本文件 §3 / §10.4；`tauri-shell/src/components/media/SeriesDetail.tsx`；`tauri-shell/verify/verify_poster_pick_geometry.cjs` |
 | `M14` | 2026-12-02 六条复报（红框错误筛选 / 换图逻辑 / 浏览图大小再发 / 次工具栏 px / TG 点击卡死 / TG 只看缺失） | **① 红框错误筛选**：文件域「全部水印判定」是恒空壳 —— 真栈 2210 条 `media_item` 仅 3 条非零判定（全 =2），且全在 `.blobs/<hash>`，而 `/api/files` 跳过一切 `.` 开头目录 ⇒ 文件域 `verdictOf()` 恒 0 ⇒「未标注」≡「全部」、「原厂·优质」恒 0 行、「脏水印」恒 0 行（全库 0 条）。按域界限 + 存在≠可用 + BUG-467 三条同向裁定：**撤销文件域次工具栏整行**，水印判定唯一落点回到网格分类视图（服务端过滤真收敛）；并移除文件域行集的 `watermarkVerdict` 过滤，杜绝「网格选了判定→切文件域整页 0 行」的跨视图污染。**② 换图受体**：逐帧入口只对 `pickTarget==='episode'` 开放 + onClick 受体守卫（`media_series` 无 `cover_frame_index`，cover 目标没有帧号可写）。**③ 浏览图大小**：两类图外框统一 `h-24 w-24` 固定槽 + 内图 `object-contain`（M11 的 P1 落地）。**④ 次工具栏 px**：三个下拉去掉 `h-7 text-[11px]` 覆写，回到 `NativeSelect` 默认 `h-8` + `text-xs`(12px) —— 11px 不在 `style.md` §3 的 13/12/10 三档里，h-7 与工具栏 h-8 同屏不齐。**⑤ TG 点击卡死**：频道/分组/监控三个 state 用模块级 last-known 初始化，数据 effect 去掉 `alive` 门槛（旧链路 health→3 页串行 fetchDialogs，538 频道期间纯空白）。**⑥ TG 只看缺失**：加 `onlyMissing` 开关，显示口径收敛到与 `ingest()` 同一个 `!m.downloaded` 判据 | 本文件 §3 / §9；`MediaLibraryPanel.tsx`；`SeriesDetail.tsx`；`TgPanel.tsx`；`TgFilterPanel.tsx`；判据 `verify_media_filter_surface.cjs` / `verify_poster_pick_target.cjs` / `verify_preview_frame_slots.cjs` / `verify_tg_panel_first_paint.cjs` / `verify_tg_filter_only_missing.cjs` |
 | `M15` | 2026-12-08「选帧的浏览图显示有问题,被不正常截取了. 生成图的清晰度也有问题,需要稍微再清晰点,现在打开就是马赛克.」 | 两项根因分离：① 选帧格按原生像素定位背景、显示槽却是弹性的 ⇒ 单格被切；统一改百分比背景映射（分母 `cols`，因为 ffmpeg 恒 10×10），两处消费点共用同一 helper。② 单格长边 160 + mjpeg `-q:v 7` + 默认 JPEG 75 ⇒ 放大即马赛克；长边提到 384、`-q:v 4`、JPEG 88，并升 `SPRITE_REV v4` 让旧低清缓存失效。守 BUG-1201 M5「唯一 ffmpeg 真源」不变 | 本文件 §4.1 / §4.10；`docs/design/decisions/sprite-frame-clarity-2026-12-08.md`；`download-engine/crates/orig-media/src/routes.rs`；`tauri-shell/src/lib/spriteFrame.ts` / `components/media/SeriesDetail.tsx`；git-bug BUG-1301 `5100ecd` |
+| `M16` | 2026-12-08 16:28「点击图片显示的浏览图在弹窗后面出现…清晰度还是不够…配置里面添加媒体库相关设置…设置播放区间的时候如果有雪碧图是不是可以浏览了…浏览图先生成,雪碧图作为后台任务…图片生成转码放在后台任务列表里面」 | BUG-1301 NG 退回；新开 BUG-1302。五项裁定：灯箱升到 `z-[70]`；四项媒体库质量配置受 ffmpeg gate 并参与产物版本键；区间编辑只读雪碧图帧条；`ensure_preview_artifacts()` 先浏览图后雪碧图；后台作业进任务列表，底栏不逐 ffmpeg 常驻 | 本文件 §4.11–§4.14 / §5 / §6 / §7；`decisions/media-preview-quality-and-background-jobs-2026-12-08.md`；`specs/feature-play-interval-toggle.md §8`；`specs/shell-statusbar.md §8`；git-bug BUG-1302 |

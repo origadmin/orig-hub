@@ -4003,6 +4003,21 @@ fn media_router(state: Arc<orig_media::state::AppState>) -> axum::Router {
             "/api/media/items/sprite/status",
             get(orig_media::routes::sprite_status_batch),
         )
+        // BUG-1302 M2/M5：媒体预览质量配置 + 图片生成后台任务（进程内队列）。
+        .route(
+            "/api/media/preview/settings",
+            get(orig_media::routes::get_media_preview_settings)
+                .put(orig_media::routes::put_media_preview_settings),
+        )
+        .route(
+            "/api/media/preview/jobs",
+            get(orig_media::routes::list_preview_jobs)
+                .post(orig_media::routes::create_preview_job),
+        )
+        .route(
+            "/api/media/preview/jobs/:id/cancel",
+            axum::routing::post(orig_media::routes::cancel_preview_job),
+        )
         // BUG-208：浏览器无硬件 HEVC 时的兼容流（按需实时转码 H.264 + 代理缓存）。
         .route("/api/media/items/:id/stream", get(orig_media::routes::media_item_stream))
         // BUG-844：预烤调度的唯一真源在引擎。前端一次声明「焦点 + 序列」，

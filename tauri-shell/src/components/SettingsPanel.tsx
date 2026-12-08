@@ -55,6 +55,12 @@ import {
   type ToolInstallState,
   type TgTools,
 } from '../api/tg'
+import {
+  loadMediaPreviewSettings,
+  saveMediaPreviewSettings,
+  type MediaPreviewSettings,
+  type MediaPreviewSettingsPatch,
+} from '../api/media'
 import { isTauri, copyToClipboard } from '../lib/env'
 import { openPathInSystem } from '../lib/reveal'
 import { restartDaemon, tgSaveConfig } from '../api/tauri'
@@ -957,6 +963,10 @@ export function SettingsPanel({
   const [ffDeviceDraft, setFfDeviceDraft] = useState<string | null>(null)
   const [ffProxyDraft, setFfProxyDraft] = useState<string | null>(null)
   const [ytdlpPathDraft, setYtdlpPathDraft] = useState<string | null>(null)
+  // BUG-1302 M2：媒体库预览图质量配置；与 ffmpeg 探测状态同源联动。
+  const [previewSettings, setPreviewSettings] = useState<MediaPreviewSettings | null>(null)
+  const [previewErr, setPreviewErr] = useState<string | null>(null)
+  const [previewSaving, setPreviewSaving] = useState(false)
 
   useEffect(() => {
     loadClassify()
@@ -1070,6 +1080,19 @@ export function SettingsPanel({
       .catch(() => {
         if (alive) setTgTools(null)
       })
+    loadMediaPreviewSettings()
+      .then((s) => {
+        if (alive) {
+          setPreviewSettings(s)
+          setPreviewErr(null)
+        }
+      })
+      .catch((e) => {
+        if (alive) {
+          setPreviewSettings(null)
+          setPreviewErr(e instanceof Error ? e.message : String(e))
+        }
+      })
     return () => {
       alive = false
     }
@@ -1082,8 +1105,25 @@ export function SettingsPanel({
       setFfPathDraft(null)
       setFfDeviceDraft(null)
       setFfProxyDraft(null)
+      // ffmpeg 启用 / 路径一变，媒体库配置的 gate 与产物版本键都要重读。
+      loadMediaPreviewSettings()
+        .then(setPreviewSettings)
+        .catch((e) => setPreviewErr(e instanceof Error ? e.message : String(e)))
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e))
+    }
+  }
+
+  /** 配置写入后立即用响应体回填；失败保留原文，不把「保存失败」伪装成已生效。 */
+  const patchMediaPreview = async (patch: MediaPreviewSettingsPatch) => {
+    setPreviewSaving(true)
+    setPreviewErr(null)
+    try {
+      setPreviewSettings(await saveMediaPreviewSettings(patch))
+    } catch (e) {
+      setPreviewErr(e instanceof Error ? e.message : String(e))
+    } finally {
+      setPreviewSaving(false)
     }
   }
 
@@ -2810,6 +2850,102 @@ export function SettingsPanel({
                 ) : (
                   <p className="mt-2 text-[11px] leading-relaxed text-muted" data-testid="ffmpeg-settings-unavailable">
                     {t('tools.unavailable')}
+                  </p>
+                )}
+              </SectionCard>
+
+              {/* BUG-1302 M2：媒体库预览图质量配置。控件可用性完全跟 ffmpeg gate 走，
+                  禁用时必须显示原因，不能只画灰（用户裁定「需要检查是否开启才能配置」）。 */}
+              <SectionCard data-testid="media-preview-settings">
+                <p className="text-[13px] font-medium text-fg-strong">
+                  {t('tools.mediaPreviewTitle')}
+                  <InstantBadge />
+                </p>
+                <p className="mt-0.5 text-[11px] text-muted">{t('tools.mediaPreviewHint')}</p>
+                {previewSettings ? (
+                  <div className="mt-3 space-y-3">
+                    {!previewSettings.configurable ? (
+                      <p
+                        className="rounded-md bg-warning/10 px-3 py-2 text-[11px] leading-relaxed text-warning"
+                        data-testid="media-preview-gate-reason"
+                      >
+                        {!previewSettings.ffmpegEnabled
+                          ? t('tools.mediaPreviewGateDisabled')
+                          : t('tools.mediaPreviewGateMissing')}
+                      </p>
+                    ) : null}
+                    {[
+                      {
+                        key: 'tile-long',
+                        label: t('tools.mediaPreviewTileLong'),
+                        hint: t('tools.mediaPreviewSaved'),
+                        value: String(previewSettings.tileLong),
+                        options: [256, 384, 512, 768].map((v) => ({ value: String(v), label: `${v} px` })),
+                        apply: (v: string) =>
+                          void patchMediaPreview({
+                            tileLong: Number(v) as MediaPreviewSettings['tileLong'],
+                          }),
+                      },
+                      {
+                        key: 'sprite-quality',
+                        label: t('tools.mediaPreviewSpriteQuality'),
+                        hint: t('tools.mediaPreviewQualityHint'),
+                        value: String(previewSettings.spriteQuality),
+                        options: [2, 3, 4, 5, 6].map((v) => ({ value: String(v), label: `q=${v}` })),
+                        apply: (v: string) => void patchMediaPreview({ spriteQuality: Number(v) }),
+                      },
+                      {
+                        key: 'poster-quality',
+                        label: t('tools.mediaPreviewPosterQuality'),
+                        hint: t('tools.mediaPreviewQualityHint'),
+                        value: String(previewSettings.posterQuality),
+                        options: [75, 88, 92, 95].map((v) => ({ value: String(v), label: String(v) })),
+                        apply: (v: string) =>
+                          void patchMediaPreview({
+                            posterQuality: Number(v) as MediaPreviewSettings['posterQuality'],
+                          }),
+                      },
+                      {
+                        key: 'interval',
+                        label: t('tools.mediaPreviewInterval'),
+                        hint: t('tools.mediaPreviewSaved'),
+                        value: String(previewSettings.intervalMinSecs),
+                        options: [2, 4, 6, 8, 10].map((v) => ({ value: String(v), label: `${v} s` })),
+                        apply: (v: string) => void patchMediaPreview({ intervalMinSecs: Number(v) }),
+                      },
+                    ].map((row) => (
+                      <div className="flex items-center justify-between gap-4" key={row.key}>
+                        <div className="min-w-0">
+                          <p className="text-[12px] font-medium text-fg-strong">{row.label}</p>
+                          <p className="mt-0.5 text-[11px] text-muted">{row.hint}</p>
+                        </div>
+                        <NativeSelect
+                          className="w-40 shrink-0"
+                          value={row.value}
+                          onChange={row.apply}
+                          options={row.options}
+                          disabled={!previewSettings.configurable || previewSaving}
+                          testId={`media-preview-${row.key}`}
+                          ariaLabel={row.label}
+                        />
+                      </div>
+                    ))}
+                    {previewErr ? (
+                      <p
+                        className="rounded-md bg-danger/10 px-3 py-2 text-[11px] leading-relaxed text-danger"
+                        data-testid="media-preview-error"
+                      >
+                        {t('tools.mediaPreviewError', { reason: previewErr })}
+                      </p>
+                    ) : null}
+                  </div>
+                ) : (
+                  <p
+                    className="mt-2 text-[11px] leading-relaxed text-muted"
+                    data-testid="media-preview-unavailable"
+                  >
+                    {t('tools.mediaPreviewUnavailable')}
+                    {previewErr ? ` ${previewErr}` : ''}
                   </p>
                 )}
               </SectionCard>

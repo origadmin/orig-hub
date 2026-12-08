@@ -49,6 +49,7 @@ import {
   contentTypeLabel,
   contentTypePlayable,
   useContentTypes,
+  createPreviewJobs,
   generateSprites,
   loadSpriteStatus,
   mediaItemSpriteJpgUrl,
@@ -2276,6 +2277,8 @@ export function SeriesDetail(props: {
   const [previewBrokenImages, setPreviewBrokenImages] = useState<Record<number, boolean>>({})
   /** 生成成功后强制 SpriteThumb 重挂载取新帧；不改其 effect 依赖（BUG-1057 判据）。 */
   const [previewNonce, setPreviewNonce] = useState(0)
+  /** BUG-1302 M5：后台任务已入队提示；逐条明细在转码插件页「媒体图片」区。 */
+  const [previewJobNotice, setPreviewJobNotice] = useState<string | null>(null)
   /** BUG-1201 M5：关闭 / 卸载即取消后续未提交条目，不在 busy 期把用户关在面板里。 */
   const previewAbortRef = useRef<AbortController | null>(null)
   /** 面板每次打开独立序号：迟到的只读状态不得覆盖本次生成结果。 */
@@ -2300,6 +2303,7 @@ export function SeriesDetail(props: {
     setPreviewOpen(true)
     setPreviewResults({})
     setPreviewBrokenImages({})
+    setPreviewJobNotice(null)
     if (ids.length === 0) {
       setPreviewLoading(false)
       return
@@ -2421,6 +2425,39 @@ export function SeriesDetail(props: {
       }
     },
     [previewBusy, previewLoading, onError],
+  )
+
+  /**
+   * BUG-1302 M4/M5：后台生成入口。只提交条目，不在此面板内串行等 ffmpeg；
+   * 浏览图先落库、雪碧图随后由 `ensure_preview_artifacts()` 编排，
+   * 逐条进度在转码插件页「媒体图片」区看（底栏不常驻 ffmpeg 明细）。
+   */
+  const runPreviewBackground = useCallback(
+    async (ids: number[]) => {
+      if (ids.length === 0) return
+      try {
+        await createPreviewJobs(ids)
+        setPreviewJobNotice(t('media.previewFrames.backgroundQueued', { n: ids.length }))
+        setPreviewResults((prev) => {
+          const next = { ...prev }
+          for (const id of ids) {
+            next[id] = {
+              status: 'pending',
+              reason: null,
+              poster: next[id]?.poster ?? null,
+              hasSprite: next[id]?.hasSprite ?? false,
+              hasPoster: next[id]?.hasPoster ?? false,
+            }
+          }
+          return next
+        })
+      } catch (e) {
+        const reason = e instanceof Error ? e.message : String(e)
+        setPreviewJobNotice(reason)
+        onError(reason)
+      }
+    },
+    [onError, t],
   )
 
   // BUG-1206：换图器只认雪碧图事实；sprite_only 虽然浏览图失败也仍可选帧。
@@ -5933,8 +5970,18 @@ export function SeriesDetail(props: {
               {t('media.previewFrames.hint')}
             </p>
             <div className="mb-3 flex flex-wrap items-center gap-2">
+              {/* BUG-1302 M5：后台生成是默认入口；旧前台按钮保留给小批量即时回填。 */}
               <Button
                 variant={TONE_VARIANT.primary}
+                size="sm"
+                disabled={previewBusy || previewLoading || previewVideos.length === 0}
+                onClick={() => void runPreviewBackground(previewVideos.map((ep) => ep.itemId))}
+                data-testid="preview-frames-generate-background"
+              >
+                {t('media.previewFrames.generateBackground', { n: previewVideos.length })}
+              </Button>
+              <Button
+                variant={TONE_VARIANT.secondary}
                 size="sm"
                 disabled={previewBusy || previewLoading || previewVideos.length === 0}
                 onClick={() => void runSpriteGenerate(previewVideos.map((ep) => ep.itemId))}
@@ -5990,6 +6037,14 @@ export function SeriesDetail(props: {
                   : t('media.previewFrames.close')}
               </Button>
             </div>
+            {previewJobNotice ? (
+              <p
+                className="mb-2 rounded bg-surface-2/50 px-2 py-1 text-[11px] text-muted"
+                data-testid="preview-frames-job-notice"
+              >
+                {previewJobNotice}
+              </p>
+            ) : null}
             {previewVideos.length === 0 ? (
               <p className="py-6 text-center text-[12px] text-muted" data-testid="preview-frames-empty">
                 {t('media.previewFrames.empty')}

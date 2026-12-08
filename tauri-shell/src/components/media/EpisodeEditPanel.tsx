@@ -625,6 +625,7 @@ export function EpisodeEditPanel(props: {
             segments={skipDraft.rows}
             onChange={setSkipRows}
             onTouch={touchSkip}
+            itemId={skipItemId}
           />
           {/* BUG-791：把「你标记的播放区间」与「实际会被跳过」并排显示（播放在前）。
               语义已由跳过区间翻转为播放区间，此处任何方向性错误都一眼可见。 */}

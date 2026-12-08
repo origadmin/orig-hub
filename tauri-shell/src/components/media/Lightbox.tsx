@@ -67,9 +67,12 @@ export function Lightbox(props: {
   // 又因 z-50 < 标题栏 z-60 被盖住 —— 既看不见也点不到（拖拽区吞命中）。
   // 改锚内容框后：① 按钮整体落在内容框内，可见可点；
   // ② 顺带不再往标题栏区绘制遮罩（原先那份绘制被标题栏完全盖住，属无效绘制）。
+  // BUG-1302 M1：灯箱是当前最上层查看态。DialogShell 普通弹窗也是 z-50，且生成
+  // 面板在 JSX 中渲染在灯箱之后 ⇒ 同层后绘制会盖住灯箱。抬到 z-[70] 只改叠层，
+  // 不改锚内容框位置；标题栏 z-60 仍在其上。
   return (
     <div
-      className="fixed inset-x-0 bottom-0 top-[var(--titlebar-h)] z-50 flex items-center justify-center bg-black/85 p-8"
+      className="fixed inset-x-0 bottom-0 top-[var(--titlebar-h)] z-[70] flex items-center justify-center bg-black/85 p-8"
       onClick={onClose}
       data-testid="lightbox"
     >

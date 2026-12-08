@@ -798,4 +798,15 @@
 | `settings-episode-patterns-custom` | 自定义识别规则（每行一条正则） | 设置 · 插件管理 · 输入 | BUG-1192：捕获组 1 = 起始集、捕获组 2 = 可选结束集；自定义优先于内置 |
 | `settings-episode-patterns-error` | 规则校验失败原因（非入口） | 设置 · 插件管理 · 规则卡 | BUG-1192：编译不过 / 条数超限就地报错，原设置保持不变 |
 | `settings-episode-patterns-saved` | 规则落盘回执（非入口） | 设置 · 插件管理 · 规则卡 | BUG-1192：只在设置真正写入后出现，禁止点按钮就假报成功 |
-| `settings-episode-patterns-apply` | 应用本次规则编辑 | 设置 · 插件管理 · 动作 | BUG-1192：显式提交，不自动保存；落盘后缓存入库解析立即读新规则 |
+| `settings-episode-patterns-apply` | 应用本次规则编辑 | 设置 · 插件管理 · 规则卡 · 动作 | BUG-1192：显式提交，不自动保存；落盘后缓存入库解析立即读新规则 |
+| `media-preview-settings` | 媒体库预览图质量配置整卡（容器，非入口） | 设置 · 插件管理 · FFmpeg 同区 | BUG-1302 M2：单格长边、雪碧图质量、浏览图质量、采样间隔四项同源；ffmpeg 未启用/不可解析时全部禁用并显示原因 |
+| `media-preview-gate-reason` | ffmpeg 未就绪原因（读数，非入口） | 设置 · 插件管理 · 媒体预览卡 | BUG-1302 M2：必须显示「已停用」或「可执行文件不可用」的原文；只有灰控件没有原因即 FAIL |
+| `media-preview-error` | 配置保存失败原因（读数，非入口） | 设置 · 插件管理 · 媒体预览卡 | BUG-1302 M2：409/422 原文回显，禁止把失败显示成已生效 |
+| `media-preview-unavailable` | 配置端点不可达（读数，非入口） | 设置 · 插件管理 · 媒体预览卡 | BUG-1302 M2：与「ffmpeg 未就绪」分开；端点读不到时不能假装默认值已生效 |
+| `episode-skip-sprite-strip` | 当前播放区间的只读时间轴帧条 | 剧集详情 · 区间编辑 · 只读浏览 | BUG-1302 M3：只请求 `/sprite/meta` + `/sprite.jpg`；调用生成端点 `/sprite` 即 FAIL。点帧只写秒数，不另存帧号 |
+| `episode-skip-sprite-missing` | 雪碧图未生成（读数，非入口） | 剧集详情 · 区间编辑 · 只读浏览 | BUG-1302 M3：明确说未生成；本组件绝不触发生成，避免编辑区间时偷偷起 ffmpeg |
+| `preview-frames-generate-background` | 把本剧视频集提交为图片生成后台任务 | 预览图面板 · 主按钮 | BUG-1302 M4/M5：只入队，不在面板内等 ffmpeg；浏览图先落库、雪碧图随后，逐条进度在转码页「媒体图片」区 |
+| `preview-frames-job-notice` | 后台任务入队回执 / 失败原文（读数，非入口） | 预览图面板 · 按钮行下方 | BUG-1302 M5：显示「已入队 N 集」或后端 409/422 原文，不能静默提交 |
+| `preview-jobs-section` | 媒体图片后台任务整区（容器，非入口） | 转码插件页 · 内容区之后 | BUG-1302 M5：逐条明细在这里，底栏不常驻 ffmpeg 进程字；与转码任务共用唯一轮询 lane |
+| `preview-jobs-count` | 媒体图片任务条数（读数，非入口） | 转码插件页 · 媒体图片区头 | BUG-1302 M5：与列表实际条数同源，禁止把历史任务隐藏后仍显示旧计数 |
+| `preview-jobs-empty` | 媒体图片任务空态（读数，非入口） | 转码插件页 · 媒体图片区 | BUG-1302 M5：明确「暂无」，不把转码任务空态文案复用到这里 |

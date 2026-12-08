@@ -1180,6 +1180,72 @@ export async function generateSprites(
   })
 }
 
+// ---- BUG-1302 M2 / M5：媒体预览质量配置 + 图片生成后台任务 ----
+
+export interface MediaPreviewSettings {
+  ffmpegEnabled: boolean
+  ffmpegAvailable: boolean
+  configurable: boolean
+  tileLong: 256 | 384 | 512 | 768
+  spriteQuality: number
+  posterQuality: 75 | 88 | 92 | 95
+  intervalMinSecs: number
+}
+
+export type MediaPreviewSettingsPatch = Partial<
+  Pick<MediaPreviewSettings, 'tileLong' | 'spriteQuality' | 'posterQuality' | 'intervalMinSecs'>
+>
+
+export type PreviewJobStatus = 'queued' | 'running' | 'done' | 'cancelled' | 'failed'
+
+export interface PreviewJob {
+  id: string
+  kind: string
+  total: number
+  completed: number
+  currentItem: number | null
+  status: PreviewJobStatus
+  reason: string | null
+  startedAt: number
+  endedAt: number | null
+  cancelRequested: boolean
+}
+
+/** GET /api/media/preview/settings —— 配置 + ffmpeg gate 的单一真源。 */
+export function loadMediaPreviewSettings(): Promise<MediaPreviewSettings> {
+  return request<MediaPreviewSettings>('/api/media/preview/settings')
+}
+
+/** PUT /api/media/preview/settings —— ffmpeg 未就绪时后端 409，原因原文由调用方展示。 */
+export function saveMediaPreviewSettings(
+  patch: MediaPreviewSettingsPatch,
+): Promise<MediaPreviewSettings> {
+  return request<MediaPreviewSettings>('/api/media/preview/settings', {
+    method: 'PUT',
+    body: JSON.stringify(patch),
+  })
+}
+
+/** POST /api/media/preview/jobs —— 生成改走后台任务列表，不阻塞详情面板。 */
+export function createPreviewJobs(itemIds: number[]): Promise<PreviewJob> {
+  return request<PreviewJob>('/api/media/preview/jobs', {
+    method: 'POST',
+    body: JSON.stringify({ itemIds }),
+  })
+}
+
+/** GET /api/media/preview/jobs —— 只读快照，不触发生成。 */
+export function listPreviewJobs(): Promise<PreviewJob[]> {
+  return request<PreviewJob[]>('/api/media/preview/jobs')
+}
+
+/** POST /api/media/preview/jobs/:id/cancel —— 只取消尚未开始的条目。 */
+export function cancelPreviewJob(id: string): Promise<PreviewJob> {
+  return request<PreviewJob>(`/api/media/preview/jobs/${encodeURIComponent(id)}/cancel`, {
+    method: 'POST',
+  })
+}
+
 /**
  * ★ 2026-11-10 已下线（BUG-866 第二轮 A 案：直投是默认，ffmpeg 是兜底）。
  *

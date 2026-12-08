@@ -7251,22 +7251,188 @@ pub async fn sprite_dir(st: &AppState) -> std::path::PathBuf {
         .unwrap_or_else(|| pd.join("../sprites"))
 }
 
-/// 雪碧图单格尺寸：**长边 384，宽高比随源**（取偶数，JPEG 网格对齐）。
+// ---- BUG-1302：媒体库预览图质量配置（唯一真源） ----
+
+/// 媒体库预览图生成参数。默认值沿用 BUG-1301（384 / 4 / 88 / 4）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MediaPreviewSettings {
+    pub tile_long: u32,
+    pub sprite_quality: u8,
+    pub poster_quality: u8,
+    pub interval_min_secs: i64,
+    pub ffmpeg_enabled: bool,
+    pub ffmpeg_available: bool,
+}
+
+impl Default for MediaPreviewSettings {
+    fn default() -> Self {
+        Self {
+            tile_long: 384,
+            sprite_quality: 4,
+            poster_quality: 88,
+            interval_min_secs: 4,
+            ffmpeg_enabled: true,
+            ffmpeg_available: true,
+        }
+    }
+}
+
+impl MediaPreviewSettings {
+    pub fn configurable(&self) -> bool {
+        self.ffmpeg_enabled && self.ffmpeg_available
+    }
+
+    pub fn as_json(&self) -> serde_json::Value {
+        serde_json::json!({
+            "ffmpegEnabled": self.ffmpeg_enabled,
+            "ffmpegAvailable": self.ffmpeg_available,
+            "configurable": self.configurable(),
+            "tileLong": self.tile_long,
+            "spriteQuality": self.sprite_quality,
+            "posterQuality": self.poster_quality,
+            "intervalMinSecs": self.interval_min_secs,
+        })
+    }
+}
+
+/// 产物版本基线。BUG-1301 的 v4 是基线；BUG-1302 把四项参数拼进文件键，
+/// 配置一改旧 jpg/json/poster.done 立即不再命中，不需要手动清缓存。
+pub const SPRITE_BASE_REV: &str = "v4";
+
+pub fn sprite_rev_of(s: &MediaPreviewSettings) -> String {
+    format!(
+        "{}-{}-{}-{}-{}",
+        SPRITE_BASE_REV, s.tile_long, s.sprite_quality, s.poster_quality, s.interval_min_secs
+    )
+}
+
+fn parse_u32_setting(raw: Option<String>, default: u32) -> u32 {
+    raw.and_then(|v| v.trim().parse::<u32>().ok())
+        .filter(|v| *v > 0)
+        .unwrap_or(default)
+}
+
+fn parse_u8_setting(raw: Option<String>, default: u8) -> u8 {
+    raw.and_then(|v| v.trim().parse::<u8>().ok())
+        .unwrap_or(default)
+}
+
+/// 读配置真源：app_setting > BUG-1301 默认值；ffmpeg 状态来自同一解析链。
+pub async fn read_media_preview_settings(st: &AppState) -> MediaPreviewSettings {
+    let ff = read_ffmpeg_settings(&st.store).await;
+    let ffmpeg_available =
+        resolve_ffmpeg_tool_from(ff.manual_path.as_deref(), &st.store.data_dir()).is_some();
+    MediaPreviewSettings {
+        tile_long: parse_u32_setting(
+            st.store.get_setting("media.preview.tile_long").await.ok().flatten(),
+            384,
+        ),
+        sprite_quality: parse_u8_setting(
+            st.store.get_setting("media.preview.sprite_quality").await.ok().flatten(),
+            4,
+        ),
+        poster_quality: parse_u8_setting(
+            st.store.get_setting("media.preview.poster_quality").await.ok().flatten(),
+            88,
+        ),
+        interval_min_secs: st
+            .store
+            .get_setting("media.preview.interval_min_secs")
+            .await
+            .ok()
+            .flatten()
+            .and_then(|v| v.trim().parse::<i64>().ok())
+            .filter(|v| (2..=30).contains(v))
+            .unwrap_or(4),
+        ffmpeg_enabled: ff.enabled,
+        ffmpeg_available,
+    }
+}
+
+#[derive(Debug, serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MediaPreviewSettingsPatch {
+    tile_long: Option<u32>,
+    sprite_quality: Option<u8>,
+    poster_quality: Option<u8>,
+    interval_min_secs: Option<i64>,
+}
+
+/// 纯校验：配置范围错一律 422，不静默夹到合法值（否则界面显示与生效值分裂）。
+pub fn normalize_media_preview_patch(
+    patch: MediaPreviewSettingsPatch,
+) -> Result<Vec<(&'static str, String)>, String> {
+    let mut out = Vec::new();
+    if let Some(v) = patch.tile_long {
+        if !matches!(v, 256 | 384 | 512 | 768) {
+            return Err("tileLong must be 256 | 384 | 512 | 768".to_string());
+        }
+        out.push(("media.preview.tile_long", v.to_string()));
+    }
+    if let Some(v) = patch.sprite_quality {
+        if !(2..=6).contains(&v) {
+            return Err("spriteQuality must be 2..=6".to_string());
+        }
+        out.push(("media.preview.sprite_quality", v.to_string()));
+    }
+    if let Some(v) = patch.poster_quality {
+        if !matches!(v, 75 | 88 | 92 | 95) {
+            return Err("posterQuality must be 75 | 88 | 92 | 95".to_string());
+        }
+        out.push(("media.preview.poster_quality", v.to_string()));
+    }
+    if let Some(v) = patch.interval_min_secs {
+        if !(2..=30).contains(&v) {
+            return Err("intervalMinSecs must be 2..=30".to_string());
+        }
+        out.push(("media.preview.interval_min_secs", v.to_string()));
+    }
+    Ok(out)
+}
+
+/// GET /api/media/preview/settings —— 配置 + ffmpeg gate，一次返回。
+pub async fn get_media_preview_settings(
+    State(st): State<Arc<AppState>>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    Ok(Json(read_media_preview_settings(&st).await.as_json()))
+}
+
+/// PUT /api/media/preview/settings —— 只在 ffmpeg 启用且可解析时接受。
+pub async fn put_media_preview_settings(
+    State(st): State<Arc<AppState>>,
+    Json(patch): Json<MediaPreviewSettingsPatch>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let current = read_media_preview_settings(&st).await;
+    if !current.configurable() {
+        return Err(ApiError::new(
+            StatusCode::CONFLICT,
+            preview_gate_reason(&current).unwrap_or("ffmpeg not ready"),
+        ));
+    }
+    let entries = normalize_media_preview_patch(patch)
+        .map_err(|e| ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, &e))?;
+    for (key, value) in entries {
+        st.store
+            .set_setting(key, &value)
+            .await
+            .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()))?;
+    }
+    Ok(Json(read_media_preview_settings(&st).await.as_json()))
+}
+
+/// 雪碧图单格尺寸：**长边按配置，宽高比随源**（取偶数，JPEG 网格对齐）。
 ///
 /// BUG-784：旧实现把 tile 写死 160×90，竖版素材被横向拉伸 3.16 倍。
-/// BUG-1301：长边 160 在 Lightbox 里放大就是马赛克 ⇒ 提到 384（2.4× 线性），
-/// 仍保持 10×10 网格体积可控。
-/// 这里只做几何推导（纯函数，单测钉住横/竖/方形三种输入）；`None` = 输入不可用
-/// （探针失败/无宽高）⇒ 调用方退回 16:9 常量并由 decrease+pad 兜底。
-fn sprite_tile_dims(w: i64, h: i64) -> Option<(u32, u32)> {
-    const LONG: f64 = 384.0;
+/// BUG-1301：长边默认 384；BUG-1302 允许 256/384/512/768，配置参与产物版本键。
+fn sprite_tile_dims(w: i64, h: i64, long: u32) -> Option<(u32, u32)> {
+    let long = if long > 0 { long as f64 } else { 384.0 };
     if w <= 0 || h <= 0 {
         return None;
     }
     let (tw, th) = if w >= h {
-        (LONG, (LONG * h as f64 / w as f64).round())
+        (long, (long * h as f64 / w as f64).round())
     } else {
-        ((LONG * w as f64 / h as f64).round(), LONG)
+        ((long * w as f64 / h as f64).round(), long)
     };
     let even = |v: f64| -> u32 {
         let n = (v.round() as u32).max(2);
@@ -7279,22 +7445,22 @@ fn sprite_tile_dims(w: i64, h: i64) -> Option<(u32, u32)> {
 /// `media_item_sprite_jpg` 必须同解析，否则清单是新版、图片还是旧版：
 /// 用户看到「改了没生效」而接口全 200）。
 ///
-/// BUG-784：`v2` 是滤镜修复（不再强制拉伸）的产物版本；旧版图是变形的，
-/// 只改滤镜不换名 ⇒ 磁盘上的旧图继续被投递。雪碧图是可再生产物，换名即失效。
-/// BUG-1301：`v4` 是 384px 单格 + 高质量编码；v3 的 160px 旧产物必须自动失效，
-/// 否则用户「改了清晰度没生效」。
-const SPRITE_REV: &str = "v4";
-
-fn sprite_files(dir: &std::path::Path, key: &str) -> (std::path::PathBuf, std::path::PathBuf) {
+/// BUG-784：`v2` 是滤镜修复；BUG-1301：`v4` 是 384px 单格；BUG-1302：
+/// `v4-<tile>-<q>-<poster-q>-<interval>` 让质量配置变化也自动失效旧产物。
+fn sprite_files(
+    dir: &std::path::Path,
+    key: &str,
+    rev: &str,
+) -> (std::path::PathBuf, std::path::PathBuf) {
     (
-        dir.join(format!("{key}.{SPRITE_REV}.jpg")),
-        dir.join(format!("{key}.{SPRITE_REV}.json")),
+        dir.join(format!("{key}.{rev}.jpg")),
+        dir.join(format!("{key}.{rev}.json")),
     )
 }
 
-/// 浏览图「已落库」标记：与雪碧图同内容键，换源/重缓存自然失效。
-fn sprite_poster_marker(dir: &std::path::Path, key: &str) -> std::path::PathBuf {
-    dir.join(format!("{key}.{SPRITE_REV}.poster.done"))
+/// 浏览图「已落库」标记：与雪碧图同内容键 + 同配置版本键，换源/改配置自然失效。
+fn sprite_poster_marker(dir: &std::path::Path, key: &str, rev: &str) -> std::path::PathBuf {
+    dir.join(format!("{key}.{rev}.poster.done"))
 }
 
 /// 浏览图取雪碧图中间帧：与换图候选 `SpriteThumb` 的 `floor(count/2)` 同口径。
@@ -7308,7 +7474,7 @@ fn sprite_poster_tile_index(count: u32) -> u32 {
 /// —— 直接 `write_to(Jpeg)` 会报 `The encoder or decoder for Jpeg does not support the
 /// color type Rgba8`。这里先把每个像素按 alpha 合成到白底再转 `Rgb8`：透明区域出白图，
 /// 不做 `to_rgb8()` 丢弃 alpha（那样透明像素会变黑）。
-fn encode_poster_jpeg(tile: &image::RgbaImage) -> Result<Vec<u8>, String> {
+fn encode_poster_jpeg(tile: &image::RgbaImage, quality: u8) -> Result<Vec<u8>, String> {
     let (w, h) = tile.dimensions();
     let mut rgb = image::RgbImage::new(w, h);
     for (dst, src) in rgb.pixels_mut().zip(tile.pixels()) {
@@ -7321,9 +7487,9 @@ fn encode_poster_jpeg(tile: &image::RgbaImage) -> Result<Vec<u8>, String> {
         ]);
     }
     let mut out = Vec::new();
-    // BUG-1301：显式质量 88（image crate 默认 75 会让放大后的帧图发糊）。
+    // BUG-1301 显式质量；BUG-1302 由媒体库配置决定，默认仍是 88。
     // 这里与 `/sprite/frame/N` 共用同一出口，浏览图与换图帧同一口径。
-    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 88)
+    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, quality)
         .encode(&rgb, w, h, image::ColorType::Rgb8.into())
         .map_err(|e| format!("encode browse poster: {e}"))?;
     Ok(out)
@@ -7347,8 +7513,10 @@ async fn persist_browse_poster(
         .ok_or_else(|| "media item not found".to_string())?;
     let dir = sprite_dir(st).await;
     let key = proxy_content_key(item.content_hash.as_deref(), id);
-    let (jpg, _) = sprite_files(&dir, &key);
-    let marker = sprite_poster_marker(&dir, &key);
+    let settings = read_media_preview_settings(st).await;
+    let rev = sprite_rev_of(&settings);
+    let (jpg, _) = sprite_files(&dir, &key, &rev);
+    let marker = sprite_poster_marker(&dir, &key, &rev);
 
     if tokio::fs::metadata(&marker).await.is_ok() {
         if let Some(poster) = item.poster.clone().filter(|p| !p.trim().is_empty()) {
@@ -7360,6 +7528,7 @@ async fn persist_browse_poster(
         .await
         .map_err(|e| format!("read sprite for poster: {e}"))?;
     let (cols, count, tw, th) = (manifest.cols, manifest.count, manifest.tile_w, manifest.tile_h);
+    let poster_quality = settings.poster_quality;
     let encoded = tokio::task::spawn_blocking(move || -> Result<Vec<u8>, String> {
         let img = image::load_from_memory(&bytes)
             .map_err(|e| format!("decode sprite for poster: {e}"))?;
@@ -7376,7 +7545,7 @@ async fn persist_browse_poster(
         let tile = image::imageops::crop_imm(&img, x, y, w, h).to_image();
         // BUG-1205：唯一编码出口。crop_imm(...).to_image() 是 Rgba8，
         // 直接 write_to(Jpeg) 会被 JPEG 编码器拒绝（用户实报 Rgba8）。
-        encode_poster_jpeg(&tile)
+        encode_poster_jpeg(&tile, poster_quality)
     })
     .await
     .map_err(|e| format!("poster task failed: {e}"))??;
@@ -7409,7 +7578,9 @@ async fn persist_browse_poster(
 async fn sprite_disk_ready(st: &AppState, item: &crate::media::MediaItem) -> bool {
     let dir = sprite_dir(st).await;
     let key = proxy_content_key(item.content_hash.as_deref(), item.id);
-    let (jpg, json) = sprite_files(&dir, &key);
+    let settings = read_media_preview_settings(st).await;
+    let rev = sprite_rev_of(&settings);
+    let (jpg, json) = sprite_files(&dir, &key, &rev);
     tokio::fs::read_to_string(&json)
         .await
         .ok()
@@ -7422,7 +7593,9 @@ async fn sprite_disk_ready(st: &AppState, item: &crate::media::MediaItem) -> boo
 async fn sprite_artifacts_ready(st: &AppState, item: &crate::media::MediaItem) -> (bool, bool) {
     let dir = sprite_dir(st).await;
     let key = proxy_content_key(item.content_hash.as_deref(), item.id);
-    let marker = sprite_poster_marker(&dir, &key);
+    let settings = read_media_preview_settings(st).await;
+    let rev = sprite_rev_of(&settings);
+    let marker = sprite_poster_marker(&dir, &key, &rev);
     let sprite_ready = sprite_disk_ready(st, item).await;
     let poster_ready = tokio::fs::metadata(&marker).await.is_ok()
         && item.poster.as_deref().is_some_and(|p| !p.trim().is_empty());
@@ -7435,6 +7608,7 @@ fn sprite_status_of(sprite_ready: bool, poster_ready: bool) -> &'static str {
     match (sprite_ready, poster_ready) {
         (true, true) => "ready",
         (true, false) => "sprite_only",
+        (false, true) => "poster_only",
         _ => "missing",
     }
 }
@@ -7459,6 +7633,232 @@ async fn sprite_artifact_facts(st: &AppState, id: i64) -> (bool, Option<String>)
         .poster
         .filter(|p| !p.trim().is_empty());
     (has_sprite, poster)
+}
+
+// ---- BUG-1302 M4：浏览图优先 + 雪碧图随后（唯一编排真源） ----
+
+/// 一次图片生成的最终事实。status 与 `sprite_status_of()` 同一口径；
+/// `poster_only` 必须保留 sprite 失败原文，不能把已经落库的浏览图报成 missing。
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PreviewArtifacts {
+    pub status: &'static str,
+    pub reason: Option<String>,
+    pub poster: Option<String>,
+    pub sprite: Option<SpriteManifest>,
+}
+
+/// 时间轴目标帧：与 `ensure_sprite_manifest()` 的 interval/count 计算同式，
+/// 取 `floor(count/2)` 格对应的秒数。`count=1` 时取 0s，绝不超过时长。
+pub fn preview_target_secs(duration: i64, interval_min_secs: i64) -> i64 {
+    if duration <= 0 {
+        return 0;
+    }
+    let interval = ((duration + 99) / 100).max(interval_min_secs.max(1));
+    let count = ((duration + interval - 1) / interval).max(1) as u32;
+    ((count / 2) as i64 * interval)
+        .min(duration.saturating_sub(1).max(0))
+}
+
+/// 与雪碧图共用同一 ffprobe → scale/pad 口径，禁止第二套变形逻辑。
+async fn probe_preview_tile_dims(
+    st: &AppState,
+    src: &std::path::Path,
+    settings: &MediaPreviewSettings,
+) -> (u32, u32) {
+    let probed = match resolve_ffprobe_path(&st.store.data_dir()) {
+        Some(fpp) => ffprobe_format(&fpp, src).await,
+        None => None,
+    };
+    probed
+        .as_ref()
+        .and_then(|v| {
+            sprite_tile_dims(
+                v.get("width").and_then(|x| x.as_i64()).unwrap_or(0),
+                v.get("height").and_then(|x| x.as_i64()).unwrap_or(0),
+                settings.tile_long,
+            )
+        })
+        .unwrap_or((settings.tile_long, (settings.tile_long / 2).max(2)))
+}
+
+/// 浏览图落库唯一出口（单帧路径）。雪碧图命中路径仍走 `persist_browse_poster()`；
+/// 两条路径写同一 marker、同一 `media_item.poster`，后续读取无法区分来源。
+async fn persist_preview_poster(
+    st: &AppState,
+    id: i64,
+    key: &str,
+    rev: &str,
+    encoded: &[u8],
+) -> Result<(), String> {
+    let dir = sprite_dir(st).await;
+    let marker = sprite_poster_marker(&dir, key, rev);
+    let poster = format!(
+        "data:image/jpeg;base64,{}",
+        base64::Engine::encode(&base64::engine::general_purpose::STANDARD, encoded)
+    );
+    let patch = crate::media::ItemPatch {
+        poster: Some(Some(poster)),
+        ..Default::default()
+    };
+    let updated = st
+        .store
+        .update_media_item(id, &patch)
+        .await
+        .map_err(|e| format!("persist browse poster: {e}"))?;
+    if !updated {
+        return Err("persist browse poster: media item not found".to_string());
+    }
+    tokio::fs::write(&marker, format!("{key}\n{}", now_epoch_secs()))
+        .await
+        .map_err(|e| format!("write poster marker: {e}"))?;
+    emit_media_changed(st, json!({"type": "preview-poster", "itemId": id}));
+    Ok(())
+}
+
+/// M4 第一段：直接从时间轴取一张目标帧落浏览图。
+/// `Ok(false)` = 非视频 / 无字节 / 无时长，不是失败；`Err` 保留可行动原文。
+async fn ensure_browse_poster_first(
+    st: &AppState,
+    id: i64,
+    settings: &MediaPreviewSettings,
+) -> Result<bool, String> {
+    let item = st
+        .store
+        .get_media_item(id)
+        .await
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| "media item not found".to_string())?;
+    if item.kind != "video" {
+        return Ok(false);
+    }
+    let duration = match item.duration {
+        Some(d) if d > 0 => d,
+        _ => return Ok(false),
+    };
+    let dir = sprite_dir(st).await;
+    let key = proxy_content_key(item.content_hash.as_deref(), id);
+    let rev = sprite_rev_of(settings);
+    let marker = sprite_poster_marker(&dir, &key, &rev);
+    if tokio::fs::metadata(&marker).await.is_ok()
+        && item.poster.as_deref().is_some_and(|p| !p.trim().is_empty())
+    {
+        return Ok(true);
+    }
+
+    let RawLocator::LocalPath(p) = resolve_raw_locator(&item) else {
+        return Ok(false);
+    };
+    let lib_root = st.store.library_root().await;
+    let download_root = st.store.download_root().await;
+    let src = crate::cache::resolve_managed_path(&download_root, &lib_root, &p)
+        .ok_or_else(|| "media file path is outside the managed download root".to_string())?;
+
+    let ff_set = read_ffmpeg_settings(&st.store).await;
+    if !ff_set.enabled {
+        return Err("ffmpeg disabled (Settings -> Plugins -> FFmpeg)".to_string());
+    }
+    let ff_tool = resolve_ffmpeg_tool_from(ff_set.manual_path.as_deref(), &st.store.data_dir())
+        .ok_or_else(|| "ffmpeg not available".to_string())?;
+
+    tokio::fs::create_dir_all(&dir)
+        .await
+        .map_err(|e| format!("create sprite dir: {e}"))?;
+    let (tw, th) = probe_preview_tile_dims(st, &src, settings).await;
+    let target = preview_target_secs(duration, settings.interval_min_secs).to_string();
+    let vf = format!(
+        "scale={tw}:{th}:force_original_aspect_ratio=decrease,\
+         pad={tw}:{th}:(ow-iw)/2:(oh-ih)/2:color=black"
+    );
+    let part = dir.join(format!("{key}.{rev}.poster.{}.png", uuid::Uuid::new_v4()));
+    let mut command = orig_core::proc::hidden_tokio_command(&ff_tool.path);
+    command.args([
+        "-hide_banner",
+        "-loglevel",
+        "error",
+        "-threads",
+        "2",
+        "-filter_threads",
+        "1",
+        "-i",
+        &src.to_string_lossy(),
+        // 输出侧 -ss：按内容时间定位，不用关键帧近似；背景任务可接受解码成本。
+        "-ss",
+        target.as_str(),
+        "-frames:v",
+        "1",
+        "-vf",
+        &vf,
+        "-f",
+        "image2",
+        "-y",
+    ]);
+    command.arg(&part);
+    let _permit = transcode_slots().acquire().await.ok();
+    let out = command
+        .output()
+        .await
+        .map_err(|e| format!("spawn ffmpeg poster: {e}"))?;
+    if !out.status.success() || !part.exists() {
+        let _ = tokio::fs::remove_file(&part).await;
+        let reason = String::from_utf8_lossy(&out.stderr)
+            .chars()
+            .take(200)
+            .collect::<String>();
+        return Err(format!("ffmpeg poster frame failed: {reason}"));
+    }
+    let png = tokio::fs::read(&part)
+        .await
+        .map_err(|e| format!("read poster frame: {e}"))?;
+    let _ = tokio::fs::remove_file(&part).await;
+    let quality = settings.poster_quality;
+    let encoded = tokio::task::spawn_blocking(move || -> Result<Vec<u8>, String> {
+        let img = image::load_from_memory(&png)
+            .map_err(|e| format!("decode poster frame: {e}"))?;
+        encode_poster_jpeg(&img.to_rgba8(), quality)
+    })
+    .await
+    .map_err(|e| format!("poster task failed: {e}"))??;
+    persist_preview_poster(st, id, &key, &rev, &encoded).await?;
+    Ok(true)
+}
+
+/// M4 唯一编排真源：先浏览图，再走既有 `ensure_sprite_manifest()` 生成时间轴。
+/// 第一段失败不吞第二段（旧路径仍能从雪碧图补 poster）；两段都失败时按磁盘事实返回。
+pub async fn ensure_preview_artifacts(
+    st: &AppState,
+    id: i64,
+) -> Result<PreviewArtifacts, String> {
+    let settings = read_media_preview_settings(st).await;
+    let (poster_done, poster_err) = match ensure_browse_poster_first(st, id, &settings).await {
+        Ok(done) => (done, None),
+        Err(e) => (false, Some(e)),
+    };
+    let (sprite, sprite_err) = match ensure_sprite_manifest(st, id).await {
+        Ok(m) => (m, None),
+        Err(e) => (None, Some(e)),
+    };
+    let (sprite_ready, poster) = sprite_artifact_facts(st, id).await;
+    let status = if !poster_done
+        && sprite.is_none()
+        && !sprite_ready
+        && poster.as_deref().is_none_or(str::is_empty)
+    {
+        "not_applicable"
+    } else {
+        sprite_status_of(sprite_ready, poster.as_deref().is_some_and(|p| !p.is_empty()))
+    };
+    let reason = if status == "missing" {
+        poster_err.or(sprite_err)
+    } else {
+        sprite_err.or(poster_err)
+    };
+    Ok(PreviewArtifacts {
+        status,
+        reason,
+        poster,
+        sprite,
+    })
 }
 
 /// 取（必要时生成）条目雪碧图。`Ok(None)` = 条目不具备生成条件（无字节/无时长/无 ffmpeg）。
@@ -7489,13 +7889,13 @@ pub async fn ensure_sprite_manifest(
 
     let dir = sprite_dir(st).await;
     let key = proxy_content_key(item.content_hash.as_deref(), id);
+    let settings = read_media_preview_settings(st).await;
+    let rev = sprite_rev_of(&settings);
     tokio::fs::create_dir_all(&dir)
         .await
         .map_err(|e| format!("create sprite dir: {e}"))?;
-    // BUG-784：产物带**版本后缀**。旧版把竖版素材强制拉成 16:9，磁盘上的旧图是错的；
-    // 只改滤镜不失效产物 ⇒ 用户看到的还是旧变形图（「改了不生效」的经典假闭环）。
-    // 雪碧图是可再生产物，换 key 即完成失效，旧文件留着不动（不删、不迁移）。
-    let (jpg, json) = sprite_files(&dir, &key);
+    // BUG-784/1301/1302：产物带版本后缀，内容键或质量配置变化即失效旧产物。
+    let (jpg, json) = sprite_files(&dir, &key, &rev);
 
     // 已生成：先补齐浏览图存储再回（文件坏了由 404/读失败暴露，不静默重造）。
     // BUG-1201 M5：旧版本只落雪碧图，缓存命中时也必须把 poster 补上。
@@ -7527,7 +7927,7 @@ pub async fn ensure_sprite_manifest(
     // BUG-780：负缓存——解不动的源（BUG-122 的 MPEG-TS 误命名 .mp4）每次请求都裸 spawn
     // ffmpeg 必败，记失败并按退避挡住，否则后台 ffmpeg 无限堆积。退避期内 / 终态项直接返回
     // Err，不再裸 spawn；`next_at <= now` 才落入下方重试。
-    let sprite_fail = dir.join(format!("{key}{SPRITE_FAIL_SUFFIX}"));
+    let sprite_fail = dir.join(format!("{key}.{rev}{SPRITE_FAIL_SUFFIX}"));
     let now = now_epoch_secs();
     if let Ok(text) = tokio::fs::read_to_string(&sprite_fail).await {
         if let Ok(rec) = serde_json::from_str::<SpriteFailure>(&text) {
@@ -7553,8 +7953,8 @@ pub async fn ensure_sprite_manifest(
     let ff_tool = resolve_ffmpeg_tool_from(ff_set.manual_path.as_deref(), &st.store.data_dir())
         .ok_or_else(|| "ffmpeg not available".to_string())?;
 
-    // 采样间隔：≤100 格（10×10），下限 4s（过密没有选位价值）
-    let interval: i64 = ((duration + 99) / 100).max(4);
+    // 采样间隔：≤100 格（10×10），下限来自媒体库设置（默认 4s）。
+    let interval: i64 = ((duration + 99) / 100).max(settings.interval_min_secs);
     let count: u32 = ((duration + interval - 1) / interval).max(1) as u32;
     let cols: u32 = 10;
     let rows: u32 = count.div_ceil(cols);
@@ -7564,22 +7964,12 @@ pub async fn ensure_sprite_manifest(
     // 不拉伸也不留无用的黑边（用户：「这是纵向视频」，预览却按 16:9 呈现）。
     // ffprobe 是可依赖（BUG-573）；缺失/失败时退回 16:9 常量，并由下面的
     // decrease + pad 兜底 —— **降级也绝不允许变形**。
-    let probed = match resolve_ffprobe_path(&st.store.data_dir()) {
-        Some(fpp) => ffprobe_format(&fpp, &src).await,
-        None => None,
-    };
-    let (tile_w, tile_h) = probed
-        .as_ref()
-        .and_then(|v| {
-            sprite_tile_dims(
-                v.get("width").and_then(|x| x.as_i64()).unwrap_or(0),
-                v.get("height").and_then(|x| x.as_i64()).unwrap_or(0),
-            )
-        })
-        .unwrap_or((384, 216));
+    // BUG-1302 M4：与浏览图单帧共用同一 ffprobe → scale/pad 推导，禁止第二套变形逻辑。
+    let (tile_w, tile_h) = probe_preview_tile_dims(st, &src, &settings).await;
 
     // 落 `.part` 再 rename：并发/中途死掉都不留半张图冒充成品
     let part = dir.join(format!("{key}.{}.part", uuid::Uuid::new_v4()));
+    let sprite_quality = settings.sprite_quality.to_string();
     let mut command = orig_core::proc::hidden_tokio_command(&ff_tool.path);
     command.args([
         "-hide_banner",
@@ -7607,8 +7997,8 @@ pub async fn ensure_sprite_manifest(
         "-frames:v",
         "1",
         "-q:v",
-        // BUG-1301：7 → 4，保留单格细节；旧默认让放大后的帧图发糊。
-        "4",
+        // BUG-1301 默认 4；BUG-1302 由媒体库设置决定，值越小越清晰。
+        sprite_quality.as_str(),
         // 输出落 `.part`（并发安全），ffmpeg 无法从该扩展名推断封装 ⇒ 显式给 image2
         "-f",
         "image2",
@@ -7705,7 +8095,9 @@ pub async fn media_item_sprite_meta(
         .ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "media item not found"))?;
     let dir = sprite_dir(&st).await;
     let key = proxy_content_key(item.content_hash.as_deref(), id);
-    let (jpg, json) = sprite_files(&dir, &key);
+    let settings = read_media_preview_settings(&st).await;
+    let rev = sprite_rev_of(&settings);
+    let (jpg, json) = sprite_files(&dir, &key, &rev);
     let text = tokio::fs::read_to_string(&json)
         .await
         .map_err(|_| ApiError::new(StatusCode::NOT_FOUND, "sprite not generated yet"))?;
@@ -7733,7 +8125,9 @@ pub async fn media_item_sprite_jpg(
         .ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "media item not found"))?;
     let dir = sprite_dir(&st).await;
     let key = proxy_content_key(item.content_hash.as_deref(), id);
-    let (jpg, _) = sprite_files(&dir, &key);
+    let settings = read_media_preview_settings(&st).await;
+    let rev = sprite_rev_of(&settings);
+    let (jpg, _) = sprite_files(&dir, &key, &rev);
     let bytes = tokio::fs::read(&jpg)
         .await
         .map_err(|_| ApiError::new(StatusCode::NOT_FOUND, "sprite not generated yet"))?;
@@ -7767,7 +8161,9 @@ pub async fn media_item_sprite_frame(
         .ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "media item not found"))?;
     let dir = sprite_dir(&st).await;
     let key = proxy_content_key(item.content_hash.as_deref(), id);
-    let (jpg, json) = sprite_files(&dir, &key);
+    let settings = read_media_preview_settings(&st).await;
+    let rev = sprite_rev_of(&settings);
+    let (jpg, json) = sprite_files(&dir, &key, &rev);
     let text = tokio::fs::read_to_string(&json)
         .await
         .map_err(|_| ApiError::new(StatusCode::NOT_FOUND, "sprite not generated yet"))?;
@@ -7782,6 +8178,7 @@ pub async fn media_item_sprite_frame(
     let bytes = tokio::fs::read(&jpg)
         .await
         .map_err(|_| ApiError::new(StatusCode::NOT_FOUND, "sprite image not generated yet"))?;
+    let poster_quality = settings.poster_quality;
     let encoded = tokio::task::spawn_blocking(move || -> Result<Vec<u8>, String> {
         let img = image::load_from_memory(&bytes)
             .map_err(|e| format!("decode sprite for frame: {e}"))?;
@@ -7796,7 +8193,7 @@ pub async fn media_item_sprite_frame(
         }
         let tile = image::imageops::crop_imm(&img, x, y, w, h).to_image();
         // 与 persist_browse_poster 同一个编码出口（BUG-1205：Rgba8 不能直接写 JPEG）。
-        encode_poster_jpeg(&tile)
+        encode_poster_jpeg(&tile, poster_quality)
     })
     .await
     .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()))?
@@ -7858,7 +8255,9 @@ async fn read_sprite_manifest_pure(st: &Arc<AppState>, id: i64) -> Result<Sprite
         .ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "media item not found"))?;
     let dir = sprite_dir(st).await;
     let key = proxy_content_key(item.content_hash.as_deref(), id);
-    let (jpg, json) = sprite_files(&dir, &key);
+    let settings = read_media_preview_settings(st).await;
+    let rev = sprite_rev_of(&settings);
+    let (jpg, json) = sprite_files(&dir, &key, &rev);
     let text = tokio::fs::read_to_string(&json)
         .await
         .map_err(|_| ApiError::new(StatusCode::NOT_FOUND, "sprite not generated yet"))?;
@@ -8172,9 +8571,9 @@ fn classify_sprite_error(err: &str) -> (&'static str, String) {
 
 /// POST /api/media/items/sprite/generate —— 用户在媒体库详情显式触发生成。
 ///
-/// 逐条串行调用 `ensure_sprite_manifest()`：不新增第二套 ffmpeg 拼图，仍过
-/// `transcode_slots()` 闸门（BUG-780 / BUG-997），播放会话外才调用（BUG-1044 A）。
-/// 单条失败不影响整批，原因原文随结果返回。
+/// 逐条串行调用 `ensure_preview_artifacts()`：同一编排真源内部先落浏览图，再走
+/// `ensure_sprite_manifest()` 生成时间轴；两段都过 `transcode_slots()` 闸门
+/// （BUG-780 / BUG-997），播放会话外才调用（BUG-1044 A）。单条失败不影响整批。
 pub async fn generate_sprite_batch(
     State(st): State<Arc<AppState>>,
     Json(req): Json<SpriteGenerateRequest>,
@@ -8190,16 +8589,9 @@ pub async fn generate_sprite_batch(
     let _batch_guard = SPRITE_BATCH_LOCK.lock().await;
     let mut results = Vec::with_capacity(ids.len());
     for id in ids {
-        let (status, reason, generated_poster) = match ensure_sprite_manifest(&st, id).await {
-            Ok(Some(m)) => match persist_browse_poster(&st, id, &m).await {
-                Ok(p) => ("ready", None, p),
-                Err(e) => {
-                    let (has_sprite, stored) = sprite_artifact_facts(&st, id).await;
-                    let (s, r) = sprite_generate_status(&e, has_sprite);
-                    (s, Some(r), stored)
-                }
-            },
-            Ok(None) => ("not_applicable", None, None),
+        // BUG-1302 M4：显式生成也走唯一编排真源 —— 浏览图先落库，时间轴随后。
+        let (status, reason, generated_poster) = match ensure_preview_artifacts(&st, id).await {
+            Ok(out) => (out.status, out.reason, out.poster),
             Err(e) => {
                 let (has_sprite, stored) = sprite_artifact_facts(&st, id).await;
                 let (s, r) = sprite_generate_status(&e, has_sprite);
@@ -8327,6 +8719,184 @@ pub async fn sprite_status_batch(
         });
     }
     Ok(Json(SpriteStatusResponse { items }))
+}
+
+// ---- BUG-1302 M5：图片生成后台任务（进程内队列，重启即清空） ----
+
+#[derive(Debug, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PreviewJobRequest {
+    #[serde(alias = "item_ids")]
+    item_ids: Vec<i64>,
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PreviewJobSnapshot {
+    id: String,
+    kind: &'static str,
+    total: usize,
+    completed: usize,
+    current_item: Option<i64>,
+    status: &'static str,
+    reason: Option<String>,
+    started_at: u64,
+    ended_at: Option<u64>,
+    cancel_requested: bool,
+}
+
+#[derive(Debug)]
+struct PreviewJobState {
+    snapshot: PreviewJobSnapshot,
+    cancel_requested: bool,
+}
+
+static PREVIEW_JOBS: std::sync::LazyLock<
+    tokio::sync::Mutex<std::collections::HashMap<String, PreviewJobState>>,
+> = std::sync::LazyLock::new(|| tokio::sync::Mutex::new(std::collections::HashMap::new()));
+
+fn preview_gate_reason(settings: &MediaPreviewSettings) -> Option<&'static str> {
+    if !settings.ffmpeg_enabled {
+        Some("ffmpeg 组件已停用（设置 → 插件 → ffmpeg）")
+    } else if !settings.ffmpeg_available {
+        Some("ffmpeg 可执行文件不可用（设置 → 插件 → ffmpeg 检查路径）")
+    } else {
+        None
+    }
+}
+
+/// POST /api/media/preview/jobs —— 创建逐条串行的图片生成后台任务。
+/// 取消只停止后续条目，当前已落盘产物保留（决策档 M4 / M5）。
+pub async fn create_preview_job(
+    State(st): State<Arc<AppState>>,
+    Json(req): Json<PreviewJobRequest>,
+) -> Result<Json<PreviewJobSnapshot>, ApiError> {
+    if req.item_ids.is_empty() || req.item_ids.len() > 200 {
+        return Err(ApiError::new(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "itemIds must contain 1..=200 ids",
+        ));
+    }
+    let settings = read_media_preview_settings(&st).await;
+    if let Some(reason) = preview_gate_reason(&settings) {
+        return Err(ApiError::new(StatusCode::CONFLICT, reason));
+    }
+    let ids = dedup_sprite_ids(req.item_ids);
+    let id = uuid::Uuid::new_v4().to_string();
+    let snapshot = PreviewJobSnapshot {
+        id: id.clone(),
+        kind: "media-images",
+        total: ids.len(),
+        completed: 0,
+        current_item: None,
+        status: "queued",
+        reason: None,
+        started_at: now_epoch_secs(),
+        ended_at: None,
+        cancel_requested: false,
+    };
+    {
+        let mut jobs = PREVIEW_JOBS.lock().await;
+        jobs.insert(
+            id.clone(),
+            PreviewJobState {
+                snapshot: snapshot.clone(),
+                cancel_requested: false,
+            },
+        );
+    }
+
+    let jobs = &*PREVIEW_JOBS;
+    let st_run = st.clone();
+    let job_id = id.clone();
+    tokio::spawn(async move {
+        {
+            let mut map = jobs.lock().await;
+            if let Some(job) = map.get_mut(&job_id) {
+                job.snapshot.status = "running";
+            }
+        }
+        let mut first_error: Option<String> = None;
+        for item_id in ids {
+            let cancel_now = {
+                let mut map = jobs.lock().await;
+                let Some(job) = map.get_mut(&job_id) else { break };
+                if job.cancel_requested {
+                    job.snapshot.status = "cancelled";
+                    job.snapshot.ended_at = Some(now_epoch_secs());
+                    true
+                } else {
+                    job.snapshot.current_item = Some(item_id);
+                    false
+                }
+            };
+            if cancel_now {
+                break;
+            }
+            let result = ensure_preview_artifacts(&st_run, item_id).await;
+            if let Err(e) = &result {
+                if first_error.is_none() {
+                    first_error = Some(e.clone());
+                }
+            }
+            {
+                let mut map = jobs.lock().await;
+                if let Some(job) = map.get_mut(&job_id) {
+                    job.snapshot.completed += 1;
+                    if let Err(e) = result {
+                        job.snapshot.reason = Some(e);
+                    }
+                }
+            }
+        }
+        let mut map = jobs.lock().await;
+        if let Some(job) = map.get_mut(&job_id) {
+            job.snapshot.current_item = None;
+            job.snapshot.ended_at = Some(now_epoch_secs());
+            job.snapshot.status = if job.cancel_requested {
+                "cancelled"
+            } else if first_error.is_some() {
+                "failed"
+            } else {
+                "done"
+            };
+            job.snapshot.reason = first_error;
+        }
+    });
+    Ok(Json(snapshot))
+}
+
+/// GET /api/media/preview/jobs —— 只读快照，不触发生成。
+pub async fn list_preview_jobs() -> Result<Json<Vec<PreviewJobSnapshot>>, ApiError> {
+    let mut items: Vec<PreviewJobSnapshot> = PREVIEW_JOBS
+        .lock()
+        .await
+        .values()
+        .map(|j| j.snapshot.clone())
+        .collect();
+    items.sort_by_key(|j| j.started_at);
+    Ok(Json(items))
+}
+
+/// POST /api/media/preview/jobs/:id/cancel —— 只请求停止后续条目。
+pub async fn cancel_preview_job(
+    Path(id): Path<String>,
+) -> Result<Json<PreviewJobSnapshot>, ApiError> {
+    let mut jobs = PREVIEW_JOBS.lock().await;
+    let Some(job) = jobs.get_mut(&id) else {
+        return Err(ApiError::new(StatusCode::NOT_FOUND, "preview job not found"));
+    };
+    job.cancel_requested = true;
+    job.snapshot.cancel_requested = true;
+    if matches!(job.snapshot.status, "queued" | "running") {
+        // running 保留到当前条目结束，避免 UI 误以为 ffmpeg 已经停了；
+        // queued 没有在跑的 ffmpeg，可以立即结算。
+        if job.snapshot.status == "queued" {
+            job.snapshot.status = "cancelled";
+            job.snapshot.ended_at = Some(now_epoch_secs());
+        }
+    }
+    Ok(Json(job.snapshot.clone()))
 }
 
 /// GET /api/media/items/:id/thumb?w=320 —— 网格/封面用的**真缩略图**。
@@ -15453,30 +16023,96 @@ mod tests {
     #[test]
     fn sprite_poster_storage_contract_bug1201() {
         let dir = std::path::PathBuf::from("sprites");
+        let rev = super::sprite_rev_of(&super::MediaPreviewSettings::default());
         assert_eq!(
-            super::sprite_poster_marker(&dir, "hash-abc"),
-            dir.join("hash-abc.v4.poster.done")
+            super::sprite_poster_marker(&dir, "hash-abc", &rev),
+            dir.join("hash-abc.v4-384-4-88-4.poster.done")
         );
         assert_eq!(super::sprite_poster_tile_index(1), 0);
         assert_eq!(super::sprite_poster_tile_index(10), 5);
         assert_eq!(super::sprite_poster_tile_index(11), 5);
     }
 
-    /// BUG-1301：清晰度三项必须同时成立 —— 384 单格 / rev v4 / 高质量 JPEG。
-    /// 静态门防止「只改 helper、产物生成参数没换」造成 160px 旧图继续投递。
+    /// BUG-1301 + BUG-1302：默认仍是 384 / q:v 4 / JPEG 88 / rev v4；
+    /// 但四项参数已配置化并参与版本键，改配置必须换文件名。
     #[test]
-    fn sprite_clarity_contract_bug1301() {
+    fn sprite_clarity_contract_bug1301_and_bug1302() {
         let src = include_str!("routes.rs");
-        assert!(src.contains("const LONG: f64 = 384.0"), "tile long edge must be 384");
-        assert!(src.contains("const SPRITE_REV: &str = \"v4\""), "rev must invalidate v3 files");
+        assert!(src.contains("tile_long: 384,"), "default tile long edge must be 384");
+        assert!(src.contains("sprite_quality: 4,"), "default mjpeg quality must be 4");
+        assert!(src.contains("poster_quality: 88,"), "default poster JPEG quality must be 88");
+        assert!(src.contains("pub const SPRITE_BASE_REV: &str = \"v4\""), "rev base must invalidate v3 files");
         assert!(
-            src.contains("JpegEncoder::new_with_quality(&mut out, 88)"),
-            "browse poster JPEG must use explicit quality 88"
+            src.contains("JpegEncoder::new_with_quality(&mut out, quality)"),
+            "poster JPEG quality must come from settings"
         );
         assert!(
-            src.contains("\"-q:v\",\n        // BUG-1301：7 → 4"),
-            "ffmpeg mjpeg quality must be 4"
+            src.contains("sprite_quality.as_str()"),
+            "ffmpeg mjpeg quality must come from settings"
         );
+
+        let mut cfg = super::MediaPreviewSettings::default();
+        let base = super::sprite_rev_of(&cfg);
+        cfg.tile_long = 512;
+        cfg.poster_quality = 95;
+        assert_ne!(base, super::sprite_rev_of(&cfg));
+        assert!(super::sprite_rev_of(&cfg).starts_with("v4-512-4-95-4"));
+    }
+
+    /// BUG-1302 M2：配置范围必须严格校验，不能静默夹值（界面显示与生效值分裂）。
+    #[test]
+    fn media_preview_patch_ranges_and_keys_bug1302() {
+        let ok = super::normalize_media_preview_patch(super::MediaPreviewSettingsPatch {
+            tile_long: Some(512),
+            sprite_quality: Some(3),
+            poster_quality: Some(95),
+            interval_min_secs: Some(6),
+        })
+        .expect("valid patch");
+        assert_eq!(
+            ok,
+            vec![
+                ("media.preview.tile_long", "512".to_string()),
+                ("media.preview.sprite_quality", "3".to_string()),
+                ("media.preview.poster_quality", "95".to_string()),
+                ("media.preview.interval_min_secs", "6".to_string()),
+            ]
+        );
+        for bad in [
+            super::MediaPreviewSettingsPatch { tile_long: Some(400), sprite_quality: None, poster_quality: None, interval_min_secs: None },
+            super::MediaPreviewSettingsPatch { tile_long: None, sprite_quality: Some(1), poster_quality: None, interval_min_secs: None },
+            super::MediaPreviewSettingsPatch { tile_long: None, sprite_quality: None, poster_quality: Some(80), interval_min_secs: None },
+            super::MediaPreviewSettingsPatch { tile_long: None, sprite_quality: None, poster_quality: None, interval_min_secs: Some(31) },
+        ] {
+            assert!(super::normalize_media_preview_patch(bad).is_err());
+        }
+        let empty = super::normalize_media_preview_patch(super::MediaPreviewSettingsPatch {
+            tile_long: None, sprite_quality: None, poster_quality: None, interval_min_secs: None,
+        })
+        .expect("empty patch is a no-op, not an error");
+        assert!(empty.is_empty());
+    }
+
+    /// BUG-1302 M2：ffmpeg 未启用 / 不可解析时配置与任务必须被 409 挡住。
+    #[test]
+    fn media_preview_gate_reason_bug1302() {
+        let mut cfg = super::MediaPreviewSettings::default();
+        assert_eq!(super::preview_gate_reason(&cfg), None);
+        cfg.ffmpeg_enabled = false;
+        assert!(super::preview_gate_reason(&cfg).is_some_and(|r| r.contains("已停用")));
+        cfg.ffmpeg_enabled = true;
+        cfg.ffmpeg_available = false;
+        assert!(super::preview_gate_reason(&cfg).is_some_and(|r| r.contains("不可用")));
+    }
+
+    /// BUG-1302 M4：目标帧与雪碧图 floor(count/2) 同口径，且永不越过时长。
+    #[test]
+    fn preview_target_secs_matches_sprite_middle_tile_bug1302() {
+        assert_eq!(super::preview_target_secs(100, 4), 48);
+        assert_eq!(super::preview_target_secs(10, 4), 4);
+        assert_eq!(super::preview_target_secs(1, 4), 0);
+        assert_eq!(super::preview_target_secs(1000, 4), 500);
+        assert_eq!(super::preview_target_secs(0, 4), 0);
     }
 
     /// BUG-1206：两种产物事实不能被单一状态吞掉。反向证伪：把只读状态改回
@@ -15485,7 +16121,7 @@ mod tests {
     fn sprite_status_keeps_saved_sprite_visible_bug1206() {
         assert_eq!(super::sprite_status_of(true, true), "ready");
         assert_eq!(super::sprite_status_of(true, false), "sprite_only");
-        assert_eq!(super::sprite_status_of(false, true), "missing");
+        assert_eq!(super::sprite_status_of(false, true), "poster_only");
         assert_eq!(super::sprite_status_of(false, false), "missing");
     }
 
@@ -15508,7 +16144,7 @@ mod tests {
         let mut tile = image::RgbaImage::new(2, 1);
         tile.put_pixel(0, 0, image::Rgba([10, 20, 30, 255]));
         tile.put_pixel(1, 0, image::Rgba([200, 100, 50, 0]));
-        let bytes = super::encode_poster_jpeg(&tile).expect("Rgba8 must encode via RGB8");
+        let bytes = super::encode_poster_jpeg(&tile, 88).expect("Rgba8 must encode via RGB8");
         let decoded = image::load_from_memory_with_format(&bytes, image::ImageFormat::Jpeg)
             .expect("encoded bytes must be JPEG")
             .to_rgb8();
@@ -15535,7 +16171,7 @@ mod tests {
             .expect("function boundary must exist");
         let body = &src[start..end];
         assert!(
-            body.contains("encode_poster_jpeg(&tile)"),
+            body.contains("encode_poster_jpeg(&tile, poster_quality)"),
             "poster encoding must use the unique Rgba8 -> RGB8 encoder"
         );
         assert!(
@@ -16563,14 +17199,16 @@ mod tests {
     /// 改回旧 160 或写死常量都必 FAIL。
     #[test]
     fn sprite_tile_dims_follow_source_aspect() {
-        assert_eq!(sprite_tile_dims(1152, 2048), Some((216, 384)));
-        assert_eq!(sprite_tile_dims(1920, 1080), Some((384, 216)));
-        assert_eq!(sprite_tile_dims(1000, 1000), Some((384, 384)));
-        assert_eq!(sprite_tile_dims(0, 1080), None);
-        assert_eq!(sprite_tile_dims(1920, -1), None);
-        // 长边恒为 384，且不会出现 0/奇数
+        assert_eq!(sprite_tile_dims(1152, 2048, 384), Some((216, 384)));
+        assert_eq!(sprite_tile_dims(1920, 1080, 384), Some((384, 216)));
+        assert_eq!(sprite_tile_dims(1000, 1000, 384), Some((384, 384)));
+        assert_eq!(sprite_tile_dims(0, 1080, 384), None);
+        assert_eq!(sprite_tile_dims(1920, -1, 384), None);
+        // BUG-1302：长边来自配置，512 必须真正改变产物尺寸（不是只改版本字符串）。
+        assert_eq!(sprite_tile_dims(1920, 1080, 512), Some((512, 288)));
+        // 长边恒为配置值，且不会出现 0/奇数
         for (w, h) in [(1080, 1920), (3840, 2160), (720, 1280), (4, 3)] {
-            let (tw, th) = sprite_tile_dims(w, h).expect("dims");
+            let (tw, th) = sprite_tile_dims(w, h, 384).expect("dims");
             assert_eq!(tw.max(th), 384, "{w}x{h} => {tw}x{th}");
             assert_eq!(tw % 2, 0);
             assert_eq!(th % 2, 0);
