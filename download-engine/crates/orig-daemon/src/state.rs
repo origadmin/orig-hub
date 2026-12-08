@@ -98,6 +98,11 @@ const TG_LINK_RESTART_COOLDOWN: Duration = Duration::from_secs(300);
 /// 连续 3 轮 × 15s = 覆盖约 45s 的持续不可用窗口，抖动期不再重启，真断仍自愈。
 const TG_LINK_DOWN_CONFIRMS: u32 = 3;
 
+/// BUG-1311：子进程 stderr 的诊断落点。与 stdout 的 `orig-tg.log` 分开，避免
+/// `[fatal]` 行被正常启动日志淹没；每轮 attempt 截断，读取尾部有界。
+const TG_STDERR_DIAG_FILE: &str = "orig-tg.stderr.log";
+const TG_STDERR_TAIL_BYTES: usize = 16 * 1024;
+
 /// orig-tg 监听端口。
 ///
 /// 默认 [`TG_PORT`]；可被 `ORIG_TG_PORT` 覆盖 —— 与注入子进程的同名 env **同源**
@@ -794,8 +799,13 @@ impl AppState {
         if let Err(e) = std::fs::create_dir_all(&data_dir) {
             return Err(e);
         }
-        cmd.env("ORIG_TG_SESSION", tg_session_path(&data_dir));
-        cmd.env("ORIG_TG_DB", tg_db_path(&data_dir));
+        // BUG-1311：失败诊断里的路径必须与本次真正注入子进程的路径**逐字节同源**。
+        // 旧实现失败时重新算一遍路径（或干脆不算），于是 `exit 5` 用户完全不知道
+        // 是哪一个库、哪个会话、哪个端口失败。
+        let db_path = tg_db_path(&data_dir);
+        let session_path = tg_session_path(&data_dir);
+        cmd.env("ORIG_TG_SESSION", &session_path);
+        cmd.env("ORIG_TG_DB", &db_path);
         // 凭据/代理：`download-engine.toml` 的 `[tg]`/`[proxy]` 段优先；缺失时回退
         // 同数据目录下的 `tg/config.json`（桌面壳写凭据的地方）—— 见 `resolve_tg_env`。
         let inject = resolve_tg_env(&cfg, &data_dir);
@@ -823,16 +833,21 @@ impl AppState {
         // 为什么）。固定写到 `logs/orig-tg.log`，与关于页给出的路径同源。
         // 打不开就退回继承 stdio —— 日志不能阻断服务启动。
         match open_log_file("orig-tg.log") {
-            Some(f) => match f.try_clone() {
-                Ok(f2) => {
-                    cmd.stdout(std::process::Stdio::from(f));
-                    cmd.stderr(std::process::Stdio::from(f2));
-                }
-                Err(_) => {
-                    cmd.stdout(std::process::Stdio::from(f));
-                }
-            },
+            Some(f) => {
+                cmd.stdout(std::process::Stdio::from(f));
+            }
             None => {}
+        }
+        // BUG-1311：stderr 必须单独留档。原来与 stdout 共用 `orig-tg.log`，而
+        // `[fatal] open store ... failed` 在 Store::open 失败时是唯一能定位
+        // 路径/锁/权限的现场；stderr 指向空句柄会让这条线永久消失。
+        match open_tg_stderr_diag() {
+            Some(f) => {
+                cmd.stderr(std::process::Stdio::from(f));
+            }
+            None => {
+                cmd.stderr(std::process::Stdio::null());
+            }
         }
         let child = cmd.spawn()?;
         // BUG-654：spawn→listening 耗时。TG「慢」必须能量化：是进程起得慢，
@@ -889,28 +904,41 @@ impl AppState {
             let _ = tokio::time::timeout(TG_STOP_WAIT_TIMEOUT, c.wait()).await;
         }
         *g = None;
-        // 失败原因分三档，信息量从「能行动」到「需排查」：
+        // BUG-1311：失败原因分三档，但三档都必须带齐「本次真正注入了什么」与
+        // 「子进程 stderr 现场」。旧实现只报 exit status，用户/AI 无法判断是
+        // 库路径错、锁冲突、权限不足还是外部进程被环境阻断。
         //  1) 二进制缺失 -> 已在上面拦截；
-        //  2) 进程起了但退出 -> 带上退出码与二进制路径，立刻能看出是崩了还是被信号杀；
-        //  3) 端口绑不上 -> 明确是保留区/被占，daemon 下次会顺延端口。
+        //  2) 进程起了但退出 -> 退出码 + 注入路径 + stderr；
+        //  3) 端口绑不上 / 超时 -> 同样带注入路径 + stderr。
+        let stderr_tail = read_tg_stderr_tail();
+        let launch = format!(
+            "launch=[ORIG_TG_DB={}, ORIG_TG_SESSION={}, ORIG_TG_PORT={}]",
+            db_path.display(),
+            session_path.display(),
+            port
+        );
         let msg = if let Some(status) = exit_status {
             format!(
-                "orig-tg ({}) exited without listening on 127.0.0.1:{} (exit status: {:?})",
+                "orig-tg ({}) exited without listening on 127.0.0.1:{} (exit status: {:?}); {}; stderr={}",
                 bin.display(),
                 port,
-                status.code()
+                status.code(),
+                launch,
+                stderr_tail
             )
         } else if port_bindable(port).await {
             format!(
-                "orig-tg ({}) started but did not begin listening on 127.0.0.1:{} within {}s",
+                "orig-tg ({}) started but did not begin listening on 127.0.0.1:{} within {}s; {}; stderr={}",
                 bin.display(),
                 port,
-                TG_START_WAIT_TIMEOUT.as_secs()
+                TG_START_WAIT_TIMEOUT.as_secs(),
+                launch,
+                stderr_tail
             )
         } else {
             format!(
                 "port 127.0.0.1:{port} is not bindable on this host (reserved by the OS or already in use); \
-                 daemon will pick another port on the next attempt"
+                 daemon will pick another port on the next attempt; {launch}; stderr={stderr_tail}"
             )
         };
         self.set_tg_last_error(&msg);
@@ -1969,6 +1997,68 @@ pub(crate) fn open_log_file(name: &str) -> Option<std::fs::File> {
         .append(true)
         .open(&path)
         .ok()
+}
+
+/// BUG-1311：为本轮子进程 attempt 打开独立的 stderr 诊断文件（截断写）。
+///
+/// 日志打不开不能阻断服务启动，调用方拿到 `None` 后会把 stderr 指向空设备，
+/// 并在失败消息里如实写 `stderr=<unavailable>`。
+fn open_tg_stderr_diag() -> Option<std::fs::File> {
+    let dir = log_dir();
+    if std::fs::create_dir_all(&dir).is_err() {
+        return None;
+    }
+    std::fs::OpenOptions::new()
+        .create(true)
+        .write(true)
+        .truncate(true)
+        .open(dir.join(TG_STDERR_DIAG_FILE))
+        .ok()
+}
+
+/// BUG-1311：读取最近一次 attempt 的 stderr 尾部，优先返回 `[fatal]` 行。
+///
+/// 有界读取（16 KiB）防止异常子进程把 `lastError` 撑爆；空 stderr 是**一等状态**，
+/// 必须显式写 `<empty>`，不能省略字段让人误以为「没错误发生」。
+fn read_tg_stderr_tail() -> String {
+    let bytes = match std::fs::read(log_dir().join(TG_STDERR_DIAG_FILE)) {
+        Ok(v) => v,
+        Err(_) => return "<unavailable>".to_string(),
+    };
+    if bytes.is_empty() {
+        return "<empty>".to_string();
+    }
+    let start = bytes.len().saturating_sub(TG_STDERR_TAIL_BYTES);
+    let text = String::from_utf8_lossy(&bytes[start..]);
+    let lines: Vec<&str> = text.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
+    if lines.is_empty() {
+        return "<empty>".to_string();
+    }
+    let picked = lines
+        .iter()
+        .rev()
+        .find(|l| l.contains("[fatal]"))
+        .copied()
+        .map(|l| l.to_string())
+        .unwrap_or_else(|| {
+            lines
+                .iter()
+                .rev()
+                .take(3)
+                .copied()
+                .collect::<Vec<_>>()
+                .join(" | ")
+        });
+    let mut out: String = picked.chars().take(800).collect();
+    // 凭据永不进 lastError：即使第三方库把 env 原样打到 stderr 也要遮掉。
+    for marker in ["ORIG_TG_API_ID=", "ORIG_TG_API_HASH=", "ORIG_TG_PROXY="] {
+        if let Some(at) = out.find(marker) {
+            let rest = &out[at + marker.len()..];
+            let end = rest.find(char::is_whitespace).unwrap_or(rest.len());
+            out.replace_range(at + marker.len()..at + marker.len() + end, "<redacted>");
+        }
+    }
+    if out.trim().is_empty() { "<empty>".to_string() } else { out }
 }
 
 /// 守护进程自身生命周期日志（追加到 `logs/orig-daemon.log`）。
