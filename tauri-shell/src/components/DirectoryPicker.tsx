@@ -19,6 +19,31 @@ interface Props {
   initialPath?: string
   /** 选择失败时的回调（用于全局 toast 提示，避免“点击无反应”） */
   onError?: (msg: string) => void
+  /**
+   * 固定候选（BUG-1320）：恒出现在下拉最前，不进 localStorage、不可删除。
+   *
+   * 为什么需要它：历史目录只记「用户手动选过的」，于是全新用户的下拉是空的 ——
+   * 既看不到系统默认目录，也看不到当前生效目录。用户改到 D 盘之后想切回平台默认，
+   * 只能自己把路径背下来手打。路径候选必须同时包含「当前生效」与「系统默认」两条
+   * 锚点，历史只是在这两条之外的增量。
+   */
+  pinned?: PinnedDir[]
+}
+
+/** 固定候选：`label` 是给用户看的来源说明（如「当前生效」「系统默认」）。 */
+export interface PinnedDir {
+  path: string
+  label: string
+}
+
+/** 路径比较用归一化：分隔符、尾斜杠、大小写都不该让同一条目录出现两次。 */
+function samePath(a: string, b: string): boolean {
+  const n = (p: string) =>
+    String(p || '')
+      .replace(/\\/g, '/')
+      .replace(/\/+$/, '')
+      .toLowerCase()
+  return n(a) === n(b)
 }
 
 /**
@@ -35,6 +60,7 @@ export function DirectoryPicker({
   disabled,
   initialPath,
   onError,
+  pinned,
 }: Props) {
   const { t } = useTranslation()
   const [recent, setRecent] = useState<string[]>([])
@@ -118,6 +144,13 @@ export function DirectoryPicker({
     setRecent(removeRecentDir(d))
   }
 
+  // BUG-1320：候选 = 固定锚点（当前生效 / 系统默认）+ 历史增量（去重）。
+  // 旧实现只渲染 `recent`，且按钮在 `recent.length === 0` 时整个不出现 ——
+  // 新用户看不到任何候选，等于「路径规则里的下拉列表」这一段根本没实现。
+  const pinnedList = (pinned ?? []).filter((p) => !!p.path)
+  const restRecent = recent.filter((r) => !pinnedList.some((p) => samePath(p.path, r)))
+  const candidateCount = pinnedList.length + restRecent.length
+
   return (
     <div ref={wrapRef} className="relative">
       <div className="flex gap-1.5">
@@ -129,7 +162,7 @@ export function DirectoryPicker({
           placeholder={displayPath(placeholder)}
           disabled={disabled}
         />
-        {showHistory && recent.length > 0 && (
+        {showHistory && candidateCount > 0 && (
           <button
             type="button"
             onClick={() => setOpenList((v) => !v)}
@@ -181,12 +214,36 @@ export function DirectoryPicker({
         </p>
       )}
 
-      {showHistory && openList && recent.length > 0 && (
+      {showHistory && openList && candidateCount > 0 && (
         <div className="absolute left-0 right-0 top-full z-20 mt-1 max-h-56 overflow-y-auto rounded-md border border-border-subtle bg-surface shadow-xl">
-          <p className="px-3 pt-2 text-[10px] uppercase tracking-wide text-muted">
-            {t('dir.recent')}
-          </p>
-          {recent.map((d) => (
+          {/* BUG-1320：固定锚点恒在最前 —— 当前生效 / 系统默认，不可删除 */}
+          {pinnedList.length > 0 && (
+            <>
+              <p className="px-3 pt-2 text-[10px] uppercase tracking-wide text-muted">
+                {t('dir.pinned')}
+              </p>
+              {pinnedList.map((p) => (
+                <div
+                  key={`pinned-${p.path}`}
+                  className="flex cursor-pointer items-center justify-between gap-2 px-3 py-1.5 text-xs hover:bg-surface-2"
+                  onClick={() => chooseHistory(p.path)}
+                  title={displayPath(p.path)}
+                  data-testid="dir-pinned-item"
+                >
+                  <span className="truncate font-mono text-fg-mid">{displayPath(p.path)}</span>
+                  <span className="shrink-0 rounded bg-surface-2 px-1.5 py-0.5 text-[9px] text-muted">
+                    {p.label}
+                  </span>
+                </div>
+              ))}
+            </>
+          )}
+          {restRecent.length > 0 && (
+            <p className="px-3 pt-2 text-[10px] uppercase tracking-wide text-muted">
+              {t('dir.recent')}
+            </p>
+          )}
+          {restRecent.map((d) => (
             <div
               key={d}
               className="group flex cursor-pointer items-center justify-between gap-2 px-3 py-1.5 text-xs hover:bg-surface-2"

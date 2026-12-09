@@ -44,6 +44,7 @@
 | 功能域 | 功能设计书（检索主线） | 状态 | 入口 |
 |---|---|---|---|
 | **下载 / 任务列表** | [`specs/feature-download.md`](specs/feature-download.md) | ✅ **标杆** | §0 一屏速查：入口 → 按钮 → 展示 → 组件 → 接口 → 频率 → 字段 → 缺口 |
+| **下载保存目录路径规则** | [`specs/download-path-lifecycle.md`](specs/download-path-lifecycle.md) | ✅ 已裁定（BUG-1320） | 三值分离（名义平台默认 / 生效根 / 手动默认根）+ 六段生命周期 + 四条不变量；判据 `verify_bug1320_download_add_dialog_logic.cjs` 静态 12 + 反向 8 + 真栈 11 = 23/23 |
 | **2026-11-30 交付后回退三项** | [`specs/ui-regression-fixes-2026-11-30.md`](specs/ui-regression-fixes-2026-11-30.md) | ✅ 已裁定（M6） | 下载弹窗三段式 / 收集规则行动作层让位 / 多组入库标题猜测；三项均有反向证伪 |
 | **2026-11-30 TG 面板两处排版回退** | [`specs/tg-panel-layout-regression-2026-11-30.md`](specs/tg-panel-layout-regression-2026-11-30.md) | ✅ 已裁定（BUG-1211） | 卡片动作行归位外壳内底部行 / 检索框完整 + 清空键；静态结构判据含 `--teeth` 反向证伪 |
 | **下载 · 开发现状与路线图** | [`decisions/download-development-status-roadmap-2026-11-26.md`](decisions/download-development-status-roadmap-2026-11-26.md) | draft · 三链路（daemon 引擎 / TG 缓存 / stream-ingest）总览 | §2 四类状态 / §3.2 输入档有效·作废 / §6 T01–T10 优先级 |

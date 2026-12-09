@@ -25,6 +25,8 @@ const path = require('node:path')
 const ROOT = path.resolve(__dirname, '..')
 const DIALOG = path.join(ROOT, 'src/domains/download/AddDownloadDialog.tsx')
 const DAEMON_TS = path.join(ROOT, 'src/api/daemon.ts')
+const SETTINGS = path.join(ROOT, 'src/components/SettingsPanel.tsx')
+const PICKER = path.join(ROOT, 'src/components/DirectoryPicker.tsx')
 const ZH = path.join(ROOT, 'src/i18n/locales/zh-CN.json')
 const EN = path.join(ROOT, 'src/i18n/locales/en-US.json')
 const APP_URL = process.env.ORIG_VERIFY_URL || 'http://127.0.0.1:5180/'
@@ -58,14 +60,18 @@ function staticChecks(s) {
   const out = []
   const d = s.dialog
 
-  // C1 不得用 default_download_dir 当默认根。
+  // C1 默认根不得取名义值。
   // 契约：api/daemon.ts:401-407「它只是名义值，不得当写点」。
-  // 只看**代码引用**（剥掉注释）：注释里说明「为什么不用它」是正当的，
-  // 判据不得被说明文字误伤，否则修复者只能靠不写注释来过关。
+  // 注意区分两种用法：**读**名义值作下拉锚点是正当的（用户要能切回平台默认），
+  // **拿它当默认根/落点**才是违约。所以判据锚在「绑定与 setter 的实参」上，
+  // 不是锚在字段名出现与否 —— 否则修复者只能靠不写注释、不用该字段来过关。
   const code = stripComments(d)
+  const rootBind = (d.match(/const\s+root\s*=\s*([^\n]*)/) || [])[1] || ''
   out.push({
-    name: 'C1 不使用名义值 default_download_dir 作默认根',
-    ok: !/\.default_download_dir\b/.test(code),
+    name: 'C1 默认根绑定来自生效根，不取名义值',
+    ok: /effective_download_root/.test(rootBind) &&
+      !/default_download_dir/.test(rootBind) &&
+      !/setDefaultDir\(\s*[^)\n]*default_download_dir/.test(code),
   })
 
   // C2 默认根取生效根（effective_download_root，回退 manual_download_root）。
@@ -128,6 +134,33 @@ function staticChecks(s) {
   out.push({
     name: 'C9 daemon.ts 契约仍声明 default_download_dir 不得当写点',
     ok: /不得当写点/.test(s.daemonTs),
+  })
+
+  // C10 路径规则第 ⑤ 段：弹窗下拉必须同时给出「当前生效」与「系统默认」两条锚点。
+  // 只靠 localStorage 历史的话，新用户下拉是空的 —— 改到 D 盘就再也点不回 C 盘。
+  out.push({
+    name: 'C10 弹窗下拉注入生效根与系统默认两条锚点',
+    ok: /pinned=\{/.test(d) &&
+      /dirPinnedEffective/.test(d) &&
+      /dirPinnedNominal/.test(d) &&
+      /setNominalDir\(\s*c\.default_download_dir/.test(code),
+  })
+
+  // C11 路径规则第 ⑥ 段：设置页同一套规则，且默认根同样不得取名义值。
+  const sp = stripComments(s.settings)
+  out.push({
+    name: 'C11 设置页默认根取 manual_download_root 且下拉同锚点',
+    ok: /setDefaultDir\(\s*c\.manual_download_root/.test(sp) &&
+      !/setDefaultDir\(\s*c\.default_download_dir/.test(sp) &&
+      /pinned=\{/.test(s.settings) &&
+      /dirPinnedNominal/.test(s.settings),
+  })
+
+  // C12 下拉按钮的显示条件不得依赖「有历史」—— 否则 pinned 锚点对全新用户不可达。
+  const dp = stripComments(s.picker)
+  out.push({
+    name: 'C12 无历史时下拉按钮仍出现（锚点可达）',
+    ok: /candidateCount\s*>\s*0/.test(dp) && !/recent\.length\s*>\s*0/.test(dp),
   })
 
   return out
@@ -286,6 +319,44 @@ async function liveChecks() {
       cntBackGlobal === 0 && /未开启/.test(backText),
       `count=${cntBackGlobal} reason=${backText.slice(0, 40)}`,
     )
+
+    // ---- 路径规则第 ⑤ 段：下拉必须同时给出「当前生效」与「系统默认」----
+    // 打开历史下拉：DirectoryPicker 里「浏览…」按钮的前一个 button 就是它。
+    const opened = await page.evaluate(() => {
+      const browse = document.querySelector('[data-testid="dir-picker-browse"]')
+      if (!browse || !browse.parentElement) return false
+      const btn = browse.parentElement.querySelector('button')
+      if (!btn) return false
+      btn.click()
+      return true
+    })
+    await new Promise((r) => setTimeout(r, 400))
+    const pinnedItems = await page.evaluate(() =>
+      Array.from(document.querySelectorAll('[data-testid="dir-pinned-item"]')).map((el) => ({
+        path: (el.querySelector('span')?.textContent || '').trim(),
+        label: (el.querySelectorAll('span')[1]?.textContent || '').trim(),
+      })),
+    )
+    check(
+      'R9 下拉出现固定锚点候选',
+      opened && pinnedItems.length >= 2,
+      opened ? `count=${pinnedItems.length}` : '下拉按钮未找到',
+    )
+    const hasEff = pinnedItems.some((x) => norm(x.path) === norm(root))
+    const nominal = cfg.default_download_dir || ''
+    const hasNominal = !!nominal && pinnedItems.some((x) => norm(x.path) === norm(nominal))
+    check(
+      'R10 锚点同时含当前生效根与系统默认',
+      hasEff && hasNominal,
+      `items=${pinnedItems.map((x) => `${x.path}[${x.label}]`).join(' | ') || '(空)'}`,
+    )
+    const labelsOk = pinnedItems.some((x) => /当前生效/.test(x.label)) &&
+      pinnedItems.some((x) => /系统默认/.test(x.label))
+    check(
+      'R11 两条锚点各自标注来源',
+      labelsOk,
+      pinnedItems.map((x) => x.label).join(','),
+    )
   } catch (e) {
     check('R0 真栈可跑', false, e.message)
   } finally {
@@ -298,6 +369,8 @@ async function main() {
   const base = {
     dialog: fs.readFileSync(DIALOG, 'utf8'),
     daemonTs: fs.readFileSync(DAEMON_TS, 'utf8'),
+    settings: fs.readFileSync(SETTINGS, 'utf8'),
+    picker: fs.readFileSync(PICKER, 'utf8'),
     zh: fs.readFileSync(ZH, 'utf8'),
     en: fs.readFileSync(EN, 'utf8'),
   }
@@ -309,7 +382,13 @@ async function main() {
   if (args.has('--teeth')) {
     // 反向证伪：把每处修复单独改回旧写法，对应判据必须变红。
     const mutations = [
-      ['C1', { ...base, dialog: base.dialog.replace(/effective_download_root/g, 'default_download_dir') }],
+      ['C1', {
+        ...base,
+        dialog: base.dialog.replace(
+          /const\s+root\s*=\s*c\.effective_download_root[^\n]*/,
+          'const root = c.default_download_dir || ""',
+        ),
+      }],
       ['C3', { ...base, dialog: base.dialog.replace(/setOutputPath\(\s*\(?\s*prev\s*\)?\s*=>[^)]*\)/g, 'void 0') }],
       ['C5', {
         ...base,
@@ -323,10 +402,13 @@ async function main() {
       }],
       ['C6', { ...base, dialog: base.dialog.replace(/cdnShowSources\s*=\s*[^\n]*/, 'cdnShowSources = !!resolverView') }],
       ['C7', { ...base, dialog: base.dialog.replace(/const\s+hasUrl\s*=\s*[^\n]*/, 'const hasUrl = true') }],
+      ['C10', { ...base, dialog: base.dialog.replace(/\{ path: nominalDir, label: t\('download\.addDialog\.dirPinnedNominal'\) \},/, '') }],
+      ['C11', { ...base, settings: base.settings.replace(/setDefaultDir\(\s*c\.manual_download_root/, 'setDefaultDir(c.default_download_dir') }],
+      ['C12', { ...base, picker: base.picker.replace(/candidateCount\s*>\s*0/, 'recent.length > 0') }],
     ]
     for (const [id, mutated] of mutations) {
       const sub = staticChecks(mutated)
-      const target = sub.find((c) => c.name.startsWith(id))
+      const target = sub.find((c) => c.name.startsWith(id + ' '))
       check(`T-${id} 改回旧写法必须 FAIL`, target && target.ok === false, target ? target.name : 'missing')
     }
   }

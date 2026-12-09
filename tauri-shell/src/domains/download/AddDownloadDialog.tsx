@@ -63,6 +63,10 @@ export function AddDownloadDialog({ open, onClose }: Props) {
   // **实填进值域**（见下方 effect）—— 用户不改就用它，与市面下载工具一致；
   // 提交时也带上它，不再依赖后端回退链，三者恒等。
   const [defaultDir, setDefaultDir] = useState('')
+  // 名义平台默认（`C:/Users/<u>/Downloads`）。**只作下拉里的一条锚点**，
+  // 绝不当默认根、绝不作落点（2026-10-19 裁定禁写 C 盘）。
+  // 用户改到 D 盘之后仍要能一键切回平台默认，所以它必须出现在候选里。
+  const [nominalDir, setNominalDir] = useState('')
 
   // 打开时拉一次生效根（daemon 下发，替代写死的 ~/Downloads）。
   useEffect(() => {
@@ -71,6 +75,8 @@ export function AddDownloadDialog({ open, onClose }: Props) {
       .then((c) => {
         const root = c.effective_download_root || c.manual_download_root || ''
         setDefaultDir(root)
+        // 名义默认只进候选，不进值域（它不是落点）。
+        setNominalDir(c.default_download_dir ?? '')
         // 默认值进入**值域**：只做 placeholder 等于「默认未选」，
         // 用户无法确认这一单落到哪，也看不到自己改过的默认是否生效。
         setOutputPath((prev) => (prev.trim() ? prev : root))
@@ -248,6 +254,13 @@ export function AddDownloadDialog({ open, onClose }: Props) {
               value={outputPath}
               onChange={setOutputPath}
               placeholder={outputPath || defaultDir || t('download.addDialog.defaultDirPlaceholder')}
+              initialPath={outputPath || defaultDir}
+              // BUG-1320：两条路径锚点恒在候选里 —— 当前生效（落点）与系统默认（名义）。
+              // 否则改到 D 盘之后，平台默认目录就再也点不回来了。
+              pinned={[
+                { path: defaultDir, label: t('download.addDialog.dirPinnedEffective') },
+                { path: nominalDir, label: t('download.addDialog.dirPinnedNominal') },
+              ].filter((p) => !!p.path)}
               onError={setError}
             />
           </div>

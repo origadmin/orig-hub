@@ -686,6 +686,12 @@ export function SettingsPanel({
    */
   const [manualRoot, setManualRoot] = useState('')
   /**
+   * **名义平台默认**（BUG-1320）：`C:/Users/<u>/Downloads`。只作下拉里的一条锚点，
+   * 绝不当默认根、绝不作落点（2026-10-19 裁定禁写 C 盘）；保留它是为了让用户
+   * 改到 D 盘之后仍能一键选回平台默认目录。
+   */
+  const [nominalRoot, setNominalRoot] = useState('')
+  /**
    * **受管根集合**（BUG-323 第三裁定「下载单根 / 管理多根」，Stage 2 UI）：
    * 下载根（locked，恒在）+ 用户增删的根。主根只是管理视图默认选中 ——
    * 切换主不动下载落点（R3′）。orig-tg 是唯一真源（`GET /api/fs/roots`）。
@@ -984,9 +990,13 @@ export function SettingsPanel({
      */
     getConfig()
       .then((c) => {
-        // 内容默认根：daemon 按「所有内容写 D 盘」裁定解析（Windows = D:\OrigDown），
-        // 用作未显式设置时的占位/回退，替代写死的 ~/Downloads。
-        setDefaultDir(c.default_download_dir ?? '')
+        // BUG-1320：这里原来取 `default_download_dir` —— 那是**名义**平台默认
+        // （`C:/Users/<u>/Downloads`），不随配置变化，且 `api/daemon.ts:401-407`
+        // 明写「不得当写点」。未配置时的真实手动落点是 `manual_download_root`
+        // （已过禁用盘规则，Windows = `D:/OrigDown`），它才是占位该显示的值。
+        setDefaultDir(c.manual_download_root ?? '')
+        // 名义平台默认：只进下拉锚点，不进值域。
+        setNominalRoot(c.default_download_dir ?? '')
         // 手动下载实际默认根（BUG-323）：现**就是**名义默认过禁用盘规则后的内容根
         // （Windows = D:\OrigDown），daemon 下发作唯一真源；前端不自己拼路径。
         setManualRoot(c.manual_download_root ?? '')
@@ -1830,6 +1840,12 @@ export function SettingsPanel({
                       onChange={setDir}
                       placeholder={dir || manualRoot || defaultDir || t('downloads.dirPlaceholder')}
                       initialPath={dir || manualRoot || defaultDir}
+                      // BUG-1320：与新建下载弹窗同一套锚点 —— 当前生效 + 系统默认。
+                      // 设置页改到 D 盘之后，仍要能一键选回平台默认目录。
+                      pinned={[
+                        { path: effectiveRoot || manualRoot, label: t('download.addDialog.dirPinnedEffective') },
+                        { path: nominalRoot, label: t('download.addDialog.dirPinnedNominal') },
+                      ].filter((p) => !!p.path)}
                       onError={setError}
                     />
                   </div>
