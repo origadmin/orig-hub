@@ -119,3 +119,21 @@ daemon `restore_registry_plugins()` 按 provides 现读自动拉起。
 5. 用户按 BUG-1250 编号在 `bin/` 验收后才 close。
 
 任何一条只做到「代码存在 / 字段存在 / 静态判据绿」都不算闭环。
+
+## 8. BUG-1320 修正（2026-12-10）：「代码能装」≠「用户装得上」
+
+用户 bin 复报「水印完全没有识别出来」，实测 detect 端点 `503 watermark-ocr-engine-unavailable`。
+根因是**两条下载源在当前网络都不可达**，且注册脚本落点错：
+
+| 项 | 原实现（装不上） | 实测证据 | 修正 |
+|---|---|---|---|
+| tesseract 安装包 | GitHub release CDN | 20s 仅 163KB / 26MB | `packages.chocolatey.org` 官方 nupkg（2MB 秒级），zip 解出 NSIS exe 后 `/S /D=` 静默装 |
+| tessdata 语言包 | raw.githubusercontent | 完全不可达 | `registry.npmmirror.com/@tessdata/{chi_sim,eng}/*.tgz`，tar+gzip 双层解压落 `*.traineddata` |
+| 插件注册落点 | `%LOCALAPPDATA%\OrigHub\tg\plugins` | daemon 数据根实测 `%APPDATA%\com.origadmin.orighub` | 注册脚本默认落点对齐 `resolve_data_dir` 解析链 |
+
+**端到端实证**：choco nupkg 解出 NSIS exe → `/S /D=` 静默装 → tesseract v5.5.3 `tesseract.exe --version` 退出 0；
+两个 npm tgz 解出 chi_sim 42MB / eng 21MB traineddata → `--list-langs` 列出 `chi_sim`、`eng`。
+判据 `verify_bug1320_ocr_reachable_sources.cjs`：自测 9/9、静态 8/8、反向 7/7、真下载 11/11。
+
+**仍未闭环**：运行 daemon 是 12/02 旧 build（`9ebd1adf`，不含 12/09 BUG-1319），需用户重开应用加载新 bin 后，
+再走 UI 一键安装 tesseract + 注册插件；完成定义第 2–5 条待该环境实测。本单保持 OPEN / stage:验证。

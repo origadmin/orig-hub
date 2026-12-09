@@ -20,13 +20,25 @@ PLUGIN_ID = "watermark-detect"
 
 
 def default_data_dir() -> Path:
+    """与 daemon state.rs::resolve_data_dir 同解析链（BUG-1320）。
+
+    实测 daemon 数据根优先 `%APPDATA%\\com.origadmin.orighub`（Tauri app_data_dir，
+    真正含 media_library.db / plugins）。旧版落 `%LOCALAPPDATA%\\OrigHub\\tg` 是
+    daemon 读不到的死路径 ⇒ 插件注册了也不生效 ⇒ 水印恒 503。
+    """
     env = os.environ.get("ORIG_TG_DATA")
     if env:
         return Path(env)
+    appdata = os.environ.get("APPDATA")
+    if appdata:
+        cand = Path(appdata) / "com.origadmin.orighub"
+        if (cand / "tg").is_dir() or (cand / "media").is_dir():
+            return cand
+        return cand
     local = os.environ.get("LOCALAPPDATA")
     if local:
-        return Path(local) / "OrigHub" / "tg"
-    return Path.home() / ".orighub" / "tg"
+        return Path(local) / "OrigHub"
+    return Path.home() / ".orighub"
 
 
 def parse_manifest(path: Path) -> dict:

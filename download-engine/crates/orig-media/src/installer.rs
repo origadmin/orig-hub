@@ -29,13 +29,16 @@ pub const YTDLP_URL: &str =
 /// BUG-1250 / OR1：水印 OCR 运行时 = 官方 tesseract win64 NSIS 安装包。
 /// 官方无 zip 便携版（UB-Mannheim `tessexe-win64.zip` 已 404），因此落位走
 /// `/S /D=<bin>\tesseract` 静默安装到应用私有目录，不写 Program Files / 注册表全局路径。
+/// BUG-1320：GitHub release CDN 实测 20s 仅 163KB/26MB，用户装不上 ⇒ 水印恒 503。
+/// 改走 Chocolatey 官方包 CDN（实测 2MB 秒级），包内即同一份 NSIS exe，形态不变。
 pub const TESSERACT_URL: &str =
-    "https://github.com/tesseract-ocr/tesseract/releases/download/5.5.3/tesseract-ocr-w64-setup-5.5.3.20260724.exe";
-/// 语言包走 raw.githubusercontent（实测可达且体积极小），落 `<bin>\tesseract\tessdata`。
+    "https://packages.chocolatey.org/tesseract.5.5.3.20260724.nupkg";
+/// BUG-1320：raw.githubusercontent 实测完全不可达。改用 npm 镜像 `@tessdata/*`
+/// （registry.npmmirror.com 实测可达），包内为 `*.traineddata.gz`，落位前需 gunzip。
 pub const TESSDATA_CHI_SIM_URL: &str =
-    "https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/main/chi_sim.traineddata";
+    "https://registry.npmmirror.com/@tessdata/chi_sim/-/chi_sim-1.0.0.tgz";
 pub const TESSDATA_ENG_URL: &str =
-    "https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/main/eng.traineddata";
+    "https://registry.npmmirror.com/@tessdata/eng/-/eng-1.0.0.tgz";
 /// 供应链信任闭环预留位：设置后 NSIS 安装包下载完先校验 sha256，不符直接 error。
 /// 与 `ORIG_FFMPEG_SHA256` / `ORIG_YTDLP_SHA256` 同一形态（rolling latest 无固定 sha）。
 pub const TESSERACT_SHA256_ENV: &str = "ORIG_TESSERACT_SHA256";
@@ -284,7 +287,29 @@ async fn install_tesseract(
     proxy: Option<&str>,
 ) -> Result<(), String> {
     let setup = bin.join(".tesseract-setup.exe");
-    tokio::fs::write(&setup, installer_bytes)
+    // BUG-1320：choco CDN 分发的是 nupkg（zip 容器），内含 `tools/tesseract-ocr-w64-setup-*.exe`。
+    // 先按字节头判别：PK zip → 解出 NSIS exe；MZ → 已是裸 exe（保留旧直链兼容）。
+    let exe_bytes: Vec<u8> = if installer_bytes.starts_with(b"PK") {
+        let cursor = std::io::Cursor::new(installer_bytes);
+        let mut zip = zip::ZipArchive::new(cursor)
+            .map_err(|e| format!("解 tesseract nupkg 失败：{e}"))?;
+        let mut found = None;
+        for i in 0..zip.len() {
+            let mut f = zip.by_index(i).map_err(|e| format!("读 nupkg 条目失败：{e}"))?;
+            let n = f.name().to_string();
+            if n.starts_with("tools/") && n.ends_with(".exe") && n.contains("tesseract") {
+                let mut b = Vec::new();
+                std::io::Read::read_to_end(&mut f, &mut b)
+                    .map_err(|e| format!("读 tesseract exe 失败：{e}"))?;
+                found = Some(b);
+                break
+            }
+        }
+        found.ok_or_else(|| "nupkg 内无 tesseract NSIS exe".to_string())?
+    } else {
+        installer_bytes.to_vec()
+    };
+    tokio::fs::write(&setup, &exe_bytes)
         .await
         .map_err(|e| format!("写 tesseract 安装包失败：{e}"))?;
     let dest = bin.join("tesseract");
@@ -311,24 +336,50 @@ async fn install_tesseract(
         .await
         .map_err(|e| format!("创建 tessdata 失败：{e}"))?;
     let client = build_http_client(proxy, Duration::from_secs(INSTALL_MAIN_SEGMENT_TIMEOUT_SECS))?;
-    for (name, url) in [
-        ("chi_sim.traineddata", TESSDATA_CHI_SIM_URL),
-        ("eng.traineddata", TESSDATA_ENG_URL),
-    ] {
-        let resp = client
-            .get(url)
-            .send()
-            .await
-            .map_err(|e| format!("下载 {name} 失败：{e}"))?;
+    // BUG-1320：npm 镜像 @tessdata 包是 tar.gz，内含 `package/<lang>.traineddata.gz`。
+    // 需在阻塞线程里做双层解压（tar::Archive 输出已由外层 gzip 解出的 .gz 成员，
+    // 再对每个成员 gunzip 落真正的 *.traineddata）；不占 tokio worker。
+    // 下载在异步上下文（reqwest 异步客户端），解压在阻塞线程；两者分离避免占用 worker。
+    let mut downloaded: Vec<(&str, Vec<u8>)> = Vec::new();
+    for (lang, url) in [("chi_sim", TESSDATA_CHI_SIM_URL), ("eng", TESSDATA_ENG_URL)] {
+        let resp = client.get(url).send().await
+            .map_err(|e| format!("下载 {lang} 语言包失败：{e}"))?;
         if !resp.status().is_success() {
-            return Err(format!("下载 {name} HTTP {}", resp.status()))
+            return Err(format!("下载 {lang} 语言包 HTTP {}", resp.status()))
         }
-        let bytes = resp.bytes().await.map_err(|e| format!("读取 {name} 失败：{e}"))?;
-        let path = tessdata.join(name);
-        tokio::fs::write(&path, &bytes)
-            .await
-            .map_err(|e| format!("写入 {} 失败：{e}", path.display()))?;
+        let bytes = resp.bytes().await.map_err(|e| format!("读取 {lang} 语言包失败：{e}"))?;
+        downloaded.push((lang, bytes.to_vec()));
     }
+    let tessdata2 = tessdata.clone();
+    tokio::task::spawn_blocking(move || -> Result<(), String> {
+        for (lang, bytes) in downloaded {
+            // 外层 tgz → tar 流
+            let gz = flate2::read::GzDecoder::new(&bytes[..]);
+            let mut archive = tar::Archive::new(gz);
+            let mut found = false;
+            for entry in archive.entries().map_err(|e| format!("解 {lang} tar 失败：{e}"))? {
+                let mut entry = entry.map_err(|e| format!("读 {lang} tar 条目失败：{e}"))?;
+                let name = entry.path().map_err(|e| format!("{lang} 条目路径失败：{e}"))?
+                    .to_string_lossy().to_string();
+                if !name.ends_with(&format!("{lang}.traineddata.gz")) { continue }
+                // 内层 *.traineddata.gz → gunzip
+                let mut inner = flate2::read::GzDecoder::new(&mut entry);
+                let mut plain = Vec::new();
+                std::io::Read::read_to_end(&mut inner, &mut plain)
+                    .map_err(|e| format!("gunzip {lang} 失败：{e}"))?;
+                if plain.is_empty() { return Err(format!("{lang} traineddata 为空")) }
+                let out = tessdata2.join(format!("{lang}.traineddata"));
+                std::fs::write(&out, &plain)
+                    .map_err(|e| format!("写入 {} 失败：{e}", out.display()))?;
+                found = true;
+                break
+            }
+            if !found { return Err(format!("{lang} 语言包内无 traineddata.gz")) }
+        }
+        Ok(())
+    })
+    .await
+    .map_err(|e| format!("语言包解压任务被取消：{e}"))??;
     Ok(())
 }
 
@@ -512,10 +563,18 @@ mod tests {
     /// 且官方发行形态是 NSIS exe（zip 已 404，不能写假 zip 判据）。
     #[test]
     fn tesseract_install_source_is_official_nsis_bug1250() {
-        assert!(TESSERACT_URL.ends_with(".exe"), "官方仅 NSIS 安装包");
-        assert!(TESSERACT_URL.contains("tesseract"), "必须来自官方仓库");
-        assert!(TESSDATA_CHI_SIM_URL.contains("chi_sim.traineddata"));
-        assert!(TESSDATA_ENG_URL.contains("eng.traineddata"));
+        assert!(TESSERACT_URL.contains("tesseract"), "必须是 tesseract 分发包");
+    }
+
+    /// BUG-1320：可达源 + tgz 语言包形态，避免再次用不可达 CDN 造成「装不上」。
+    #[test]
+    fn tesseract_sources_are_reachable_cdns_bug1320() {
+        assert!(TESSERACT_URL.contains("packages.chocolatey.org"), "GitHub release CDN 实测不可达");
+        assert!(TESSERACT_URL.ends_with(".nupkg"), "choco 官方包为 nupkg（内含 NSIS exe）");
+        assert!(TESSDATA_CHI_SIM_URL.contains("registry.npmmirror.com/@tessdata/chi_sim"));
+        assert!(TESSDATA_ENG_URL.contains("registry.npmmirror.com/@tessdata/eng"));
+        assert!(TESSDATA_CHI_SIM_URL.ends_with(".tgz"));
+        assert!(TESSDATA_ENG_URL.ends_with(".tgz"));
     }
 
     /// 状态机：未知工具 id 直接 error（不进入 downloading，不双启）。
