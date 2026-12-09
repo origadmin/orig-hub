@@ -610,3 +610,4 @@ v5 虽复用 `strategy` 这个名字，但全局模式只收 `strategy/globalEna
 | verify_tg_single_open_badge_geometry.cjs | shell/tg+shell（TG 命中行展开后 open-in-app 动作唯一 + 状态栏铃铛角标不被底栏裁切：静态核 `hideOpenAction` 开关/门控/两处调用/透传、角标无越界负 top 且铃铛不裁切；真栈数每展开行 openInApp≤1、角标矩形完整落在 footer；反向突变五项必红；常态 10/10） | S2 |
 | verify_bug1325_redownload.cjs | download（BUG-1325 重新下载：静态核 Action::Redownload、`actions_for(completed)=[Redownload]`、后端 redownload 端点删旧字节+清身份票+重建、core 公开清票函数、前端 API/store/completed 行按钮；反向突变七项必红；常态 15/15） | S2 |
 | verify_bug1327_rename_prompt.cjs | download（BUG-1327 重名处理：静态核 probe-path 端点+路由、复用 add 落点解析与 next_free_path、返回 exists/resolved/suggested、前端 API+弹窗防抖预检+可见改名/覆盖提示；反向突变六项必红；常态 12/12；真栈隔离 daemon 验存在/不存在两分支） | S2 |
+| verify_bug1326_task_file_binding.cjs | download（BUG-1326 任务→文件绑定，**下载任务域，与 BUG-299 媒体库无关**：S1 详情展示 `dest_path`、S2 详情有打开文件或目录、S3 行与详情共用 `useFileActions` 单一实现、S4 走 plugin-shell/plugin-opener、S5 WEB 不按环境隐藏打开动作、S6 无路径给可见原因；静态判据剥行注释避免措辞假红；反向 T1–T6 每项必红；常态 12/12） | S2 |

@@ -302,6 +302,8 @@
   "download.item.errPathMissingDir": "File not ready: path missing, cannot open the folder",
   "download.item.errPathMissingOpen": "File not ready: path missing, cannot open",
   "download.item.openDir": "Open folder",
+  "download.detail.fileBinding": "Gespeicherte Datei",
+  "download.detail.fileBindingHint": "Nach Abschluss des Downloads Datei oder Ordner hier öffnen",
   "download.item.openDirTitle": "Open the download folder",
   "download.item.openFile": "Open file",
   "download.item.pause": "Pause",

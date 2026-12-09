@@ -5,6 +5,8 @@ import { TaskError } from '../../components/ui/TaskError'
 import { SLOT_UNKNOWN, ValueSlot } from '../../components/ui/value-slot'
 import { getConfig } from '../../api/daemon'
 import { useStore } from '../../store/useStore'
+import { useFileActions } from './useFileActions'
+import { Button, TONE_VARIANT } from '../../components/ui/button'
 import { cn, formatBytes, formatBytesPair, formatSpeed, formatEta } from '../../lib/utils'
 import type { DownloadStatus } from '../../types'
 import { useTranslation } from '../../i18n'
@@ -58,6 +60,8 @@ export function DownloadDetailSheet({
   }, [onClose])
 
   const { t } = useTranslation()
+  // BUG-1326：任务详情与任务行共用同一套打开动作，杜绝两处各写一份 Tauri IPC。
+  const { openFile, openDir } = useFileActions(item.dest_path)
   const downloads = useStore((s) => s.downloads)
   const statusLabel = t(STATUS_KEY[item.status] ?? STATUS_KEY.idle)
   /**
@@ -221,6 +225,47 @@ export function DownloadDetailSheet({
             />
           </div>
         ) : null}
+
+        {/*
+          BUG-1326：任务 → 文件绑定。落盘路径是这个任务的产出凭证，必须在主动
+          索取的详情里可读、可打开；路径取不到时明说原因，不用「按钮没了」冒充
+          「任务没有文件」（纪律：取不到 ≠ 没有）。WEB 模式同样保留按钮，由
+          useFileActions 给出「需在桌面端打开」的可见原因。
+          与 BUG-299（媒体库文件管理页）是两个域，勿混。
+        */}
+        <div className="px-4 pb-2" data-testid="download-detail-file-binding">
+          <div className="mb-1 text-xs font-semibold uppercase tracking-wide text-muted">
+            {t('download.detail.fileBinding')}
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <code
+              className="min-w-0 flex-1 break-all rounded-md bg-border-subtle/60 px-2 py-1 font-mono text-xs text-fg-mid"
+              title={item.dest_path}
+              data-testid="download-detail-dest-path"
+            >
+              {item.dest_path ?? t('download.item.errPathMissingOpen')}
+            </code>
+            <Button
+              variant={TONE_VARIANT.secondary}
+              title={t('download.item.revealTitle')}
+              data-testid="download-detail-open-file"
+              onClick={() => { void openFile() }}
+            >
+              {t('download.item.openFile')}
+            </Button>
+            <Button
+              variant={TONE_VARIANT.secondary}
+              title={t('download.item.openDirTitle')}
+              data-testid="download-detail-open-dir"
+              onClick={() => { void openDir() }}
+            >
+              {t('download.item.openDir')}
+            </Button>
+          </div>
+          <div className="mt-1 text-[11px] text-muted">
+            {t('download.detail.fileBindingHint')}
+          </div>
+        </div>
 
         {/* 该任务字节进度条：颜色与列表行同源派生，禁止此处另写死绿条。 */}
         <div className="px-4 pb-3">

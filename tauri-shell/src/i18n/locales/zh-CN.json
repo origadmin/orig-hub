@@ -308,6 +308,8 @@
   "download.item.errPathMissingDir": "文件尚未就绪：路径缺失，无法打开目录",
   "download.item.errPathMissingOpen": "文件尚未就绪：路径缺失，无法打开",
   "download.item.openDir": "打开目录",
+  "download.detail.fileBinding": "落盘文件",
+  "download.detail.fileBindingHint": "下载完成后可在此打开文件或所在目录",
   "download.item.openDirTitle": "打开下载目录",
   "download.item.openFile": "打开文件",
   "download.item.pause": "暂停",

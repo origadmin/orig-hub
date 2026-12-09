@@ -302,6 +302,8 @@
   "download.item.errPathMissingDir": "File not ready: path missing, cannot open the folder",
   "download.item.errPathMissingOpen": "File not ready: path missing, cannot open",
   "download.item.openDir": "Open folder",
+  "download.detail.fileBinding": "저장된 파일",
+  "download.detail.fileBindingHint": "다운로드 완료 후 여기서 파일 또는 폴더를 열 수 있습니다",
   "download.item.openDirTitle": "Open the download folder",
   "download.item.openFile": "Open file",
   "download.item.pause": "Pause",

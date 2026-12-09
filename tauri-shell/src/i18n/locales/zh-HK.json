@@ -300,6 +300,8 @@
   "download.item.errPathMissingDir": "File not ready: path missing, cannot open the folder",
   "download.item.errPathMissingOpen": "File not ready: path missing, cannot open",
   "download.item.openDir": "Open folder",
+  "download.detail.fileBinding": "落盤檔案",
+  "download.detail.fileBindingHint": "下載完成後可在此開啟檔案或所在目錄",
   "download.item.openDirTitle": "Open the download folder",
   "download.item.openFile": "Open file",
   "download.item.pause": "Pause",
@@ -2148,5 +2150,9 @@
   "media.previewFrames.reasonImageMissing": "图片未落盘",
   "media.previewFrames.reasonUnknown": "生成失败，请重试",
   "media.episode.moreActions": "更多操作",
-  "media.episode.lessActions": "收起操作"
+  "media.episode.lessActions": "收起操作",
+  "download.item.redownload": "重新下載",
+  "download.item.redownloadTitle": "重新下載：作廢舊位元組，從頭重新下載該檔案",
+  "download.addDialog.renameWillOverwrite": "目標已存在 — 將覆蓋：{path}",
+  "download.addDialog.renameWillRename": "目標已存在 — 將儲存為：{suggested}"
 }

@@ -9,7 +9,7 @@ import {
 import type { DownloadStatus } from '../../types'
 import { useStore } from '../../store/useStore'
 import { DownloadDetailSheet } from './DownloadDetailSheet'
-import { isTauri } from '../../lib/env'
+import { useFileActions } from './useFileActions'
 import { useTranslation } from '../../i18n'
 import { TaskRow, type TaskRowAction, type TaskRowBadgeVariant } from './TaskRow'
 import { SLOT_UNKNOWN } from '../../components/ui/value-slot'
@@ -49,7 +49,7 @@ export function DownloadItem({
   const retry = useStore((s) => s.retry)
   const redownload = useStore((s) => s.redownload)
   const remove = useStore((s) => s.remove)
-  const setError = useStore((s) => s.setError)
+  const { openFile, openDir } = useFileActions(item.dest_path)
   const [sheetOpen, setSheetOpen] = useState(false)
   const isActive = item.status === 'downloading'
   const meta = statusMeta[item.status] ?? statusMeta.idle
@@ -70,49 +70,7 @@ export function DownloadItem({
    * （正在跑的行正是用户可能最想立刻停掉的那一行，藏起来的入口等于没有）。
    */
 
-  /** 用默认应用打开文件本身（completed 任务可用） */
-  const handleReveal = async () => {
-    if (!item.dest_path) {
-      setError(t('download.item.errPathMissingOpen'))
-      return
-    }
-    // BUG-286：纯浏览器里 plugin-shell 的 IPC 桥是 undefined，裸调会把 raw 异常上屏。
-    if (!isTauri()) {
-      setError(t('download.item.errOpenNonTauri'))
-      return
-    }
-    try {
-      // shell:allow-open（与 daemon sidecar 同套授权，已验证可用）——直接打开文件本体，无需解析路径
-      const { open } = await import('@tauri-apps/plugin-shell')
-      await open(item.dest_path)
-    } catch (e) {
-      console.error('open file failed', e)
-      setError(t('download.item.errOpenFailed', { msg: e instanceof Error ? e.message : String(e) }))
-    }
-  }
-
-  /** 在资源管理器中打开文件所在目录（completed 任务可用） */
-  const handleOpenDir = async () => {
-    if (!item.dest_path) {
-      setError(t('download.item.errPathMissingDir'))
-      return
-    }
-    // BUG-286：同上 —— 没有 opener 通道时不调 revealItemInDir。
-    if (!isTauri()) {
-      setError(t('download.item.errOpenDirNonTauri'))
-      return
-    }
-    try {
-      // revealItemInDir 直接吃完整文件路径、打开其所在文件夹并选中文件，
-      // 完全不需要手写的 slice/regex 去解析父目录（那正是上一版在分隔符/尾斜杠/空格目录下算错、导致 open 失败的根因）。
-      // 权限 allow-reveal-item-in-dir 已确认嵌进二进制且「打开文件」按钮一直用它、从未报坏。
-      const { revealItemInDir } = await import('@tauri-apps/plugin-opener')
-      await revealItemInDir(item.dest_path)
-    } catch (e) {
-      console.error('open dir failed', e)
-      setError(t('download.item.errOpenDirFailed', { msg: e instanceof Error ? e.message : String(e) }))
-    }
-  }
+  /* BUG-1326：打开动作抽到 useFileActions，与任务详情共用单一实现。 */
 
   /**
    * 动 = 「契约给的动词 × 本来源的语义」的最后一步：把 `actions` 翻译成按钮。
@@ -141,9 +99,11 @@ export function DownloadItem({
     actions.push({ key: 'redownload', label: t('download.item.redownload'), title: t('download.item.redownloadTitle'), testId: 'download-redownload', onClick: () => redownload(item.id) })
   }
   if (item.status === 'completed') {
-    if (isTauri() && item.dest_path) {
-      actions.push({ key: 'open', label: t('download.item.openFile'), title: t('download.item.revealTitle'), onClick: () => { void handleReveal() } })
-      actions.push({ key: 'opendir', label: t('download.item.openDir'), title: t('download.item.openDirTitle'), onClick: () => { void handleOpenDir() } })
+    // BUG-1326：任务→文件绑定。有 dest_path 就显示打开动作，不再按运行环境隐藏按钮
+    // （WEB 下点击会由 useFileActions 给「需在桌面端打开」的可见原因）。
+    if (item.dest_path) {
+      actions.push({ key: 'open', label: t('download.item.openFile'), title: t('download.item.revealTitle'), testId: 'download-open-file', onClick: () => { void openFile() } })
+      actions.push({ key: 'opendir', label: t('download.item.openDir'), title: t('download.item.openDirTitle'), testId: 'download-open-dir', onClick: () => { void openDir() } })
     }
     actions.push({ key: 'remove', label: t('download.item.delete'), title: t('download.item.delete'), onClick: () => remove(item.id) })
   } else if (item.status === 'error' || item.status === 'cancelled' || item.status === 'interrupted') {
