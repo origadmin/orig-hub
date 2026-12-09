@@ -9012,7 +9012,7 @@ pub async fn detect_media_watermark_candidates(
         )
     })?;
 
-    let clusters = cluster_watermark_hits(hits, manifest.interval, manifest.count);
+    let clusters = cluster_watermark_hits(hits, manifest.cols, manifest.tile_w, manifest.tile_h);
     st.store
         .conn
         .execute("BEGIN IMMEDIATE", ())
@@ -9069,16 +9069,26 @@ fn quantize_bbox(v: i64) -> i64 {
     (v / 8) * 8
 }
 
-fn cluster_watermark_hits(hits: Vec<WatermarkOcrHit>, _interval: i64, _count: u32) -> Vec<WatermarkHitCluster> {
+fn cluster_watermark_hits(
+    hits: Vec<WatermarkOcrHit>,
+    cols: u32,
+    tile_w: u32,
+    tile_h: u32,
+) -> Vec<WatermarkHitCluster> {
     let mut out: Vec<WatermarkHitCluster> = Vec::new();
+    let cols = cols.max(1);
     for hit in hits {
         let text = hit.text.trim().to_string();
         if text.chars().count() < WATERMARK_MIN_TEXT_LEN {
             continue
         }
+        // 插件回的是「雪碧图绝对坐标」；同一水印在每格里位置相同，绝对坐标却随格偏移。
+        // 聚类前必须减掉格原点，否则每个时间帧各自成一簇，持续水印永远不满足 span/coverage。
+        let dx = i64::from(hit.frame_index % cols) * i64::from(tile_w);
+        let dy = i64::from(hit.frame_index / cols) * i64::from(tile_h);
         let (x, y, w, h) = (
-            quantize_bbox(hit.bbox_x),
-            quantize_bbox(hit.bbox_y),
+            quantize_bbox(hit.bbox_x.saturating_sub(dx)),
+            quantize_bbox(hit.bbox_y.saturating_sub(dy)),
             quantize_bbox(hit.bbox_w),
             quantize_bbox(hit.bbox_h),
         );
@@ -24461,16 +24471,20 @@ mod watermark_candidate_tests {
         assert!(watermark_span(&[0], 0, 10).is_none());
     }
 
-    fn hit(frame: u32, text: &str) -> WatermarkOcrHit {
+    fn hit_at(frame: u32, text: &str, x: i64, y: i64) -> WatermarkOcrHit {
         WatermarkOcrHit {
             frame_index: frame,
             text: text.to_string(),
-            bbox_x: 9,
-            bbox_y: 193,
+            bbox_x: x,
+            bbox_y: y,
             bbox_w: 73,
             bbox_h: 15,
             confidence: Some(0.9),
         }
+    }
+
+    fn hit(frame: u32, text: &str) -> WatermarkOcrHit {
+        hit_at(frame, text, 9, 193 + i64::from(frame) * 216)
     }
 
     #[test]
@@ -24482,8 +24496,9 @@ mod watermark_candidate_tests {
                 hit(2, "site.example"),
                 hit(4, "site.example"),
             ],
-            15,
-            5,
+            1,
+            384,
+            216,
         );
         assert_eq!(clusters.len(), 1);
         assert_eq!(clusters[0].frame_indices, vec![0, 2, 4]);
@@ -24495,7 +24510,22 @@ mod watermark_candidate_tests {
 
     #[test]
     fn ocr_cluster_filters_short_text() {
-        let clusters = cluster_watermark_hits(vec![hit(0, "A"), hit(1, "B")], 10, 10);
+        let clusters = cluster_watermark_hits(vec![hit(0, "A"), hit(1, "B")], 1, 384, 216);
         assert!(clusters.is_empty());
+    }
+
+    #[test]
+    fn ocr_hits_cluster_across_sprite_tile_origins() {
+        let hits = (0..8)
+            .map(|f| {
+                let (col, row) = (f % 4, f / 4);
+                hit_at(f, "site.example", 12 + i64::from(col) * 384, 30 + i64::from(row) * 216)
+            })
+            .collect();
+        let clusters = cluster_watermark_hits(hits, 4, 384, 216);
+        assert_eq!(clusters.len(), 1);
+        assert_eq!(clusters[0].frame_indices, vec![0, 1, 2, 3, 4, 5, 6, 7]);
+        assert_eq!(clusters[0].bbox_x, 8);
+        assert_eq!(clusters[0].bbox_y, 24);
     }
 }

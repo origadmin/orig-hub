@@ -137,3 +137,19 @@ daemon `restore_registry_plugins()` 按 provides 现读自动拉起。
 
 **仍未闭环**：运行 daemon 是 12/02 旧 build（`9ebd1adf`，不含 12/09 BUG-1319），需用户重开应用加载新 bin 后，
 再走 UI 一键安装 tesseract + 注册插件；完成定义第 2–5 条待该环境实测。本单保持 OPEN / stage:验证。
+
+## 9. BUG-1250 再修正（2026-12-10）：插件落点、端口冲突与聚类坐标
+
+真栈复验继续暴露三处「代码有、链路断」：
+
+| 项 | 原实现 | 修正 |
+|---|---|---|
+| 注册脚本落点 | `<data>/watermark-detect`，daemon 实际只读 `<data>/plugins/<id>` | `registry_path()` 改落 `<data>/plugins/watermark-detect`，exe 同目录 |
+| 插件端口 | 默认 19831，与内置 `tg-ref` 插件同端口 | 改 19832；`plugin.toml` / 注册脚本 / 单测 / 判据同步 |
+| 候选聚类 | 插件回雪碧图绝对 bbox，宿主直接拿绝对坐标量化；同一水印跨格被拆成 95 个单帧簇 | 聚类前减掉 `frame_index` 对应的格原点（cols 为两轴分母），按格内坐标聚类 |
+| 验收模拟 OCR | mock 为 `.cmd`，Windows CreateProcess 不能直接执行；TSV 列头与真实 tesseract 不符 | 插件对 `.cmd/.bat` 走 `cmd.exe /C`；mock 输出真实 12 列 TSV |
+
+`verify_bug1250_ocr_runtime.cjs` 静态 7/7 + 自测 8/8；
+`verify_bug1250_live_chain.cjs` 真栈 9/9（检测→候选→裁定→筛选），
+`cargo test -p orig-media --lib ocr_hits` 2/2、`cargo test -p orig-watermark-detect` 3/3、
+插件注册单测 1/1；`check-delivery.py PASS`。

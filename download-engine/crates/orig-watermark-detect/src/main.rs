@@ -156,6 +156,21 @@ async fn ocr_tile(png: &Path) -> Result<String, String> {
             exe.display()
         ))
     }
+    // Windows 的 CreateProcess 不能直接执行 .cmd/.bat；隔离验收用 mock CLI 时必须走 cmd.exe /C。
+    #[cfg(windows)]
+    let mut cmd = {
+        let is_script = exe.extension().and_then(|e| e.to_str())
+            .map(|e| e.eq_ignore_ascii_case("cmd") || e.eq_ignore_ascii_case("bat"))
+            .unwrap_or(false);
+        if is_script {
+            let mut c = tokio::process::Command::new("cmd.exe");
+            c.arg("/C").arg(&exe);
+            c
+        } else {
+            tokio::process::Command::new(&exe)
+        }
+    };
+    #[cfg(not(windows))]
     let mut cmd = tokio::process::Command::new(&exe);
     cmd.arg(png).arg("stdout").arg("--psm").arg("11").arg("-l").arg("chi_sim+eng").arg("tsv");
     if let Some(dir) = tessdata_dir() {
@@ -229,7 +244,7 @@ async fn detect(Json(req): Json<DetectRequest>) -> Json<DetectResponse> {
 #[tokio::main]
 async fn main() {
     let port: u16 = std::env::var("ORIG_PLUGIN_PORT")
-        .ok().and_then(|v| v.parse().ok()).unwrap_or(19831);
+        .ok().and_then(|v| v.parse().ok()).unwrap_or(19832);
     let app = Router::new().route("/watermark/detect", post(detect));
     let listener = tokio::net::TcpListener::bind(("127.0.0.1", port))
         .await

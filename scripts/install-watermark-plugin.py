@@ -71,7 +71,8 @@ def parse_manifest(path: Path) -> dict:
 
 
 def registry_path(root: Path) -> Path:
-    return root / PLUGIN_ID
+    """插件目录真源：daemon 的 `AppState::plugins_root()` = `<data>/plugins`。"""
+    return root / "plugins" / PLUGIN_ID
 
 
 def ensure_registry_entry(data_dir: Path, manifest: dict, force: bool) -> bool:
@@ -102,7 +103,7 @@ def ensure_registry_entry(data_dir: Path, manifest: dict, force: bool) -> bool:
         f'enabled = {str(enabled).lower()}\n'
         f'installed_at = 0\n'
         f'[plugins.service]\n'
-        f'base_url = "{manifest.get("service", {}).get("base_url", "http://127.0.0.1:19831")}"\n'
+        f'base_url = "{manifest.get("service", {}).get("base_url", "http://127.0.0.1:19832")}"\n'
         f'timeout_ms = {manifest.get("service", {}).get("timeout_ms", 120000)}\n'
     )
     if found is None:

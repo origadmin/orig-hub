@@ -1247,7 +1247,7 @@ base_url = \"http://10.0.0.5:19801\"
             "[[plugins]]\nid = \"watermark-detect\"\nlabel = \"WM\"\nversion = \"1\"\n\
              kind = \"service\"\nprovides = [\"watermark-detect\"]\n\
              entry = \"orig-watermark-detect.exe\"\nenabled = true\ninstalled_at = 0\n\
-             [plugins.service]\nbase_url = \"http://127.0.0.1:19831\"\ntimeout_ms = 120000\n",
+             [plugins.service]\nbase_url = \"http://127.0.0.1:19832\"\ntimeout_ms = 120000\n",
         )
         .unwrap();
         let reg = PluginRegistry::open(&dir);
@@ -1259,7 +1259,7 @@ base_url = \"http://10.0.0.5:19801\"
         assert!(entry.enabled, "随包注册必须 enabled=true");
         assert_eq!(entry.manifest.kind, "service");
         let svc = entry.manifest.service.as_ref().expect("[plugins.service] must parse");
-        assert_eq!(svc.base_url, "http://127.0.0.1:19831");
+        assert_eq!(svc.base_url, "http://127.0.0.1:19832");
         assert_eq!(svc.timeout_ms, 120000);
         let _ = std::fs::remove_dir_all(&dir);
     }

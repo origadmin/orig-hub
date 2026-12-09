@@ -7,5 +7,5 @@ entry = "orig-watermark-detect.exe"
 proxy_support = "none"
 
 [service]
-base_url = "http://127.0.0.1:19831"
+base_url = "http://127.0.0.1:19832"
 timeout_ms = 120000

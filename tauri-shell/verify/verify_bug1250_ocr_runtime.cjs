@@ -53,9 +53,12 @@ function judge(src) {
     /ORIG_TESSERACT_SHA256/.test(inst) &&
     /fn verify_tool[\s\S]{0,1200}?tesseract/.test(inst)
   const s2 =
-    /chi_sim\.traineddata/.test(inst) &&
-    /eng\.traineddata/.test(inst) &&
-    /tessdata/.test(inst)
+    /TESSDATA_CHI_SIM_URL/.test(inst) &&
+    /@tessdata\/chi_sim/.test(inst) &&
+    /TESSDATA_ENG_URL/.test(inst) &&
+    /@tessdata\/eng/.test(inst) &&
+    /tessdata/.test(inst) &&
+    /\{lang\}\.traineddata/.test(inst)
   const s3 =
     /provides\s*=\s*\[[^\]]*"watermark-detect"/.test(manifest) &&
     /\[service\]/.test(manifest) &&
@@ -73,7 +76,9 @@ function judge(src) {
     !/manifest\.id\s*==\s*"watermark/.test(dm)
   const s6 =
     /enabled\s*=\s*true/.test(src.reg || '') &&
-    /\[\[plugins\]\]/ .test(src.reg || '')
+    /\[\[plugins\]\]/ .test(src.reg || '') &&
+    /root\s*\/\s*"plugins"\s*\/\s*PLUGIN_ID/.test(src.reg || '') &&
+    /target\s*\/\s*args\.exe\.name/.test(src.reg || '')
   const s7 =
     /watermark-ocr-engine-unavailable/.test(routes) &&
     /(未找到候选|unavailable|未自动检测)/.test(zh)
@@ -109,22 +114,26 @@ function staticGate() {
 function selfTest() {
   const good = {
     inst: 'pub const TESSERACT_URL: &str = "https://x/tessexe-win64.zip";\n' +
-      '"tesseract" => { chi_sim.traineddata eng.traineddata tessdata }\n' +
+      'pub const TESSDATA_CHI_SIM_URL: &str = "https://x/@tessdata/chi_sim/-/chi_sim.tgz";\n' +
+      'pub const TESSDATA_ENG_URL: &str = "https://x/@tessdata/eng/-/eng.tgz";\n' +
+      '"tesseract" => { tessdata join(format!("{lang}.traineddata")) }\n' +
       'ORIG_TESSERACT_SHA256\nfn verify_tool(..) { tesseract --version }',
     manifest: 'kind = "service"\nprovides = ["watermark-detect"]\n[service]\n' +
-      'base_url = "http://127.0.0.1:19831"\nenabled = true',
+      'base_url = "http://127.0.0.1:19832"\nenabled = true',
     plugin: 'POST /watermark/detect "ok": true frameIndex bboxX crop(...)',
     dm: 'e.manifest\n  .provides\n  .any(|p| p == "watermark-detect")',
-    reg: '[[plugins]]\nenabled = true',
+    reg: '[[plugins]]\nenabled = true\nreturn root / "plugins" / PLUGIN_ID\nshutil.copy2(args.exe, target / args.exe.name)',
     routes: 'watermark-ocr-engine-unavailable',
     zh: '未自动检测',
   }
   ok('ST0 夹具基线全绿', judge(good).all, JSON.stringify(judge(good)))
   ok('ST1 去 tesseract 分支必红', !judge({ ...good, inst: good.inst.replace('"tesseract" =>', '"bad" =>') }).s1)
   ok('ST2 去 provides 必红', !judge({ ...good, manifest: good.manifest.replace('watermark-detect', 'bad') }).s3)
+  ok('ST2b 去 tessdata 落位必红', !judge({ ...good, inst: good.inst.replace('join(format!("{lang}.traineddata"))', '') }).s2)
   ok('ST3 响应写 verdict 必红', !judge({ ...good, plugin: good.plugin + ' verdict' }).s4)
   ok('ST4 宿主按 id 分支必红', !judge({ ...good, dm: 'manifest.id == "watermark-detect-plugin"' }).s5)
-  ok('ST5 清单 disabled 必红', !judge({ ...good, reg: '[[plugins]]\nenabled = false' }).s6)
+  ok('ST5 清单 disabled 必红', !judge({ ...good, reg: good.reg.replace('enabled = true', 'enabled = false') }).s6)
+  ok('ST5b 插件目录漏 plugins 层必红', !judge({ ...good, reg: good.reg.replace('root / "plugins" / PLUGIN_ID', 'root / PLUGIN_ID') }).s6)
 }
 
 /** 反向变异：真实源码上改坏任一契约必须判红。 */

@@ -12,7 +12,7 @@
  */
 const fs = require('node:fs')
 const path = require('node:path')
-const { spawn } = require('node:child_process')
+const { spawn, spawnSync } = require('node:child_process')
 const ROOT = path.resolve(__dirname, '../..')
 const TMP = path.join(require('node:os').tmpdir(), 'orig-hub-bug1250-live-' + process.pid)
 const PORT = 19896
@@ -22,6 +22,18 @@ const BASE = `http://127.0.0.1:${PORT}`
 let pass = 0; let fail = 0
 const ok = (n, c, d) => { if (c) { pass++; console.log('PASS ' + n) } else { fail++; console.log('FAIL ' + n + (d ? ' — ' + d : '')) } }
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
+/** Windows 下 daemon 会派生 tg/plugin；只 kill 父进程会留下孤儿持有 stdout 管道，判据永不退出。 */
+function killTree(proc) {
+  if (!proc || !proc.pid || proc.killed) return
+  try {
+    if (process.platform === 'win32') {
+      spawnSync('taskkill', ['/PID', String(proc.pid), '/T', '/F'], { stdio: 'ignore' })
+    } else {
+      proc.kill('SIGKILL')
+    }
+  } catch { /* 已退出 */ }
+  proc.killed = true
+}
 const j = async (p, opt) => {
   const r = await fetch(BASE + p, opt)
   let b = null; try { b = await r.json() } catch { /* keep status */ }
@@ -30,7 +42,10 @@ const j = async (p, opt) => {
 
 /** mock tesseract CLI：兼容 `tesseract <png> stdout --psm 11 -l ... tsv`，输出固定 TSV。 */
 function writeMockOcr() {
-  const cmd = `@echo off\r\necho level^tpage_num^ttype^ttop^ttheight^ttconf^tttext\r\necho 5^1^1^1^1^12^18^92.5^HUANGHUO.TV\r\nexit /b 0\r\n`
+  const cmd = `@echo off\r\n` +
+    `echo level\tpage_num\tblock_num\tpar_num\tline_num\tword_num\tleft\ttop\twidth\theight\tconf\ttext\r\n` +
+    `echo 5\t1\t1\t1\t1\t1\t12\t30\t40\t18\t92.5\tHUANGHUO.TV\r\n` +
+    `exit /b 0\r\n`
   const p = path.join(TMP, 'mock-tesseract.cmd')
   fs.writeFileSync(p, cmd, 'utf8')
   return p
@@ -50,7 +65,7 @@ function writeRegistry() {
     'kind = "service"\nprovides = ["watermark-detect"]\n' +
     'entry = "orig-watermark-detect.exe"\nproxy_support = "none"\n' +
     'enabled = true\ninstalled_at = 0\n' +
-    `[plugins.service]\nbase_url = "http://127.0.0.1:19831"\ntimeout_ms = 120000\n`)
+    `[plugins.service]\nbase_url = "http://127.0.0.1:19832"\ntimeout_ms = 120000\n`)
 }
 
 async function waitHealth(timeoutMs = 30000) {
@@ -87,7 +102,7 @@ async function findSpriteItem() {
 ;(async () => {
   // 整体硬超时：隔离 daemon / tg 子进程即使挂死也不能让判据无限等待。
   const hardStop = setTimeout(() => {
-    daemon?.kill('SIGKILL')
+    killTree(daemon)
     console.error('HARD TIMEOUT 120s — isolated stack did not settle')
     process.exit(2)
   }, 120000)
@@ -106,10 +121,9 @@ async function findSpriteItem() {
   const isoDb = path.join(TMP, 'data', 'media', 'media_library.db')
   fs.mkdirSync(path.dirname(isoDb), { recursive: true })
   if (fs.existsSync(prodDb)) {
+    // 只复制主库：生产 daemon 常驻持有 -wal/-shm，Windows 上复制这两个文件会 EBUSY；
+    // 夹具条目是存量数据，主库已含，孤立库自己重建 wal 即可。
     fs.copyFileSync(prodDb, isoDb)
-    for (const suffix of ['-wal', '-shm']) {
-      if (fs.existsSync(prodDb + suffix)) fs.copyFileSync(prodDb + suffix, isoDb + suffix)
-    }
   }
   daemon = spawn(
     path.join(ROOT, 'download-engine/target/release/orig-daemon.exe'), [], {
@@ -140,7 +154,12 @@ async function findSpriteItem() {
     if (!item) return
 
     // R0 插件已按 provides 拾取：检测不再 503 engine-unavailable。
-    const detected = await j(`/api/media/items/${item}/watermark/detect`, { method: 'POST' })
+    let detected = await j(`/api/media/items/${item}/watermark/detect`, { method: 'POST' })
+    // 隔离库从生产 db+wal 复制，生产侧仍有写入时 SQLite 可能短时 busy；只对这一可恢复码重试。
+    for (let i = 0; i < 8 && detected.body?.code === 'media-write-busy'; i += 1) {
+      await sleep(500)
+      detected = await j(`/api/media/items/${item}/watermark/detect`, { method: 'POST' })
+    }
     ok('R1 detect 不再 503 unavailable',
       detected.status !== 503 || detected.body?.code !== 'watermark-ocr-engine-unavailable',
       `HTTP ${detected.status} ${JSON.stringify(detected.body).slice(0, 300)}`)
@@ -148,7 +167,13 @@ async function findSpriteItem() {
 
     const listed = await j(`/api/media/items/${item}/watermark/candidates`)
     const candidates = listed.body?.candidates || []
-    ok('R3 候选 >0（机器只列候选）', candidates.length > 0, `count=${candidates.length}`)
+    const cfg = await j('/api/config')
+    const wmEntry = (cfg.body?.plugins || []).find((p) => p.id === 'watermark-detect') || {}
+    const plog = path.join(TMP, 'data', 'logs', 'plugin-watermark-detect.log')
+    const pluginLog = fs.existsSync(plog) ? fs.readFileSync(plog, 'utf8').slice(-800) : ''
+    ok('R3 候选 >0（机器只列候选）', candidates.length > 0,
+      `count=${candidates.length} detect=${JSON.stringify(detected.body).slice(0, 300)} ` +
+      `entry=${JSON.stringify(wmEntry).slice(0, 300)} pluginLog=${pluginLog}`)
     if (!candidates.length) return
     ok('R4 候选带命中文字（mock 固定 HUANGHUO.TV）',
       candidates.some((c) => /HUANGHUO/.test(c.text || '')),
@@ -177,7 +202,7 @@ async function findSpriteItem() {
     ok('harness', false, String(e?.stack || e).slice(0, 1000))
   } finally {
     clearTimeout(hardStop)
-    if (daemon && !daemon.killed) daemon.kill('SIGKILL')
+    killTree(daemon)
     await sleep(500)
     try { fs.rmSync(TMP, { recursive: true, force: true }) } catch { /* 子进程可能仍持有句柄 */ }
   }
