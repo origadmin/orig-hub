@@ -8575,6 +8575,7 @@ async fn probe_tg_media_inner(
     let total_for_index = total.unwrap_or(0);
     let mut moov_tmp: Option<TgProbeTemp> = None;
     let mut moov_owned: Option<(u64, Vec<u8>)> = None;
+    let mut sparse_err: Option<String> = None;
     let mut moov_seen: Option<(u64, u64)> = find_moov_in(&head, 0, total_for_index.max(head.len() as u64));
     // 冷启动时 TG 客户端刚连上，尾部区间可能拿到残缺字节（实测刚重启后第一次
     // 预检会「定位不到 moov」）。定位失败重取一次，别把冷启动抖动报成「格式不可解析」。
@@ -8634,8 +8635,13 @@ async fn probe_tg_media_inner(
         // 免得把 ffprobe 指向一个伪造盒子后拿不到格式。
         if let Some(bytes) = moov_bytes.filter(|b| b.windows(4).any(|w| w == b"mvhd")) {
             if total_for_index > 0 {
-                moov_tmp =
-                    build_sparse_probe(total_for_index, &[(0, &head), (moov_off, &bytes)]).ok();
+                match build_sparse_probe(total_for_index, &[(0, &head), (moov_off, &bytes)]) {
+                    Ok(t) => moov_tmp = Some(t),
+                    Err(e) => {
+                        tracing::warn!(target: "orig_tg::probe", "sparse probe build failed: {e}");
+                        sparse_err = Some(e);
+                    }
+                }
             } else {
                 // 总长未知：退化为 ftyp+moov 顺序拼接，ffprobe 仍能给出编码/分辨率。
                 let mut joined = head.clone();
@@ -8659,7 +8665,17 @@ async fn probe_tg_media_inner(
         }
         Some(ffprobe) => {
             let from_sparse = match moov_tmp.as_ref() {
-                Some(t) => ffprobe_format(&ffprobe, &t.0).await,
+                Some(t) => {
+                    let first = ffprobe_format(&ffprobe, &t.0).await;
+                    if first.is_some() {
+                        first
+                    } else {
+                        // 刚写入的 264MB 稀疏文件首次被安全软件扫描时会拖慢 ffprobe，
+                        // 冷启动实测首探返回空。重试一次，别把扫描抖动报成「格式不可解析」。
+                        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+                        ffprobe_format(&ffprobe, &t.0).await
+                    }
+                }
                 None => None,
             };
             if from_sparse.is_some() {
@@ -8832,6 +8848,7 @@ async fn probe_tg_media_inner(
             "headLen": head.len() as u64,
             "tailLen": tail.as_ref().map(|(b, _)| b.len() as u64),
             "moov": moov_seen,
+            "sparseErr": sparse_err,
             "indexSamples": video_index.as_ref().map(|i| i.samples.len() as u64),
         },
     }))
