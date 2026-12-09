@@ -57,6 +57,8 @@ pub const MEDIA_RUNTIME_TABLES: &[&str] = &[
     // 都随库复制、不清零；不进 MEDIA_TABLES 历史迁移校验清单（新表不参与固定表数断言）。
     "media_mark",
     "media_item_mark",
+    // BUG-1250 黑名单标识：水印文字黑名单随库复制、不清零；与标记/标签零共享。
+    "watermark_blacklist",
     // BUG-1283（方案 D）：内容类型是可管理的配置项，随库复制、不清零；不进
     // MEDIA_TABLES（新表不参与固定表数断言）。校验真源由本表 enabled 列承担。
     "media_content_type",
@@ -160,6 +162,13 @@ pub const CORE_DDL: &str = r#"
             item_id INTEGER NOT NULL,
             mark_id INTEGER NOT NULL,
             PRIMARY KEY (item_id, mark_id)
+        );
+        -- BUG-1250 黑名单标识：全局水印文字规则，随库复制；命中只在候选读出时
+        -- 实时派生为标识，不落候选表、不写 verdict（裁定权在人）。
+        CREATE TABLE IF NOT EXISTS watermark_blacklist (
+            id         INTEGER PRIMARY KEY AUTOINCREMENT,
+            text       TEXT NOT NULL UNIQUE,
+            created_at INTEGER NOT NULL
         );
         CREATE INDEX IF NOT EXISTS idx_media_item_kind ON media_item(kind);
         CREATE INDEX IF NOT EXISTS idx_media_episode_series ON media_episode(series_id);

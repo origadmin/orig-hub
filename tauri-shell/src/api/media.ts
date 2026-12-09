@@ -1599,6 +1599,9 @@ export interface WatermarkCandidate {
   decidedBy?: string | null
   decidedAt?: number | null
   createdAt: number
+  /** BUG-1250：候选文字是否命中黑名单（后端实时派生，不落库）。 */
+  blacklisted: boolean
+  matchedText?: string | null
 }
 
 /** 纯读候选；未裁定与已裁定可见，忽略态需显式 includeIgnored。 */
@@ -2710,6 +2713,32 @@ export async function createMark(name: string, color?: string): Promise<{ id: nu
 
 export async function deleteMark(id: number): Promise<{ ok: boolean }> {
   return request(`/api/media/marks/${id}`, { method: 'DELETE' })
+}
+
+// ---- BUG-1250 水印黑名单标识（与标记/标签零共享）----
+
+/** 黑名单项（全局水印文字规则）。 */
+export interface WatermarkBlacklistItem {
+  id: number
+  text: string
+  createdAt: number
+}
+
+export async function listBlacklist(): Promise<WatermarkBlacklistItem[]> {
+  const r = await request<{ items: WatermarkBlacklistItem[] }>('/api/media/watermark-blacklist')
+  return r.items ?? []
+}
+
+/** 重名幂等（后端 ASCII 大小写折叠查重）；空白/纯标点 422。 */
+export async function addBlacklist(text: string): Promise<{ id: number }> {
+  return request('/api/media/watermark-blacklist', {
+    method: 'POST',
+    body: JSON.stringify({ text }),
+  })
+}
+
+export async function deleteBlacklist(id: number): Promise<{ ok: boolean }> {
+  return request(`/api/media/watermark-blacklist/${id}`, { method: 'DELETE' })
 }
 
 export async function patchTag(

@@ -2195,5 +2195,13 @@
   "media.previewFrames.reasonImageMissing": "图片未落盘",
   "media.previewFrames.reasonUnknown": "生成失败，请重试",
   "media.episode.moreActions": "更多操作",
-  "media.episode.lessActions": "收起操作"
+  "media.episode.lessActions": "收起操作",
+  "media.watermark.blacklistHit": "命中黑名单",
+  "media.watermark.blacklistHitTitle": "命中黑名单项：{text}",
+  "media.watermark.blacklistTitle": "水印黑名单",
+  "media.watermark.blacklistHint": "候选文字命中下列词条即打标识；标识只是提示，原厂/第三方仍由你裁定。",
+  "media.watermark.blacklistPlaceholder": "水印文字（如站点名）",
+  "media.watermark.blacklistAdd": "添加",
+  "media.watermark.blacklistDelete": "移出黑名单",
+  "media.watermark.blacklistEmpty": "暂无黑名单项"
 }

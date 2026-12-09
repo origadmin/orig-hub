@@ -2154,5 +2154,13 @@
   "media.previewFrames.reasonImageMissing": "Image not saved to disk",
   "media.previewFrames.reasonUnknown": "Generation failed, please retry",
   "media.episode.moreActions": "More actions",
-  "media.episode.lessActions": "Fewer actions"
+  "media.episode.lessActions": "Fewer actions",
+  "media.watermark.blacklistHit": "Blacklist hit",
+  "media.watermark.blacklistHitTitle": "Matches blacklist entry: {text}",
+  "media.watermark.blacklistTitle": "Watermark blacklist",
+  "media.watermark.blacklistHint": "Entries whose text matches a blacklist word are flagged below. The flag is only a hint—you still decide original vs third-party.",
+  "media.watermark.blacklistPlaceholder": "Watermark text (e.g. site name)",
+  "media.watermark.blacklistAdd": "Add",
+  "media.watermark.blacklistDelete": "Remove from blacklist",
+  "media.watermark.blacklistEmpty": "No blacklist entries yet"
 }

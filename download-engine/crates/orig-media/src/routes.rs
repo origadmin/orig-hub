@@ -8154,6 +8154,10 @@ pub struct WatermarkCandidateView {
     pub decided_by: Option<String>,
     pub decided_at: Option<i64>,
     pub created_at: i64,
+    /// BUG-1250：候选文字是否命中黑名单（查询时实时派生，不落库）。
+    pub blacklisted: bool,
+    /// 命中的黑名单项原文（未命中为 null）。
+    pub matched_text: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -8191,7 +8195,10 @@ async fn read_sprite_manifest_pure(st: &Arc<AppState>, id: i64) -> Result<Sprite
     Ok(manifest)
 }
 
-fn watermark_candidate_from_row(row: &libsql::Row) -> Result<WatermarkCandidateView, ApiError> {
+fn watermark_candidate_from_row(
+    row: &libsql::Row,
+    blacklist: &[(i64, String)],
+) -> Result<WatermarkCandidateView, ApiError> {
     let raw = row
         .get::<String>(11)
         .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, &format!("frame_indices: {e}")))?;
@@ -8201,7 +8208,21 @@ fn watermark_candidate_from_row(row: &libsql::Row) -> Result<WatermarkCandidateV
             &format!("candidate frame_indices invalid: {e}"),
         )
     })?;
+    // BUG-1250：候选文字归一化后包含任一黑名单项即命中（候选 ⊇ 黑名单项）。
+    // 命中只是标识，绝不写 verdict（裁定权在人，BL2）。
+    let text: String = row.get(2).map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()))?;
+    let folded_text = blacklist_fold(&text);
+    let hit = blacklist.iter().find(|(_, b)| {
+        let bf = blacklist_fold(b);
+        !bf.is_empty() && folded_text.contains(&bf)
+    });
+    let (blacklisted, matched_text) = match hit {
+        Some((_, original)) => (true, Some(original.clone())),
+        None => (false, None),
+    };
     Ok(WatermarkCandidateView {
+        blacklisted,
+        matched_text,
         id: row.get(0).map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()))?,
         item_id: row.get(1).map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()))?,
         text: row.get(2).map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()))?,
@@ -8247,13 +8268,22 @@ pub async fn media_watermark_candidates(
         )
         .await
         .map_err(|e| media_write_error(&st, "watermark-candidates-read", &e))?;
+    // BUG-1250：黑名单实时派生标识——查询时读一次，历史候选立即反映增删，不落候选表。
+    let blacklist: Vec<(i64, String)> = st
+        .store
+        .list_watermark_blacklist()
+        .await
+        .map_err(|e| media_write_error(&st, "watermark-blacklist-read", &e))?
+        .into_iter()
+        .map(|b| (b.id, b.text))
+        .collect();
     let mut candidates = Vec::new();
     while let Some(row) = rows
         .next()
         .await
         .map_err(|e| media_write_error(&st, "watermark-candidates-row", &e))?
     {
-        candidates.push(watermark_candidate_from_row(&row)?);
+        candidates.push(watermark_candidate_from_row(&row, &blacklist)?);
     }
     Ok(Json(json!({
         "ok": true,
@@ -16679,6 +16709,66 @@ pub async fn delete_media_tag(
 ) -> Result<impl IntoResponse, ApiError> {
     st.store
         .delete_tag(id)
+        .await
+        .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()))?;
+    Ok(Json(json!({"ok": true})))
+}
+
+// ---- BUG-1250 水印黑名单标识（与标记/标签零共享；命中只做标识，不写 verdict）----
+
+/// 归一化黑名单匹配：去首尾空白 + ASCII 大小写折叠（与 store 落库口径一致）。
+fn blacklist_fold(s: &str) -> String {
+    s.trim()
+        .chars()
+        .map(|c| if c.is_ascii_uppercase() { c.to_ascii_lowercase() } else { c })
+        .collect()
+}
+
+/// `GET /api/media/watermark-blacklist`
+pub async fn list_watermark_blacklist(
+    State(st): State<Arc<AppState>>,
+) -> Result<impl IntoResponse, ApiError> {
+    let list = st
+        .store
+        .list_watermark_blacklist()
+        .await
+        .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()))?;
+    Ok(Json(json!({"items": list})))
+}
+
+#[derive(Deserialize)]
+pub struct CreateBlacklistReq {
+    text: String,
+}
+
+/// `POST /api/media/watermark-blacklist` — 重名幂等；空白/纯标点拒绝 422。
+pub async fn create_watermark_blacklist(
+    State(st): State<Arc<AppState>>,
+    Json(body): Json<CreateBlacklistReq>,
+) -> Result<impl IntoResponse, ApiError> {
+    let cleaned = body.text.trim();
+    if cleaned.is_empty() || cleaned.chars().all(|c| !c.is_alphanumeric()) {
+        return Err(ApiError::with_code(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "empty-blacklist",
+            "watermark blacklist text must contain a letter or digit",
+        ));
+    }
+    let id = st
+        .store
+        .create_watermark_blacklist(cleaned)
+        .await
+        .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()))?;
+    Ok(Json(json!({"id": id})))
+}
+
+/// `DELETE /api/media/watermark-blacklist/:id`
+pub async fn delete_watermark_blacklist(
+    State(st): State<Arc<AppState>>,
+    Path(id): Path<i64>,
+) -> Result<impl IntoResponse, ApiError> {
+    st.store
+        .delete_watermark_blacklist(id)
         .await
         .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()))?;
     Ok(Json(json!({"ok": true})))

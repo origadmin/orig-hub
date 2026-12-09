@@ -4456,6 +4456,16 @@ fn media_router(state: Arc<orig_media::state::AppState>) -> axum::Router {
             "/api/media/marks/:id",
             axum::routing::delete(orig_media::routes::delete_media_mark),
         )
+        // BUG-1250 黑名单标识：全局水印文字规则（与标记/标签零共享）。
+        .route(
+            "/api/media/watermark-blacklist",
+            get(orig_media::routes::list_watermark_blacklist)
+                .post(orig_media::routes::create_watermark_blacklist),
+        )
+        .route(
+            "/api/media/watermark-blacklist/:id",
+            axum::routing::delete(orig_media::routes::delete_watermark_blacklist),
+        )
         .route("/api/media/scan", axum::routing::post(orig_media::routes::scan_media_dir))
         // BUG-420：内容 hash 覆盖率体检 + 存量回填（`hash_file` 的生产入口）。
         .route("/api/media/hashes", get(orig_media::routes::media_hash_coverage))

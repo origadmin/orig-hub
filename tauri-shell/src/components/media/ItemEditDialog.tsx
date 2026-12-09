@@ -4,9 +4,12 @@ import { Button } from '../ui/button'
 import { Input } from '../ui/input'
 import { NativeSelect } from '../ui/select'
 import {
+  addBlacklist,
   decideWatermarkCandidate,
+  deleteBlacklist,
   detectWatermarkCandidates,
   ignoreWatermarkCandidate,
+  listBlacklist,
   listWatermarkCandidates,
   patchMediaItem,
   setItemTags,
@@ -15,6 +18,7 @@ import type {
   ContentType,
   MediaItem,
   MediaTag,
+  WatermarkBlacklistItem,
   WatermarkCandidate,
   WatermarkVerdict,
 } from '../../api/media'
@@ -82,6 +86,10 @@ export function ItemEditDialog(props: {
   const [wmState, setWmState] = useState<'idle' | 'loading' | 'ready' | 'empty' | 'unavailable' | 'error'>('idle')
   const [wmMessage, setWmMessage] = useState('')
   const [detecting, setDetecting] = useState(false)
+  /** BUG-1250 黑名单：与候选同屏编辑；增删后重读候选让标识即时刷新。 */
+  const [blacklist, setBlacklist] = useState<WatermarkBlacklistItem[]>([])
+  const [blacklistInput, setBlacklistInput] = useState('')
+  const [blacklistErr, setBlacklistErr] = useState('')
   const [busy, setBusy] = useState(false)
   const [confirmClear, setConfirmClear] = useState(false)
   const [clearing, setClearing] = useState(false)
@@ -120,11 +128,18 @@ export function ItemEditDialog(props: {
   }, [item.id, item.title, item.description, item.tags, item.contentType, item.hasWatermark, item.watermarkVerdict])
 
   // 候选只在打开条目编辑时读一次；裁定后局部刷新，不轮询、不触发生成。
+  const loadCandidates = () =>
+    listWatermarkCandidates(item.id).then((d) => {
+      const list = d.candidates ?? []
+      setCandidates(list)
+      setWmState(list.length ? 'ready' : 'empty')
+    })
   useEffect(() => {
     let alive = true
     setCandidates([])
     setWmMessage('')
     setWmState('loading')
+    void listBlacklist().then((list) => { if (alive) setBlacklist(list) }).catch(() => {})
     void listWatermarkCandidates(item.id)
       .then((d) => {
         if (!alive) return
@@ -140,6 +155,30 @@ export function ItemEditDialog(props: {
       alive = false
     }
   }, [item.id])
+
+  const doAddBlacklist = async () => {
+    const text = blacklistInput.trim()
+    if (!text) return
+    setBlacklistErr('')
+    try {
+      await addBlacklist(text)
+      setBlacklistInput('')
+      setBlacklist(await listBlacklist())
+      await loadCandidates() // 命中标识实时派生，增删后重读刷新
+    } catch (e) {
+      setBlacklistErr(e instanceof Error ? e.message : String(e))
+    }
+  }
+  const doDeleteBlacklist = async (id: number) => {
+    setBlacklistErr('')
+    try {
+      await deleteBlacklist(id)
+      setBlacklist(await listBlacklist())
+      await loadCandidates()
+    } catch (e) {
+      setBlacklistErr(e instanceof Error ? e.message : String(e))
+    }
+  }
 
   const doDetectWatermark = async () => {
     setDetecting(true)
@@ -441,8 +480,19 @@ export function ItemEditDialog(props: {
                   className="rounded border border-border-subtle bg-surface px-2 py-1"
                   data-testid="watermark-candidate-row"
                 >
-                  <div className="truncate text-[11px] text-fg-strong" title={c.text}>
-                    {c.text}
+                  <div className="flex items-center gap-1">
+                    <span className="min-w-0 truncate text-[11px] text-fg-strong" title={c.text}>
+                      {c.text}
+                    </span>
+                    {c.blacklisted ? (
+                      <span
+                        className="shrink-0 rounded bg-danger/15 px-1.5 py-0.5 text-[10px] text-danger"
+                        title={t('media.watermark.blacklistHitTitle', { text: c.matchedText ?? '' })}
+                        data-testid="watermark-candidate-blacklist-hit"
+                      >
+                        {t('media.watermark.blacklistHit')}
+                      </span>
+                    ) : null}
                   </div>
                   <div className="text-[10px] text-muted" data-testid="watermark-candidate-meta">
                     {t('media.watermark.candidateMeta', {
@@ -490,6 +540,49 @@ export function ItemEditDialog(props: {
                   </div>
                 </div>
               ))}
+            </div>
+            {/* BUG-1250：黑名单列表编辑与候选同屏——命中标识的规则就在这里维护。
+                与 media_mark 自定义标记分开，不混在一个浮层（BL3）。 */}
+            <div className="mt-2 border-t border-border-subtle pt-2" data-testid="watermark-blacklist-editor">
+              <div className="text-[11px] font-medium text-fg-strong">
+                {t('media.watermark.blacklistTitle')}
+              </div>
+              <p className="mt-0.5 text-[10px] leading-4 text-muted">
+                {t('media.watermark.blacklistHint')}
+              </p>
+              <div className="mt-1 flex gap-1">
+                <Input
+                  value={blacklistInput}
+                  onChange={(e) => setBlacklistInput(e.target.value)}
+                  onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); void doAddBlacklist() } }}
+                  placeholder={t('media.watermark.blacklistPlaceholder')}
+                  className="min-w-0 flex-1"
+                  data-testid="watermark-blacklist-input"
+                />
+                <Button type="button" variant="secondary" size="sm" className="h-8 shrink-0 px-2 text-[10px]"
+                  onClick={() => void doAddBlacklist()} data-testid="watermark-blacklist-add">
+                  {t('media.watermark.blacklistAdd')}
+                </Button>
+              </div>
+              {blacklistErr ? (
+                <p className="mt-1 text-[10.5px] text-danger" data-testid="watermark-blacklist-error">{blacklistErr}</p>
+              ) : null}
+              <div className="mt-1 max-h-20 space-y-0.5 overflow-y-auto">
+                {blacklist.map((b) => (
+                  <div key={b.id} className="flex items-center gap-2 rounded bg-surface px-2 py-0.5"
+                    data-testid="watermark-blacklist-row">
+                    <span className="min-w-0 flex-1 truncate font-mono text-[10px] text-fg-mid" title={b.text}>{b.text}</span>
+                    <button type="button" className="shrink-0 rounded px-1 text-[10px] text-muted hover:text-danger"
+                      onClick={() => void doDeleteBlacklist(b.id)} data-testid="watermark-blacklist-delete"
+                      title={t('media.watermark.blacklistDelete')}>✕</button>
+                  </div>
+                ))}
+                {blacklist.length === 0 ? (
+                  <p className="text-[10px] text-muted" data-testid="watermark-blacklist-empty">
+                    {t('media.watermark.blacklistEmpty')}
+                  </p>
+                ) : null}
+              </div>
             </div>
           </div>
           <label className="block text-[11px] text-muted" htmlFor="item-edit-desc">

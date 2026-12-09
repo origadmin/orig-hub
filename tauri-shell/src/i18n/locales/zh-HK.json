@@ -2154,5 +2154,13 @@
   "download.item.redownload": "重新下載",
   "download.item.redownloadTitle": "重新下載：作廢舊位元組，從頭重新下載該檔案",
   "download.addDialog.renameWillOverwrite": "目標已存在 — 將覆蓋：{path}",
-  "download.addDialog.renameWillRename": "目標已存在 — 將儲存為：{suggested}"
+  "download.addDialog.renameWillRename": "目標已存在 — 將儲存為：{suggested}",
+  "media.watermark.blacklistHit": "命中黑名单",
+  "media.watermark.blacklistHitTitle": "命中黑名单项：{text}",
+  "media.watermark.blacklistTitle": "水印黑名单",
+  "media.watermark.blacklistHint": "候选文字命中下列词条即打标识；标识只是提示，原厂/第三方仍由你裁定。",
+  "media.watermark.blacklistPlaceholder": "水印文字（如站点名）",
+  "media.watermark.blacklistAdd": "添加",
+  "media.watermark.blacklistDelete": "移出黑名单",
+  "media.watermark.blacklistEmpty": "暂无黑名单项"
 }

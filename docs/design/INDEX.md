@@ -65,6 +65,7 @@
 | 全局状态栏（底栏） | [`specs/shell-statusbar.md`](specs/shell-statusbar.md) | ✅ 模块规格 | 9 项状态 / 渲染 / 接口字段 / 频率（**单模块契约，非端到端链路**） |
 | **daemon 运行期保活** | [`specs/daemon-keepalive.md`](specs/daemon-keepalive.md) | ✅ **APP 存活期可用性监管**（2026-11-16 裁定并落地，BUG-1037） | §5 巡检 5s / 连续失败 3 次（≈15s）才恢复 / 显式 stop·restart 暂停 30s；§6 恢复判据纯函数 `watchdog_should_recover`（含反向证伪）；恢复只走 `ensure_daemon`，单主人不误杀 |
 | **水印检测插件链路** | [`specs/feature-watermark-detect-plugin.md`](specs/feature-watermark-detect-plugin.md) | ✅ **路线 A 已裁定（BUG-1250 / WM8）** | 插件 `provides=watermark-detect` + 纯读雪碧图 + 宿主聚类落候选 + 日常路径裁定；判据 `verify_watermark_ocr_plugin.cjs` |
+| **水印候选黑名单标识** | [`specs/feature-watermark-blacklist.md`](specs/feature-watermark-blacklist.md) | ✅ **BL1–BL3 已裁定并落地（BUG-1250）** | 黑名单是识别后的辅助标识（非前提）；命中不写 verdict、不自动标脏；与 `media_mark`/`media_tag` 零共享；判据 `verify_bug1250_watermark_blacklist.cjs` |
 | 媒体库 / 文件域 | `specs/feature-media-library.md` | ❌ 待补 | 暂查 `prd/media-library-*.md` + `standards/module.md` |
 | 剧集域 | `specs/feature-media-episode.md` | ❌ 待补 | 暂查 `architecture/series-module-boundary.md` 等 3 份 |
 | TG / 来源域 | [`specs/feature-tg.md`](specs/feature-tg.md) | ✅ **播放序列与投递声明**（2026-11-13 已裁定并落地） | §4.2 序列 = 当前相册单元（BUG-950）/ §4.3 `ViewerItem.delivery` / §6 撤销 BUG-137 跨相邻单元连播 / §7 反向证伪；其余 TG 行为仍暂查 `prd/tg-ux-requirements.md` + `decisions/tg-*` |

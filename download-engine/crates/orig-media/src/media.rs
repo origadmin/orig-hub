@@ -2751,6 +2751,15 @@ pub struct MarkView {
     pub item_count: i64,
 }
 
+/// BUG-1250 黑名单项视图（`watermark_blacklist` 表）。
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BlacklistView {
+    pub id: i64,
+    pub text: String,
+    pub created_at: i64,
+}
+
 /// 一条「已落盘字节」的引用：清理链的最小工作单元（条目 id + 归属 + 路径）。
 ///
 /// 只描述字节，不描述剧集/分集——缓存模块不得认剧集（MEDIA-DESIGN §0）。
@@ -12298,6 +12307,75 @@ impl Store {
             .await?;
         self.conn
             .execute("DELETE FROM media_mark WHERE id = ?1", params![id])
+            .await?;
+        Ok(())
+    }
+
+    // ---- BUG-1250 黑名单标识：全局水印文字规则（与标记/标签零共享）----
+
+    /// 列出全部黑名单项（按创建时间正序）。
+    pub async fn list_watermark_blacklist(&self) -> libsql::Result<Vec<BlacklistView>> {
+        let stmt = self
+            .conn
+            .prepare("SELECT id, text, created_at FROM watermark_blacklist ORDER BY id")
+            .await?;
+        let mut rows = stmt.query(()).await?;
+        let mut out = Vec::new();
+        while let Some(r) = rows.next().await? {
+            out.push(BlacklistView {
+                id: r.get(0)?,
+                text: r.get(1)?,
+                created_at: r.get(2)?,
+            });
+        }
+        Ok(out)
+    }
+
+    /// 新增黑名单项；重名（ASCII 大小写折叠）幂等返回既有 id。
+    ///
+    /// 存原文（trim 后的输入），折叠只用于查重；界面与 `matchedText` 不能把
+    /// 用户输入的 `HUANGHUO.TV` 静默改写成 `huanghuo.tv`（BUG-1250）。
+    pub async fn create_watermark_blacklist(&self, text: &str) -> libsql::Result<i64> {
+        let cleaned = text.trim();
+        let folded: String = cleaned
+            .chars()
+            .map(|c| if c.is_ascii_uppercase() { c.to_ascii_lowercase() } else { c })
+            .collect();
+        {
+            let stmt = self
+                .conn
+                .prepare("SELECT id, text FROM watermark_blacklist")
+                .await?;
+            let mut rows = stmt.query(()).await?;
+            while let Some(r) = rows.next().await? {
+                let id: i64 = r.get(0)?;
+                let existing: String = r.get(1)?;
+                let existing_folded: String = existing
+                    .chars()
+                    .map(|c| if c.is_ascii_uppercase() { c.to_ascii_lowercase() } else { c })
+                    .collect();
+                if existing_folded == folded {
+                    return Ok(id);
+                }
+            }
+        }
+        let row = self
+            .row_opt(
+                "INSERT INTO watermark_blacklist (text, created_at) \
+                 VALUES (?1, unixepoch()) RETURNING id",
+                params![cleaned],
+            )
+            .await?;
+        match row {
+            Some(r) => r.get(0),
+            None => Ok(0),
+        }
+    }
+
+    /// 删除黑名单项。
+    pub async fn delete_watermark_blacklist(&self, id: i64) -> libsql::Result<()> {
+        self.conn
+            .execute("DELETE FROM watermark_blacklist WHERE id = ?1", params![id])
             .await?;
         Ok(())
     }
