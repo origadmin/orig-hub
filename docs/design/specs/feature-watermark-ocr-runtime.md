@@ -120,7 +120,7 @@ daemon `restore_registry_plugins()` 按 provides 现读自动拉起。
 
 任何一条只做到「代码存在 / 字段存在 / 静态判据绿」都不算闭环。
 
-## 8. BUG-1320 修正（2026-12-10）：「代码能装」≠「用户装得上」
+## 8. BUG-1250 修正（2026-12-10）：「代码能装」≠「用户装得上」
 
 用户 bin 复报「水印完全没有识别出来」，实测 detect 端点 `503 watermark-ocr-engine-unavailable`。
 根因是**两条下载源在当前网络都不可达**，且注册脚本落点错：
@@ -133,7 +133,7 @@ daemon `restore_registry_plugins()` 按 provides 现读自动拉起。
 
 **端到端实证**：choco nupkg 解出 NSIS exe → `/S /D=` 静默装 → tesseract v5.5.3 `tesseract.exe --version` 退出 0；
 两个 npm tgz 解出 chi_sim 42MB / eng 21MB traineddata → `--list-langs` 列出 `chi_sim`、`eng`。
-判据 `verify_bug1320_ocr_reachable_sources.cjs`：自测 9/9、静态 8/8、反向 7/7、真下载 11/11。
+判据 `verify_bug1250_ocr_reachable_sources.cjs`：自测 9/9、静态 8/8、反向 7/7、真下载 11/11。
 
 **仍未闭环**：运行 daemon 是 12/02 旧 build（`9ebd1adf`，不含 12/09 BUG-1319），需用户重开应用加载新 bin 后，
 再走 UI 一键安装 tesseract + 注册插件；完成定义第 2–5 条待该环境实测。本单保持 OPEN / stage:验证。

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 'use strict'
 /**
- * BUG-1320 判据：水印 OCR 运行时的可达下载源 + 语言包 gzip 解压。
+ * BUG-1250 判据：水印 OCR 运行时的可达下载源 + 语言包 gzip 解压。
  *
  * 事实：原 installer 用 GitHub release CDN（实测 20s 仅 163KB / 26MB）与
  * raw.githubusercontent（完全不可达）⇒ 用户永远装不上 OCR ⇒ detect 端点恒 503
@@ -10,12 +10,12 @@
  *
  * 契约：
  *  S1 TESSERACT_URL 走 packages.chocolatey.org（实测 2MB 秒级），非 GitHub release；
- *  S2 TESSDATA_*_URL 走 registry.npmmirror.com/@tessdata/*，文件名 .traineddata.gz；
+ *  S2 TESSDATA_*_URL 走 registry.npmmirror.com/@tessdata/*（.tgz，内含 .traineddata.gz）；
  *  S3 installer 显式 flate2 依赖并对 .gz 做 gunzip 后落 *.traineddata；
  *  S4 落位后 verify_tool 仍以 tesseract --version 自检；
  *  S5 源可被本机真下载（--live）：choco 包 200 + 体积合理，npm 两语言包 200。
  *
- * Run: node verify_bug1320_ocr_reachable_sources.cjs [--static-only|--self-test|--teeth|--live]
+ * Run: node verify_bug1250_ocr_reachable_sources.cjs [--static-only|--self-test|--teeth|--live]
  */
 const fs = require('node:fs')
 const path = require('node:path')
@@ -71,7 +71,7 @@ function snapshot() {
 }
 
 function staticGate() {
-  console.log('== 静态契约（BUG-1320 可达源）==')
+  console.log('== 静态契约（BUG-1250 可达源）==')
   const j = judge(snapshot())
   ok('S1 tesseract 走 choco CDN 非 GitHub release', j.tesseractReachable)
   ok('S2 tessdata 走 npm 镜像 .tgz', j.tessdataReachable)
@@ -84,7 +84,7 @@ function staticGate() {
 }
 
 function selfTest() {
-  console.log('== 纯函数自测（BUG-1320）==')
+  console.log('== 纯函数自测（BUG-1250）==')
   const good = {
     inst: `
       pub const TESSERACT_URL: &str = "https://packages.chocolatey.org/tesseract.5.5.3.nupkg";
@@ -115,7 +115,7 @@ function selfTest() {
 }
 
 function teeth() {
-  console.log('== 反向变异（BUG-1320）==')
+  console.log('== 反向变异（BUG-1250）==')
   const base = snapshot()
   ok('T1 tesseract 源回退必红', !judge({ ...base, inst: base.inst.replace('packages.chocolatey.org', 'github.com/tesseract-ocr/tesseract/releases') }).all)
   ok('T2 tessdata 源回退必红', !judge({ ...base, inst: base.inst.replace(/registry\.npmmirror\.com/g, 'raw.githubusercontent.com') }).all)
@@ -127,7 +127,7 @@ function teeth() {
 }
 
 async function live() {
-  console.log('== 真下载可达性（BUG-1320 --live）==')
+  console.log('== 真下载可达性（BUG-1250 --live）==')
   const urls = {
     tesseract: 'https://packages.chocolatey.org/tesseract.5.5.3.20260724.nupkg',
     chi_sim: 'https://registry.npmmirror.com/@tessdata/chi_sim/-/chi_sim-1.0.0.tgz',
