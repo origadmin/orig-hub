@@ -496,6 +496,7 @@ async fn build_task(
         proto.name().to_string(),
         cfg.max_concurrency,
         meta.supports_range,
+        parsed.raw.clone(),
     ))
 }
 

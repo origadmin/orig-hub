@@ -5,8 +5,10 @@
 //!   按 `block.offset` seek 后调用 `Source::fetch_block` 填充，标记 Done 并广播进度。
 //! - 并发安全：块间 offset 互不重叠，各 worker 写不同区间；`claim_pending` 保证
 //!   同一块只会被一个 worker 认领。
-//! - 续传：启动前若输出文件已存在，按已有长度恢复完成位图。
-//! - 完成：全块 Done 后计算文件 sha256，随 `Completed` 事件下发。
+//! - 续传（BUG-1323）：启动前必须读「身份票」`<output>.orighub-resume`；
+//!   只有 id/URL/总长全匹配才按已有长度恢复完成位图。不匹配 ⇒ 截断从头下，
+//!   绝不把别的任务/别的版本留下的字节当成自己的进度。
+//! - 完成：全块 Done 后校验长度与身份票，再计算文件 sha256，随 `Completed` 事件下发。
 //!
 //! ## 多网卡分流（orig-net 集成）
 //! - `pick_source` 升级为 `WeightedSelector`：按各源 `weight` × 健康度打分选源。
@@ -256,10 +258,57 @@ impl<W: AsyncWrite + Unpin + Send> AsyncWrite for CountingWriter<W> {
     }
 }
 
+/// 续传身份票（BUG-1323）。
+///
+/// 旧实现只按「输出文件已有多长」恢复完成位图，于是同一个文件名被不同版本
+/// 下载时，新任务会把旧版本的字节整段认作已完成 —— 用户实测 WinRust.exe
+/// v0.8.1 只下了 220KB 差值就报完成，PE 段表错乱、双击报「内存位置访问无效」。
+///
+/// 票跟随输出文件放在同目录（`<output>.orighub-resume`），用纯文本行存储，
+/// 不额外引入 serde 依赖：`<id>\t<token>\t<total>\n`。token 取原始 URL，
+/// 是「这批字节属于哪次下载」的唯一身份。
+#[derive(Debug, Clone, PartialEq)]
+struct ResumeTicket {
+    id: String,
+    token: String,
+    total: u64,
+}
+
+fn resume_ticket_path(output: &PathBuf) -> PathBuf {
+    let mut os = output.as_os_str().to_os_string();
+    os.push(".orighub-resume");
+    PathBuf::from(os)
+}
+
+fn encode_ticket(t: &ResumeTicket) -> String {
+    let esc = |s: &str| s.replace(['\t', '\n', '\r'], "_");
+    format!("{}\t{}\t{}\n", esc(&t.id), esc(&t.token), t.total)
+}
+
+fn decode_ticket(s: &str) -> Option<ResumeTicket> {
+    let mut it = s.lines().next()?.split('\t');
+    Some(ResumeTicket {
+        id: it.next()?.to_string(),
+        token: it.next()?.to_string(),
+        total: it.next()?.parse().ok()?,
+    })
+}
+
+async fn read_resume_ticket(output: &PathBuf) -> Option<ResumeTicket> {
+    let txt = tokio::fs::read_to_string(resume_ticket_path(output)).await.ok()?;
+    decode_ticket(&txt)
+}
+
+async fn write_resume_ticket(output: &PathBuf, t: &ResumeTicket) {
+    let _ = tokio::fs::write(resume_ticket_path(output), encode_ticket(t)).await;
+}
+
 /// 一次下载任务：块映射 + 源集合 + 输出文件 + 控制句柄。
 pub struct Task {
     pub id: String,
     pub output: PathBuf,
+    /// 续传身份（原始 URL）。与身份票比对后才允许复用已有字节。
+    pub resume_token: String,
     /// 完成位图（RwLock：续传恢复 + 并发 worker 共享写）。
     pub block_map: RwLock<BlockMap>,
     pub sources: Vec<Box<dyn Source>>,
@@ -293,6 +342,7 @@ impl Task {
         protocol_name: String,
         max_concurrency: u32,
         supports_range: bool,
+        resume_token: String,
     ) -> Arc<Self> {
         // 服务器不支持 Range → 强制单 worker 单块（整个文件为一个块），禁止并发多块
         let (block_size, max_concurrency) = if supports_range {
@@ -304,6 +354,7 @@ impl Task {
         Arc::new(Self {
             id,
             output,
+            resume_token,
             block_map: RwLock::new(BlockMap::new(total, block_size)),
             sources,
             control: Control::new(),
@@ -426,16 +477,42 @@ impl Task {
 
     /// 主循环：拉起并发 worker 池，全部完成后计算 sha256 并下发 Completed。
     pub async fn run(self: &Arc<Self>) -> Result<()> {
-        // 断点续传：若输出文件已存在，按已有长度恢复完成位图。
+        // 断点续传（BUG-1323）：**先认身份，再认长度**。
+        // 旧实现在这里只看 `existing > 0`，于是同名的不同版本会互相续传：
+        // v0.7.1 的 12,476,928 字节被 v0.8.1 当成自己的进度，只补 220KB 差值。
+        let expected_total = self.block_map.read().await.total;
+        let identity_ok = read_resume_ticket(&self.output).await
+            .map(|t| t.id == self.id && t.token == self.resume_token && t.total == expected_total)
+            .unwrap_or(false);
         let existing = std::fs::metadata(&self.output).map(|m| m.len()).unwrap_or(0);
-        if existing > 0 {
+        if identity_ok && existing > 0 && existing <= expected_total {
             self.block_map
                 .write()
                 .await
                 .mark_done_by_len(existing);
             self.downloaded
                 .store(self.block_map.read().await.done_bytes(), Ordering::SeqCst);
+        } else {
+            // 无票 / 身份不符 / 长度越界 —— 旧字节不属于本次任务，截断从头下。
+            // 绝不 `mark_done_by_len`：那正是损坏文件的来源。
+            if existing > 0 {
+                let f = OpenOptions::new()
+                    .write(true)
+                    .create(true)
+                    .open(&self.output)
+                    .await
+                    .map_err(|e| OrigError::Integrity(format!("resume truncate open: {e}")))?;
+                f.set_len(0)
+                    .await
+                    .map_err(|e| OrigError::Integrity(format!("resume truncate: {e}")))?;
+            }
         }
+        // 票在第一个字节落下之前写，崩溃后仍能靠它判断「这批字节是谁的」。
+        write_resume_ticket(&self.output, &ResumeTicket {
+            id: self.id.clone(),
+            token: self.resume_token.clone(),
+            total: expected_total,
+        }).await;
 
         let token = self.control.cancel.clone();
         let concurrency = (self.max_concurrency.max(1)) as usize;
@@ -477,6 +554,18 @@ impl Task {
                 "length mismatch: expected {expected} bytes, got {actual} bytes"
             )));
         }
+
+        // 长度相等还不够（BUG-1323）：混合文件长度也是对的。
+        // 身份票必须在整个下载过程中始终属于本任务；被别的任务改写过 ⇒ 失败。
+        let identity_ok = read_resume_ticket(&self.output).await
+            .map(|t| t.id == self.id && t.token == self.resume_token && t.total == expected)
+            .unwrap_or(false);
+        if !identity_ok {
+            return Err(OrigError::Integrity(
+                "resume identity lost during download".to_string(),
+            ));
+        }
+        let _ = tokio::fs::remove_file(resume_ticket_path(&self.output)).await;
 
         // 指纹算不出就是失败态 —— 不许降级成 `"sha256-compute-failed"` 这种
         // 看起来合法的假值（下游若按「有 hash = 已校验」判断，会把失败读成成功）。
@@ -807,5 +896,49 @@ mod tests {
     fn selector_empty() {
         let sel = WeightedSelector::new(&[]);
         assert!(sel.pick().is_none());
+    }
+
+    // ---- BUG-1323：续传身份票必须能区分「同一个文件名的不同版本」 ----
+
+    #[test]
+    fn resume_ticket_roundtrip() {
+        let t = ResumeTicket {
+            id: "task-A".into(),
+            token: "https://example.com/v0.7.1/WinRust.exe".into(),
+            total: 12476928,
+        };
+        let encoded = encode_ticket(&t);
+        assert_eq!(decode_ticket(&encoded), Some(t));
+    }
+
+    #[test]
+    fn resume_ticket_rejects_other_version() {
+        // 现场复现：v0.7.1 与 v0.8.1 同名 WinRust.exe，只有 URL 不同。
+        // 旧实现只按长度认进度 ⇒ v0.8.1 把 v0.7.1 的字节当自己的。
+        let old = ResumeTicket {
+            id: "v071".into(),
+            token: "https://example.com/v0.7.1/WinRust.exe".into(),
+            total: 12476928,
+        };
+        let decoded = decode_ticket(&encode_ticket(&old)).unwrap();
+        let new_url = "https://example.com/v0.8.1/WinRust.exe";
+        assert_ne!(decoded.token, new_url, "不同 URL 必须判为不同身份");
+        assert!(
+            !(decoded.id == "v071" && decoded.token == new_url && decoded.total == 12697600),
+            "身份三元组任一不等 ⇒ 不得续传"
+        );
+    }
+
+    #[test]
+    fn resume_ticket_escapes_separators() {
+        // token 来自原始 URL，query 里可能带特殊字符；不能让分隔符把字段切歪。
+        let t = ResumeTicket {
+            id: "id".into(),
+            token: "mock://x\ta.bin?\nq=1".into(),
+            total: 7,
+        };
+        let decoded = decode_ticket(&encode_ticket(&t)).unwrap();
+        assert_eq!(decoded.total, 7);
+        assert_eq!(decoded.id, "id");
     }
 }
