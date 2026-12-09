@@ -1,15 +1,15 @@
 ---
-status: draft
+status: implemented
 topic: media-library
 module: engine
 date: 2026-12-02
-decided-by: —
-decided-at: —
-landed-in: —
+decided-by: 用户裁定（2026-12-02 WM6 / 2026-12-09 路线 A）
+decided-at: 2026-12-09
+landed-in: BUG-1230 候选表与三端点；BUG-1250 插件接入见 feature-watermark-detect-plugin.md
 superseded-by: —
-scope: BUG-1230 后端范围：水印候选表、雪碧图时间轴聚类、候选/裁定端点；OCR 识别引擎边界待拍板；零前端改动
+scope: BUG-1230 后端范围：水印候选表、雪碧图时间轴聚类、候选/裁定端点；OCR 路线 A 已定，接入规格见 feature-watermark-detect-plugin.md
 enforced-by: 规格先行于代码；机器不判原厂/第三方、不写 verdict；裁定权 100% 在人
-ref: BUG-1230(2327de3)；BUG-1085(7dc9d68)；docs/design/decisions/watermark-detection-plugin-assessment-2026-12-02.md §4.3/WM6
+ref: BUG-1230(2327de3)；BUG-1085(7dc9d68)；BUG-1250；docs/design/decisions/watermark-detection-plugin-assessment-2026-12-02.md §4.3/WM6
 ---
 
 # 水印候选检测后端（功能设计书）
@@ -135,14 +135,16 @@ coverage = |frame_indices| / count
 - I3：候选表不参与 `GET /api/media/items?watermarkVerdict=` 筛选谓词。
 - I4：无 OCR 引擎时返回带稳定 code `watermark-ocr-engine-unavailable` 的 503，不静默出空候选。
 
-## 7. 待拍板（实现阻塞项）
+## 7. OCR 路线（已裁定）
 
-**OCR 引擎从哪来**：仓库零 OCR 实现、系统无 tesseract、插件 `provides` 枚举无图像识别项、无后端通用同步调用插件 API。三条路，需用户选一条：
-- A. 新增独立 OCR 插件（service 回环 HTTP），后端通过回环调用拿文字候选——符合用户「插件化」原意，但要扩插件契约，工作量在另一轮。
-- B. 后端内嵌轻量 OCR 库（新增重依赖，二进制变大）。
-- C. 本轮只落表 + 时间聚类纯函数 + 端点骨架，OCR 输入由测试夹具/手工注入，端到端真栈等 A 或 B 定后再接。
+路线 **A：独立检测插件**。`provides = ["watermark-detect"]`，插件自带本机回环 `[service]`，
+宿主按能力名现读注册表并调用固定 `POST /watermark/detect`；插件只返回逐格文字命中，
+宿主用 §6 时间判据聚类落候选。原厂 / 第三方仍 100% 人工裁定，机器不写 verdict。
 
-本规格默认 **C**（不引入未拍板依赖），但需用户确认。
+契约、请求 / 响应、失败语义与前端日常路径见
+[`feature-watermark-detect-plugin.md`](feature-watermark-detect-plugin.md)。
+本规格保留候选表与三端点定义；「无插件」仍是带 `watermark-ocr-engine-unavailable` 的 503，
+不静默出空候选。
 
 ## 8. 验收判据
 

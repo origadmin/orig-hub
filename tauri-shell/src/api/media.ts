@@ -1581,6 +1581,69 @@ export async function patchMediaItem(
   return request(`/api/media/items/${id}`, { method: 'PATCH', body: JSON.stringify(patch) })
 }
 
+/** BUG-1250 / WM8：水印候选（证据表，不参与筛选谓词）。 */
+export interface WatermarkCandidate {
+  id: number
+  itemId: number
+  text: string
+  bboxX: number
+  bboxY: number
+  bboxW: number
+  bboxH: number
+  firstT: number
+  lastT: number
+  spanSec: number
+  coverage: number
+  frameIndices: number[]
+  verdict: number
+  decidedBy?: string | null
+  decidedAt?: number | null
+  createdAt: number
+}
+
+/** 纯读候选；未裁定与已裁定可见，忽略态需显式 includeIgnored。 */
+export async function listWatermarkCandidates(
+  id: number,
+  includeIgnored = false,
+): Promise<{ ok: boolean; itemId: number; candidates: WatermarkCandidate[] }> {
+  const qs = includeIgnored ? '?includeIgnored=true' : ''
+  return request(`/api/media/items/${id}/watermark/candidates${qs}`)
+}
+
+/** 用户显式触发检测；无插件时后端 503 + `watermark-ocr-engine-unavailable`。 */
+export async function detectWatermarkCandidates(
+  id: number,
+): Promise<{ ok: boolean; itemId: number; candidates: number }> {
+  return request(`/api/media/items/${id}/watermark/detect`, { method: 'POST' })
+}
+
+/** 唯一人工裁定入口：候选表与 item 判定同事务写。 */
+export async function decideWatermarkCandidate(
+  id: number,
+  cid: number,
+  verdict: WatermarkVerdict,
+): Promise<{ ok: boolean; itemVerdictWritten: boolean }> {
+  const out = await request<{ ok: boolean; itemVerdictWritten: boolean }>(
+    `/api/media/items/${id}/watermark/candidates/${cid}`,
+    { method: 'PATCH', body: JSON.stringify({ verdict }) },
+  )
+  notifyMediaChanged()
+  return out
+}
+
+/** 忽略候选：只写候选表 verdict=3，不改 item、不进筛选。 */
+export async function ignoreWatermarkCandidate(
+  id: number,
+  cid: number,
+): Promise<{ ok: boolean; itemVerdictWritten: boolean }> {
+  const out = await request<{ ok: boolean; itemVerdictWritten: boolean }>(
+    `/api/media/items/${id}/watermark/candidates/${cid}`,
+    { method: 'DELETE' },
+  )
+  notifyMediaChanged()
+  return out
+}
+
 /** 从资料库移除（不删磁盘原文件） */
 export async function deleteMediaItem(id: number): Promise<{ ok: boolean }> {
   return request(`/api/media/items/${id}`, { method: 'DELETE' })

@@ -73,7 +73,7 @@ timeout_ms = 600000
 | `label` | 是 | 侧栏与设置页显示名，服务端下发，前端不硬编码 |
 | `version` | 是 | 插件版本；升级时不要沿用旧号 |
 | `kind` | 是 | 当前真实类型：`service` / `library`；其他值按插件类型模型预留 |
-| `provides` | 是 | 能力声明，当前宿主认识 `tasks` / `health` / `resolver` / `control` |
+| `provides` | 是 | 能力声明，当前宿主认识 `tasks` / `health` / `resolver` / `control` / `watermark-detect` |
 | `proxy_support` | 是 | `none` / `optional` / `required`；决定代理面板是否生成该插件通道 |
 | `entry` | service 必填 | 启动命令，工作目录是插件安装目录 |
 | `ui` | 有界面时必填 | 主页面模板路径，必须位于插件目录内 |
@@ -87,6 +87,7 @@ timeout_ms = 600000
 - `provides = ["tasks"]`：插件暴露任务数据，宿主聚合进活动/任务流。
 - `provides = ["health"]`：插件暴露健康状态，宿主统一呈现。
 - `provides = ["resolver"]` + `capabilities/resolver.json`：宿主通过 `PluginRegistry::capabilities("resolver")` 按能力名拾取，`sources[].id` 自动加 `<plugin-id>:` 命名空间，未知能力名/坏 JSON 跳过，不影响其他插件。
+- `provides = ["watermark-detect"]`：宿主在媒体库水印检测时按能力名拾取已启用 service 插件，调用固定 `POST <base_url>/watermark/detect`；请求带只读雪碧图路径与格号，响应只回逐格 OCR 命中，插件不得写 verdict。完整契约见 `docs/design/specs/feature-watermark-detect-plugin.md §4`。
 - `capabilities/tasks.json` / `capabilities/health.json`：可继续按约定写，但宿主当前主要通过 `provides` 与插件端点聚合；不要据此假设存在通用 `/plugin/v1/*` 或 `/host/v1/*` 端点。
 
 `capabilities/resolver.json` 实例：

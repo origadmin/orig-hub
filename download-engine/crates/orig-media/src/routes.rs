@@ -29,7 +29,7 @@ use tokio_stream::wrappers::ReceiverStream;
 
 use crate::login::{ClientError, DownloadOutcome, LoginPhase, MediaRange};
 use crate::monitor;
-use crate::state::{AppState, Availability};
+use crate::state::{AppState, Availability, WatermarkDetectRequest, WatermarkOcrHit};
 use crate::ffmpeg_caps::{
     describe, describe_with_errors, probe_ffmpeg, probe_gpus, FfmpegConfig, GpuProbe, HwAccel,
     ProbeOutcome,
@@ -8929,29 +8929,220 @@ pub async fn probe_tg_media_cancel(
     }))
 }
 
-/// POST /api/media/items/:id/watermark/detect —— 检测入口骨架。
+/// POST /api/media/items/:id/watermark/detect —— 检测入口。
 ///
-/// 规格 §7 的 OCR 引擎（A 插件 / B 内嵌 / C 夹具）尚未拍板，**绝不静默出空候选**：
-/// 这里先纯读 manifest 证明时间轴可用，再以带稳定 code 的 503 明确报「未配置识别引擎」。
-/// 不调用 `ensure_sprite_manifest()`、不 spawn ffmpeg（I2），机器也不写 verdict（I1）。
+/// WM8 路线 A：纯读雪碧图 → 调已启用的 `watermark-detect` 插件做逐格 OCR →
+/// 宿主按「文字 + 位置」聚类并落候选。机器不判原厂/第三方、不写 item 判定（I1）；
+/// 没有插件时保留稳定 503，绝不静默出空候选（I4）。
 pub async fn detect_media_watermark_candidates(
     State(st): State<Arc<AppState>>,
     Path(id): Path<i64>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
-    st.store
+    let item = st
+        .store
         .get_media_item(id)
         .await
         .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()))?
         .ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "media item not found"))?;
     let manifest = read_sprite_manifest_pure(&st, id).await?;
-    Err(ApiError::with_code(
-        StatusCode::SERVICE_UNAVAILABLE,
-        "watermark-ocr-engine-unavailable",
-        &format!(
-            "未配置识别引擎：雪碧图时间轴可读（{} 格），但水印文字识别需先拍板 OCR 路线；不静默返回空候选",
-            manifest.count
-        ),
-    ))
+    let detector = st.watermark_detector.as_ref().ok_or_else(|| {
+        ApiError::with_code(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "watermark-ocr-engine-unavailable",
+            &format!(
+                "未配置水印检测插件：雪碧图时间轴可读（{} 格），但不静默返回空候选",
+                manifest.count
+            ),
+        )
+    })?;
+
+    let dir = sprite_dir(&st).await;
+    let key = proxy_content_key(item.content_hash.as_deref(), id);
+    let settings = read_media_preview_settings(&st).await;
+    let rev = sprite_rev_of(&settings);
+    let (jpg, _) = sprite_files(&dir, &key, &rev);
+    let frame_indices: Vec<u32> = (0..manifest.count).collect();
+    let req = WatermarkDetectRequest {
+        item_id: id,
+        sprite_path: jpg.to_string_lossy().into_owned(),
+        interval: manifest.interval,
+        cols: manifest.cols,
+        rows: manifest.rows,
+        count: manifest.count,
+        tile_w: manifest.tile_w,
+        tile_h: manifest.tile_h,
+        frame_indices: frame_indices.clone(),
+    };
+    let hits = detector.detect(req).await.map_err(|e| {
+        st.push_log(&format!("[watermark-detect] plugin failed: {e}"));
+        ApiError::with_code(
+            StatusCode::BAD_GATEWAY,
+            "watermark-detect-plugin-failed",
+            &e,
+        )
+    })?;
+
+    let clusters = cluster_watermark_hits(hits, manifest.interval, manifest.count);
+    st.store
+        .conn
+        .execute("BEGIN IMMEDIATE", ())
+        .await
+        .map_err(|e| media_write_error(&st, "watermark-detect-begin", &e))?;
+    let result: Result<usize, ApiError> = async {
+        let mut stored = 0usize;
+        for cluster in &clusters {
+            let Some(span) = watermark_span(&cluster.frame_indices, manifest.interval, manifest.count)
+            else {
+                continue
+            };
+            if !watermark_candidate_admits(&span, &cluster.text) {
+                continue
+            }
+            upsert_watermark_candidate(&st, id, cluster, &span).await?;
+            stored += 1;
+        }
+        Ok(stored)
+    }
+    .await;
+    match result {
+        Ok(stored) => match st.store.conn.execute("COMMIT", ()).await {
+            Ok(_) => Ok(Json(json!({
+                "ok": true,
+                "itemId": id,
+                "hits": clusters.len(),
+                "candidates": stored,
+            }))),
+            Err(e) => {
+                let _ = st.store.conn.execute("ROLLBACK", ()).await;
+                Err(media_write_error(&st, "watermark-detect-commit", &e))
+            }
+        },
+        Err(e) => {
+            let _ = st.store.conn.execute("ROLLBACK", ()).await;
+            Err(e)
+        }
+    }
+}
+
+/// 一簇 OCR 命中：文字 + 量化位置相同即归同簇，跨格出现的时间由宿主算。
+#[derive(Debug, Clone)]
+struct WatermarkHitCluster {
+    text: String,
+    bbox_x: i64,
+    bbox_y: i64,
+    bbox_w: i64,
+    bbox_h: i64,
+    frame_indices: Vec<u32>,
+}
+
+fn quantize_bbox(v: i64) -> i64 {
+    (v / 8) * 8
+}
+
+fn cluster_watermark_hits(hits: Vec<WatermarkOcrHit>, _interval: i64, _count: u32) -> Vec<WatermarkHitCluster> {
+    let mut out: Vec<WatermarkHitCluster> = Vec::new();
+    for hit in hits {
+        let text = hit.text.trim().to_string();
+        if text.chars().count() < WATERMARK_MIN_TEXT_LEN {
+            continue
+        }
+        let (x, y, w, h) = (
+            quantize_bbox(hit.bbox_x),
+            quantize_bbox(hit.bbox_y),
+            quantize_bbox(hit.bbox_w),
+            quantize_bbox(hit.bbox_h),
+        );
+        if let Some(cluster) = out.iter_mut().find(|c| {
+            c.text == text && c.bbox_x == x && c.bbox_y == y && c.bbox_w == w && c.bbox_h == h
+        }) {
+            if !cluster.frame_indices.contains(&hit.frame_index) {
+                cluster.frame_indices.push(hit.frame_index);
+            }
+        } else {
+            out.push(WatermarkHitCluster {
+                text,
+                bbox_x: x,
+                bbox_y: y,
+                bbox_w: w,
+                bbox_h: h,
+                frame_indices: vec![hit.frame_index],
+            });
+        }
+    }
+    for cluster in &mut out {
+        cluster.frame_indices.sort_unstable();
+    }
+    out
+}
+
+async fn upsert_watermark_candidate(
+    st: &Arc<AppState>,
+    item_id: i64,
+    cluster: &WatermarkHitCluster,
+    span: &WatermarkSpan,
+) -> Result<(), ApiError> {
+    let frames = serde_json::to_string(&cluster.frame_indices).map_err(|e| {
+        ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, &format!("frame_indices: {e}"))
+    })?;
+    let existing = st
+        .store
+        .row_opt(
+            "SELECT id FROM media_watermark_candidate
+              WHERE item_id = ?1 AND text = ?2 AND bbox_x = ?3 AND bbox_y = ?4
+                AND bbox_w = ?5 AND bbox_h = ?6 AND verdict <> ?7",
+            params![
+                item_id,
+                cluster.text.clone(),
+                cluster.bbox_x,
+                cluster.bbox_y,
+                cluster.bbox_w,
+                cluster.bbox_h,
+                WATERMARK_CANDIDATE_IGNORED,
+            ],
+        )
+        .await
+        .map_err(|e| media_write_error(st, "watermark-candidate-find", &e))?;
+    if let Some(row) = existing {
+        let cid = row
+            .get::<i64>(0)
+            .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()))?;
+        st.store
+            .conn
+            .execute(
+                "UPDATE media_watermark_candidate
+                    SET first_t = ?1, last_t = ?2, span_sec = ?3, coverage = ?4, frame_indices = ?5
+                  WHERE id = ?6",
+                params![span.first_t, span.last_t, span.span_sec, span.coverage, frames, cid],
+            )
+            .await
+            .map_err(|e| media_write_error(st, "watermark-candidate-update", &e))?;
+    } else {
+        st.store
+            .conn
+            .execute(
+                "INSERT INTO media_watermark_candidate
+                    (item_id, text, bbox_x, bbox_y, bbox_w, bbox_h,
+                     first_t, last_t, span_sec, coverage, frame_indices, created_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+                params![
+                    item_id,
+                    cluster.text.clone(),
+                    cluster.bbox_x,
+                    cluster.bbox_y,
+                    cluster.bbox_w,
+                    cluster.bbox_h,
+                    span.first_t,
+                    span.last_t,
+                    span.span_sec,
+                    span.coverage,
+                    frames,
+                    now_ms(),
+                ],
+            )
+            .await
+            .map_err(|e| media_write_error(st, "watermark-candidate-insert", &e))?;
+    }
+    Ok(())
 }
 
 #[derive(Debug, Deserialize)]
@@ -24110,5 +24301,43 @@ mod watermark_candidate_tests {
         assert!(watermark_span(&[], 10, 10).is_none());
         assert!(watermark_span(&[0], 10, 0).is_none());
         assert!(watermark_span(&[0], 0, 10).is_none());
+    }
+
+    fn hit(frame: u32, text: &str) -> WatermarkOcrHit {
+        WatermarkOcrHit {
+            frame_index: frame,
+            text: text.to_string(),
+            bbox_x: 9,
+            bbox_y: 193,
+            bbox_w: 73,
+            bbox_h: 15,
+            confidence: Some(0.9),
+        }
+    }
+
+    #[test]
+    fn ocr_hits_cluster_by_text_and_quantized_position() {
+        let clusters = cluster_watermark_hits(
+            vec![
+                hit(0, "site.example"),
+                hit(2, "site.example"),
+                hit(2, "site.example"),
+                hit(4, "site.example"),
+            ],
+            15,
+            5,
+        );
+        assert_eq!(clusters.len(), 1);
+        assert_eq!(clusters[0].frame_indices, vec![0, 2, 4]);
+        assert_eq!(clusters[0].bbox_x, 8);
+        assert_eq!(clusters[0].bbox_y, 192);
+        let span = watermark_span(&clusters[0].frame_indices, 15, 5).unwrap();
+        assert!(watermark_candidate_admits(&span, &clusters[0].text));
+    }
+
+    #[test]
+    fn ocr_cluster_filters_short_text() {
+        let clusters = cluster_watermark_hits(vec![hit(0, "A"), hit(1, "B")], 10, 10);
+        assert!(clusters.is_empty());
     }
 }

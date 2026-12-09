@@ -47,7 +47,7 @@ pub struct PluginManifest {
     /// 运行形态：`library` / `script` / `service` / `binary`（默认 `library`）。
     #[serde(default = "default_kind")]
     pub kind: String,
-    /// 数据供给声明（`provides ⊆ {tasks, health, control, resolver}`）。
+    /// 数据供给声明（`provides ⊆ {tasks, health, control, resolver, watermark-detect}`）。
     #[serde(default)]
     pub provides: Vec<String>,
     /// 入口（exe / 脚本），声明式模板渲染用。

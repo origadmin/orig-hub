@@ -5,6 +5,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use async_trait::async_trait;
+use serde::{Deserialize, Serialize};
 use tokio::sync::{Notify, RwLock};
 
 use crate::config::Config;
@@ -54,6 +56,43 @@ impl RingLog {
     pub fn len(&self) -> usize {
         self.inner.lock().unwrap().len()
     }
+}
+
+/// 水印检测插件的输入。字段与 `feature-watermark-detect-plugin.md §4.2` 一一对应。
+///
+/// 宿主只传只读雪碧图坐标与时间轴；插件不写 verdict、不触发生成。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WatermarkDetectRequest {
+    pub item_id: i64,
+    pub sprite_path: String,
+    pub interval: i64,
+    pub cols: u32,
+    pub rows: u32,
+    pub count: u32,
+    pub tile_w: u32,
+    pub tile_h: u32,
+    pub frame_indices: Vec<u32>,
+}
+
+/// 插件返回的单格 OCR 命中。刻意不定义 `verdict` 字段：机器裁定不可表达。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WatermarkOcrHit {
+    pub frame_index: u32,
+    pub text: String,
+    pub bbox_x: i64,
+    pub bbox_y: i64,
+    pub bbox_w: i64,
+    pub bbox_h: i64,
+    pub confidence: Option<f64>,
+}
+
+/// 独立水印检测能力。daemon 侧实现按 `provides = ["watermark-detect"]` 拾取插件，
+/// orig-media 只依赖这个抽象，不反向依赖 daemon 的插件注册表。
+#[async_trait]
+pub trait WatermarkDetectProvider: Send + Sync {
+    async fn detect(&self, req: WatermarkDetectRequest) -> Result<Vec<WatermarkOcrHit>, String>;
 }
 
 /// TG 可用性——**只有两态**，不存在「假装可用」的第三态。
@@ -158,6 +197,9 @@ pub struct AppState {
     /// 正在报字节的缓存任务 id（0 = 无）。序列化方据此判断注入是否归属当前任务，
     /// 防止「任务已切条目/已结束但旧字节仍在」的错配。
     pub cache_dl_task: std::sync::atomic::AtomicI64,
+    /// BUG-1250 / WM8：可选的水印检测能力注入口。由 daemon 用插件注册表实现；
+    /// `None` = 没装检测插件，检测端点返回稳定 503，不静默空候选。
+    pub watermark_detector: Option<Arc<dyn WatermarkDetectProvider>>,
     /// BUG-1077：可选的 SSE 广播口（由 daemon 构造 media_state 时注入；orig-tg 侧为 None）。
     /// 转码完成挂源后用它广播 `MediaChanged`，让视频详情会话缓存失效重读 ——
     /// 生成副本与详情是两个不相干模块，必须经这条共通通道交换完成事件。
@@ -280,8 +322,18 @@ impl AppState {
             cache_dl: crate::login::DownloadProgress::default(),
             cache_dl_task: std::sync::atomic::AtomicI64::new(0),
             cache_cancels: Mutex::new(HashMap::new()),
+            watermark_detector: None,
             media_events: None,
         }
+    }
+
+    /// BUG-1250 / WM8：注入水印检测插件能力（builder 模式，测试夹具零改动）。
+    pub fn with_watermark_detector(
+        mut self,
+        detector: Arc<dyn WatermarkDetectProvider>,
+    ) -> Self {
+        self.watermark_detector = Some(detector);
+        self
     }
 
     /// BUG-1077：注入 SSE 广播口（builder 模式，不改 `new()` 签名，测试夹具零改动）。

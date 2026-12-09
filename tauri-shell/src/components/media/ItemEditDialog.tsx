@@ -3,8 +3,21 @@ import { DialogShell } from '../ui/dialog'
 import { Button } from '../ui/button'
 import { Input } from '../ui/input'
 import { NativeSelect } from '../ui/select'
-import { patchMediaItem, setItemTags } from '../../api/media'
-import type { ContentType, MediaItem, MediaTag, WatermarkVerdict } from '../../api/media'
+import {
+  decideWatermarkCandidate,
+  detectWatermarkCandidates,
+  ignoreWatermarkCandidate,
+  listWatermarkCandidates,
+  patchMediaItem,
+  setItemTags,
+} from '../../api/media'
+import type {
+  ContentType,
+  MediaItem,
+  MediaTag,
+  WatermarkCandidate,
+  WatermarkVerdict,
+} from '../../api/media'
 import {
   WATERMARK_VERDICTS,
   useContentTypes,
@@ -64,6 +77,11 @@ export function ItemEditDialog(props: {
   const [watermarkVerdict, setWatermarkVerdict] = useState<WatermarkVerdict>(
     item.watermarkVerdict ?? 0,
   )
+  /** BUG-1250 / WM8：候选是证据，裁定权仍留在下面三态下拉与候选行的三个按钮。 */
+  const [candidates, setCandidates] = useState<WatermarkCandidate[]>([])
+  const [wmState, setWmState] = useState<'idle' | 'loading' | 'ready' | 'empty' | 'unavailable' | 'error'>('idle')
+  const [wmMessage, setWmMessage] = useState('')
+  const [detecting, setDetecting] = useState(false)
   const [busy, setBusy] = useState(false)
   const [confirmClear, setConfirmClear] = useState(false)
   const [clearing, setClearing] = useState(false)
@@ -100,6 +118,76 @@ export function ItemEditDialog(props: {
     setWatermarkVerdict(item.watermarkVerdict ?? 0)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [item.id, item.title, item.description, item.tags, item.contentType, item.hasWatermark, item.watermarkVerdict])
+
+  // 候选只在打开条目编辑时读一次；裁定后局部刷新，不轮询、不触发生成。
+  useEffect(() => {
+    let alive = true
+    setCandidates([])
+    setWmMessage('')
+    setWmState('loading')
+    void listWatermarkCandidates(item.id)
+      .then((d) => {
+        if (!alive) return
+        const list = d.candidates ?? []
+        setCandidates(list)
+        setWmState(list.length ? 'ready' : 'empty')
+      })
+      .catch(() => {
+        if (!alive) return
+        setWmState('error')
+      })
+    return () => {
+      alive = false
+    }
+  }, [item.id])
+
+  const doDetectWatermark = async () => {
+    setDetecting(true)
+    setWmMessage('')
+    try {
+      await detectWatermarkCandidates(item.id)
+      const d = await listWatermarkCandidates(item.id)
+      const list = d.candidates ?? []
+      setCandidates(list)
+      setWmState(list.length ? 'ready' : 'empty')
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e)
+      if (msg.includes('watermark-ocr-engine-unavailable')) {
+        setWmState('unavailable')
+        setWmMessage(t('media.watermark.notConfigured'))
+      } else {
+        setWmState('error')
+        setWmMessage(msg)
+      }
+    } finally {
+      setDetecting(false)
+    }
+  }
+
+  const doDecideCandidate = async (cid: number, verdict: WatermarkVerdict) => {
+    try {
+      await decideWatermarkCandidate(item.id, cid, verdict)
+      setWatermarkVerdict(verdict)
+      const d = await listWatermarkCandidates(item.id)
+      setCandidates(d.candidates ?? [])
+      setWmState((d.candidates ?? []).length ? 'ready' : 'empty')
+      onSaved()
+    } catch (e) {
+      onError(e instanceof Error ? e.message : String(e))
+    }
+  }
+
+  const doIgnoreCandidate = async (cid: number) => {
+    try {
+      await ignoreWatermarkCandidate(item.id, cid)
+      const d = await listWatermarkCandidates(item.id)
+      setCandidates(d.candidates ?? [])
+      setWmState((d.candidates ?? []).length ? 'ready' : 'empty')
+      onSaved()
+    } catch (e) {
+      onError(e instanceof Error ? e.message : String(e))
+    }
+  }
 
   const save = async () => {
     setBusy(true)
@@ -319,6 +407,91 @@ export function ItemEditDialog(props: {
               }))}
             />
           </label>
+          {/* BUG-1250 / WM8：候选区必须与三态判定同屏，否则「识别到了但用户看不见」仍是死链。 */}
+          <div className="rounded-md border border-border-subtle bg-surface-2 p-2" data-testid="watermark-candidates-panel">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[11px] font-medium text-fg-strong">
+                {t('media.watermark.candidatesTitle')}
+              </span>
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                className="h-8 shrink-0 px-2 text-[11px]"
+                disabled={detecting}
+                onClick={() => void doDetectWatermark()}
+                data-testid="watermark-detect-button"
+              >
+                {detecting ? t('media.watermark.detecting') : t('media.watermark.detect')}
+              </Button>
+            </div>
+            <p className="mt-1 text-[10px] leading-4 text-muted">{t('media.watermark.detectHint')}</p>
+            {wmMessage ? (
+              <p className="mt-1 text-[10.5px] text-warning" data-testid="watermark-detect-message">{wmMessage}</p>
+            ) : null}
+            {!wmMessage && wmState === 'empty' ? (
+              <p className="mt-1 text-[10.5px] text-muted" data-testid="watermark-candidates-empty">
+                {t('media.watermark.noCandidate')}
+              </p>
+            ) : null}
+            <div className="mt-1 max-h-28 space-y-1 overflow-y-auto">
+              {candidates.map((c) => (
+                <div
+                  key={c.id}
+                  className="rounded border border-border-subtle bg-surface px-2 py-1"
+                  data-testid="watermark-candidate-row"
+                >
+                  <div className="truncate text-[11px] text-fg-strong" title={c.text}>
+                    {c.text}
+                  </div>
+                  <div className="text-[10px] text-muted" data-testid="watermark-candidate-meta">
+                    {t('media.watermark.candidateMeta', {
+                      x: c.bboxX,
+                      y: c.bboxY,
+                      first: c.firstT,
+                      last: c.lastT,
+                      span: c.spanSec,
+                      coverage: Math.round(c.coverage * 100),
+                    })}
+                  </div>
+                  <div className="mt-1 flex flex-wrap gap-1">
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      className="h-8 px-2 text-[10px]"
+                      onClick={() => void doDecideCandidate(c.id, 1)}
+                      data-testid="watermark-candidate-decide"
+                      data-verdict="1"
+                    >
+                      {t('media.watermark.original')}
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      className="h-8 px-2 text-[10px]"
+                      onClick={() => void doDecideCandidate(c.id, 2)}
+                      data-testid="watermark-candidate-decide"
+                      data-verdict="2"
+                    >
+                      {t('media.watermark.dirty')}
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      className="h-8 px-2 text-[10px]"
+                      onClick={() => void doIgnoreCandidate(c.id)}
+                      data-testid="watermark-candidate-ignore"
+                    >
+                      {t('media.watermark.ignoreCandidate')}
+                    </Button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
           <label className="block text-[11px] text-muted" htmlFor="item-edit-desc">
             {t('media.item.desc')}
             <span className="ml-1 text-[10px] text-muted/70">

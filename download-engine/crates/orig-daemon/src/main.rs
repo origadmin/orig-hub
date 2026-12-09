@@ -18,7 +18,7 @@ mod plugins;
 mod resolver;
 mod share;
 
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use axum::Router;
@@ -29,6 +29,115 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 use crate::config::Config;
 use crate::state::{select_daemon_port, write_daemon_endpoint, AppState};
+
+/// BUG-1250 / WM8：把插件注册表实现成 orig-media 可消费的水印检测能力。
+///
+/// 选择插件只看 `provides`，绝不按插件名分支；每次检测现读注册表，让装/卸/启停立即生效。
+struct PluginWatermarkDetector;
+
+static WATERMARK_PLUGIN_CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
+
+fn watermark_num(v: Option<&serde_json::Value>) -> Option<i64> {
+    v.and_then(|x| x.as_i64().or_else(|| x.as_u64().and_then(|n| i64::try_from(n).ok())))
+}
+
+#[async_trait::async_trait]
+impl orig_media::state::WatermarkDetectProvider for PluginWatermarkDetector {
+    async fn detect(
+        &self,
+        req: orig_media::state::WatermarkDetectRequest,
+    ) -> Result<Vec<orig_media::state::WatermarkOcrHit>, String> {
+        let root = crate::state::tg_data_dir().join("plugins");
+        let reg = crate::plugins::PluginRegistry::open(&root);
+        if let Some(err) = reg.load_error() {
+            return Err(format!("plugin registry unreadable: {err}"))
+        }
+        let entry = reg
+            .entries()
+            .iter()
+            .find(|e| {
+                e.enabled
+                    && e.manifest
+                        .provides
+                        .iter()
+                        .any(|p| p == "watermark-detect")
+            })
+            .ok_or_else(|| "no enabled plugin provides watermark-detect".to_string())?;
+        let svc = entry.manifest.service.as_ref().ok_or_else(|| {
+            format!(
+                "plugin {} declares watermark-detect but has no [service] base_url",
+                entry.manifest.id
+            )
+        })?;
+        let base = crate::plugins::validate_service_base_url(&svc.base_url)
+            .map_err(|e| format!("invalid plugin service config ({}): {e}", entry.manifest.id))?;
+        let timeout = Duration::from_millis(
+            svc.timeout_ms
+                .clamp(1_000, crate::plugins::MAX_PLUGIN_TIMEOUT_MS),
+        );
+        let client = WATERMARK_PLUGIN_CLIENT.get_or_init(|| {
+            reqwest::Client::builder()
+                .redirect(reqwest::redirect::Policy::none())
+                .build()
+                .unwrap_or_else(|_| reqwest::Client::new())
+        });
+        let body = serde_json::to_string(&req)
+            .map_err(|e| format!("serialize watermark detect request: {e}"))?;
+        let resp = client
+            .post(format!("{base}/watermark/detect"))
+            .header(reqwest::header::CONTENT_TYPE, "application/json")
+            .body(body)
+            .timeout(timeout)
+            .send()
+            .await
+            .map_err(|e| {
+                if e.is_timeout() {
+                    format!("watermark plugin timed out after {}ms at {base}", timeout.as_millis())
+                } else {
+                    format!("watermark plugin unreachable at {base}: {e}")
+                }
+            })?;
+        let status = resp.status();
+        let bytes = resp.bytes().await.map_err(|e| {
+            format!("watermark plugin response body unreadable (HTTP {status}): {e}")
+        })?;
+        let payload: serde_json::Value = serde_json::from_slice(&bytes).map_err(|e| {
+            format!("watermark plugin returned non-JSON response (HTTP {status}): {e}")
+        })?;
+        if !status.is_success() {
+            return Err(format!(
+                "watermark plugin HTTP {status}: {}",
+                payload.get("error").and_then(|v| v.as_str()).unwrap_or("no error detail")
+            ))
+        }
+        if payload.get("ok") != Some(&serde_json::Value::Bool(true)) {
+            return Err("watermark plugin response must carry ok=true".to_string())
+        }
+        let hits = payload
+            .get("hits")
+            .and_then(|v| v.as_array())
+            .ok_or_else(|| "watermark plugin response missing hits[]".to_string())?;
+        let mut out = Vec::new();
+        for hit in hits {
+            let Some(text) = hit.get("text").and_then(|v| v.as_str()) else { continue };
+            let Some(frame_index) = watermark_num(hit.get("frameIndex")).and_then(|n| u32::try_from(n).ok()) else { continue };
+            let Some(bbox_x) = watermark_num(hit.get("bboxX")) else { continue };
+            let Some(bbox_y) = watermark_num(hit.get("bboxY")) else { continue };
+            let Some(bbox_w) = watermark_num(hit.get("bboxW")) else { continue };
+            let Some(bbox_h) = watermark_num(hit.get("bboxH")) else { continue };
+            out.push(orig_media::state::WatermarkOcrHit {
+                frame_index,
+                text: text.to_string(),
+                bbox_x,
+                bbox_y,
+                bbox_w,
+                bbox_h,
+                confidence: hit.get("confidence").and_then(|v| v.as_f64()),
+            });
+        }
+        Ok(out)
+    }
+}
 
 /// 探测 `host:port` 上是否已经有一个 **orig-daemon** 在应答（BUG-614 / 616 根因层）。
 ///
@@ -298,6 +407,8 @@ async fn main() {
                 false,
                 s,
             )
+            // BUG-1250 / WM8：水印检测能力来自插件注册表，orig-media 不反向依赖 daemon。
+            .with_watermark_detector(Arc::new(PluginWatermarkDetector))
             // BUG-1077：把 daemon 的 SSE 广播口注入 media_state，转码完成挂源后
             // 广播 MediaChanged，前端据此失效视频详情的会话缓存并即时重读。
             .with_media_events(events_tx.clone()),
