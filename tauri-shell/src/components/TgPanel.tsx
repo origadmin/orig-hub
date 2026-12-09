@@ -5401,6 +5401,7 @@ const HitDetailPane = memo(function HitDetailPane(props: {
       caption={caption}
       status={status}
       progress={progress}
+      hideOpenAction
       onOpenContent={onOpenContent}
       testId={testId}
     />
@@ -5443,6 +5444,7 @@ const HitDetailPane = memo(function HitDetailPane(props: {
             />
           }
           actions={ingestButton}
+          hideOpenAction
         />
       )}
       {deep.hint ? (

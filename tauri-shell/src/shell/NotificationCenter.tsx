@@ -74,7 +74,7 @@ export function NotificationCenter() {
         <Bell className="h-4 w-4" />
         {unread > 0 ? (
           <span
-            className="absolute -right-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-accent px-1 text-[9px] font-medium leading-none text-white"
+            className="absolute -right-1 top-0 flex h-4 min-w-4 items-center justify-center rounded-full bg-accent px-1 text-[9px] font-medium leading-none text-white"
             data-testid="notification-badge"
           >
             {unread > 99 ? '99+' : unread}

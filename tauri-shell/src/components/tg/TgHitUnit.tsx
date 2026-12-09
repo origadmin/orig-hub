@@ -132,12 +132,14 @@ export function TgHitDetail(props: {
   progress?: { itemBytes?: number; itemBytesTotal?: number }
   actions?: ReactNode
   belowCaption?: ReactNode
+  /** 折叠行 tail 已有同文案 open 按钮时传 true，消除展开详情双按钮。 */
+  hideOpenAction?: boolean
   /** §5：入库面必填。 */
   onOpenContent: (channelId: number, messageId: number) => void
   testId?: string
   children?: ReactNode
 }) {
-  const { item, caption, status, progress, actions, belowCaption, onOpenContent, testId, children } = props
+  const { item, caption, status, progress, actions, belowCaption, hideOpenAction, onOpenContent, testId, children } = props
   const progressNode = progress?.itemBytesTotal ? (
     <span className="text-accent" data-testid="tg-hit-item-bytes">
       {fmtSize(progress.itemBytes ?? 0)}/{fmtSize(progress.itemBytesTotal)}
@@ -152,6 +154,7 @@ export function TgHitDetail(props: {
       progress={progressNode}
       actions={actions}
       belowCaption={belowCaption}
+      hideOpenAction={hideOpenAction}
       onOpenContent={onOpenContent}
       testId={testId}
     >
