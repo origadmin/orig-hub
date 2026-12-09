@@ -2267,8 +2267,15 @@ fn parallel_range_stream(
     use tokio::sync::mpsc;
 
     let chunk = RANGE_CHUNK as u64;
+    // BUG-1319：worker 必须多拉 `skip_lead` 字节。
+    //
+    // 偏移不是 chunk 对齐时，`boundary` 会前移到 chunk 下界，合并端再从首个 chunk
+    // 里丢掉 `skip_lead` 个字节。旧实现把 worker 总量按 `take` 分配，于是输出恒为
+    // `take - skip_lead`：实测 264MB 文件请求尾部 1MB 只回 701665 字节（差值
+    // 346911 == skip_lead），尾部 moov 永远读不到，seek 也会短读。
+    let fetch_total = take.map(|t| t.saturating_add(skip_lead));
     // 分片长度：take 已知 → 均分为 chunk 对齐的 K 段；未知 → 固定段长，末段读到 EOF。
-    let seg = match take {
+    let seg = match fetch_total {
         Some(t) => t.div_ceil(chunk).div_ceil(STREAM_WORKERS) * chunk,
         None => UNKNOWN_TOTAL_SEGMENT,
     };
@@ -2279,7 +2286,7 @@ fn parallel_range_stream(
     for w in 0..STREAM_WORKERS {
         let seg_start = boundary + w * seg;
         // 每段上限：末段自然截到 take 边界；take 未知时只有最后一个 worker 不设限。
-        let cap: u64 = match take {
+        let cap: u64 = match fetch_total {
             Some(t) => t.saturating_sub(w * seg).min(seg),
             None if w + 1 < STREAM_WORKERS => seg,
             None => u64::MAX,

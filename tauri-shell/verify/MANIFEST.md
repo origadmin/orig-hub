@@ -564,6 +564,7 @@
 | verify_bug1194_unified_search_input.cjs | shell/tg + shell/media（BUG-1194 / M21 统一搜索框：L1 静态核无「+ 添加文字」、输入常驻、草稿参与实时 AND、共享高度 token；L3 四组装回添加按钮/开关包裹/草稿脱钩/非共享高度必红；L5 真浏览器 DOM 点击容器即聚焦、输入不按回车即收敛可见数、回车固化标签、两域框同高/圆角/边框/底色、媒体库框在标题栏内单行不溢出、清除唯一入口；实测 17/17，`--self-test` 五组） | S2 |
 | verify_bug1310_pre_download_precheck.cjs | shell/tg + engine/media + docs（BUG-1310 入库前媒体预检：L1 契约函数核 Tier0 宽高 DTO、有界 Range/五帧抽样、唯一 probe API、**命中行展开区主入口 + 缓存入库弹窗 meta 副入口**同源、unknown 互斥；L2 静态；L3 六组反向；L4 真 daemon probe 路由；L5 真 DOM 两个入口与结果；`--self-test` 六组） | S2 |
 | verify_bug1311_release_child_spawn.cjs | engine/daemon + release（BUG-1311 release 子进程启动诊断：L1 纯函数核 `lastError` 必须含 exit status / `ORIG_TG_DB` / `ORIG_TG_SESSION` / `ORIG_TG_PORT` / stderr 且不得泄漏凭据；L2 静态核注入值与失败消息同源、stderr 单独捕获、成功清错、routes 原样下发；L3 五组源码变异必红；L4 隔离 daemon 注入坏 DB 触发失败并断言可行动 `lastError`；L5 真 release 19786/19787 正例；`--self-test` 十组） | S2 |
+| verify_bug1319_range_and_index.cjs | engine/tg + engine/media（BUG-1319 区间读短与预检取帧：C1/C2 核 worker 总量必须 `take + skip_lead`、不得按裸 take 分配；C3 核 `mp4index` 模块与关键帧选择；C4 核预检走关键帧索引 + 稀疏文件；C5 核抽帧判据是「有像素」不是退出码；C6 失败结果不写缓存；C7 moov 定位带 `mvhd` 校验；`--teeth` 六组源码变异必红；`--live` 真 TG 断言尾部 256KB/头部 1MB 读满、预检给出真实格式与 5 张真 JPEG） | S2 |
 
 ## 随 BUG-866 A 案下线（2026-11-10，不得再作门禁）
 

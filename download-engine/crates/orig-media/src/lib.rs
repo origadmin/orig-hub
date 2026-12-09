@@ -29,6 +29,7 @@ pub mod lru;
 pub mod library_organize;
 pub mod media;
 pub mod monitor;
+pub mod mp4index;
 pub mod och;
 pub mod organize;
 pub mod own_store;

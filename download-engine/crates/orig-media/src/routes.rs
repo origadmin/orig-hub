@@ -8343,6 +8343,108 @@ async fn fetch_probe_range(
     Ok((bytes, total_size))
 }
 
+/// BUG-1319：按 MP4 盒子结构定位 `moov`。
+///
+/// 实测（2026-12-09，264MB / 258s 的 TG 视频）：头部 1MB 只有 `ftyp`+`mdat`，
+/// 尾部 256KB 落在 `mdat` 中段，ffprobe 对两者都返回 `format=null`。
+/// 只拉固定窗口在「moov 在文件尾」的常规 TG 上传上必然失败，必须按盒子长度
+/// **精确补拉整个 moov**，再交给 ffprobe。
+fn mp4_box_at(buf: &[u8], at: usize) -> Option<(u64, [u8; 4])> {
+    if at + 8 > buf.len() {
+        return None;
+    }
+    let size32 = u32::from_be_bytes([buf[at], buf[at + 1], buf[at + 2], buf[at + 3]]);
+    let mut kind = [0u8; 4];
+    kind.copy_from_slice(&buf[at + 4..at + 8]);
+    let size = if size32 == 1 {
+        if at + 16 > buf.len() {
+            return None;
+        }
+        let mut b = [0u8; 8];
+        b.copy_from_slice(&buf[at + 8..at + 16]);
+        u64::from_be_bytes(b)
+    } else if size32 == 0 {
+        (buf.len() - at) as u64
+    } else {
+        size32 as u64
+    };
+    if size < 8 {
+        return None;
+    }
+    Some((size, kind))
+}
+
+/// 在缓冲区里找 `moov` 盒子，返回 `(文件内绝对偏移, 盒子总长)`。
+/// `base` 是该缓冲区首字节在文件中的偏移。
+fn find_moov_in(buf: &[u8], base: u64, total: u64) -> Option<(u64, u64)> {
+    let mut at = 0usize;
+    while let Some((size, kind)) = mp4_box_at(buf, at) {
+        if &kind == b"moov" {
+            let off = base + at as u64;
+            let limit = if total > 0 { total } else { u64::MAX };
+            if off.saturating_add(size) <= limit {
+                return Some((off, size));
+            }
+            return None;
+        }
+        let step = size as usize;
+        if step == 0 || at + step <= at {
+            break;
+        }
+        at += step;
+    }
+    // 尾部窗口可能从某个盒子中间开始，上面的顺序遍历会立刻失配；
+    // 退化为按签名回溯（盒子头紧邻 `moov` 四字符之前）。从后往前找，
+    // 并且必须落在文件范围内 —— 裸 mdat 数据里偶然出现 `moov` 四字符时，
+    // 旧写法会用垃圾长度伪造出一个「moov」，反而把真 moov 挡掉。
+    if buf.len() >= 8 {
+        let limit = if total > 0 { total } else { u64::MAX };
+        let mut i = buf.len() - 8;
+        loop {
+            if &buf[i + 4..i + 8] == b"moov" {
+                if let Some((size, kind)) = mp4_box_at(buf, i) {
+                    let off = base + i as u64;
+                    if &kind == b"moov" && size >= 8 && off.saturating_add(size) <= limit {
+                        return Some((off, size));
+                    }
+                }
+            }
+            if i == 0 {
+                break;
+            }
+            i -= 1;
+        }
+    }
+    None
+}
+
+/// 稀疏探测文件：长度按真实文件大小，只在给定偏移处写入已知片段（头部 / `moov` /
+/// 目标关键帧），其余是空洞。ffprobe 读 moov 即可给出容器/编码/码率/分辨率，
+/// ffmpeg 也能按索引 seek 到已写入的关键帧，不必下载媒体体。
+fn build_sparse_probe(total: u64, parts: &[(u64, &[u8])]) -> Result<TgProbeTemp, String> {
+    use std::io::{Seek, SeekFrom, Write};
+    let path = std::env::temp_dir().join(format!(
+        "orig-hub-tg-probe-sparse-{}-{}.bin",
+        std::process::id(),
+        uuid::Uuid::new_v4()
+    ));
+    let mut f = std::fs::OpenOptions::new()
+        .create(true)
+        .write(true)
+        .truncate(true)
+        .open(&path)
+        .map_err(|e| format!("稀疏探测文件创建失败：{e}"))?;
+    f.set_len(total)
+        .map_err(|e| format!("稀疏探测文件定长失败：{e}"))?;
+    for (offset, bytes) in parts {
+        f.seek(SeekFrom::Start(*offset))
+            .and_then(|_| f.write_all(bytes))
+            .map_err(|e| format!("稀疏探测文件写入 {offset} 失败：{e}"))?;
+    }
+    f.flush().map_err(|e| format!("稀疏探测文件落盘失败：{e}"))?;
+    Ok(TgProbeTemp(path))
+}
+
 fn probe_unknown_frame(offset_pct: u64, reason: &str) -> serde_json::Value {
     json!({
         "offsetPct": offset_pct,
@@ -8370,6 +8472,40 @@ async fn probe_decode_frame(ffmpeg: &std::path::Path, bytes_path: &std::path::Pa
     .ok()?
     .ok()?;
     if !out.status.success() || out.stdout.is_empty() {
+        return None;
+    }
+    use base64::Engine;
+    Some(format!(
+        "data:image/jpeg;base64,{}",
+        base64::engine::general_purpose::STANDARD.encode(&out.stdout)
+    ))
+}
+
+/// BUG-1319：在稀疏探测文件上按索引 seek 到指定时间点解一帧。
+/// `-ss` 必须在 `-i` 之前（输入侧 seek，走 moov 索引直接跳到关键帧），
+/// 否则 ffmpeg 会从头逐帧解码，稀疏文件的空洞会把它拖死。
+async fn probe_decode_frame_at(
+    ffmpeg: &std::path::Path,
+    path: &std::path::Path,
+    secs: &str,
+) -> Option<String> {
+    let out = tokio::time::timeout(
+        std::time::Duration::from_secs(20),
+        orig_core::proc::hidden_tokio_command(ffmpeg)
+            .args([
+                "-hide_banner", "-loglevel", "error", "-nostdin", "-ss", secs, "-i",
+            ])
+            .arg(path)
+            .args(["-frames:v", "1", "-f", "image2pipe", "-vcodec", "mjpeg", "-"])
+            .output(),
+    )
+    .await
+    .ok()?
+    .ok()?;
+    // 稀疏文件里关键帧之后的样本是空洞，解码器读过去必然报
+    // `Invalid NAL unit size` 并以非 0 退出 —— 但首帧已经产出。
+    // 判据是「有没有像素」，不是退出码：有 JPEG 就算成功。
+    if out.stdout.is_empty() {
         return None;
     }
     use base64::Engine;
@@ -8424,59 +8560,158 @@ async fn probe_tg_media_inner(
         return Ok(probe_cancelled_result("用户取消探测"));
     }
 
-    let head_tmp = write_probe_temp("head", &head)?;
-    let mut reasons: Vec<String> = Vec::new();
-
-    // BUG-1316：MP4 的 moov 常在文件尾。头部裸字节里只有 ftyp/mdat，ffprobe 解不出
-    // 格式（实测 format=null）。补拉尾部区间兜底：先探头部，失败再探尾部。
-    let tail_tmp = fetch_probe_range(st, req.chat_id, req.message_id, MediaRange::Tail(262144), 262144)
+    // BUG-1319：MP4 的 moov 常在文件尾，且尾部窗口未必刚好落在盒子边界上。
+    // 先按盒子结构定位 moov，再按它自己的长度精确补拉，最后用稀疏文件交给 ffprobe。
+    let tail = fetch_probe_range(st, req.chat_id, req.message_id, MediaRange::Tail(1048576), 1048576)
         .await
         .ok()
-        .filter(|(b, _)| !b.is_empty())
-        .and_then(|(b, _)| write_probe_temp("tail", &b).ok());
+        .filter(|(b, _)| !b.is_empty());
+    let total_for_index = total.unwrap_or(0);
+    let mut moov_tmp: Option<TgProbeTemp> = None;
+    let mut moov_owned: Option<(u64, Vec<u8>)> = None;
+    let mut moov_seen: Option<(u64, u64)> = find_moov_in(&head, 0, total_for_index.max(head.len() as u64));
+    if moov_seen.is_none() {
+        if let Some((tail_bytes, _)) = tail.as_ref() {
+            let tail_base = total_for_index.saturating_sub(tail_bytes.len() as u64);
+            moov_seen = find_moov_in(tail_bytes, tail_base, total_for_index);
+        }
+    }
+    if let Some((moov_off, moov_size)) = moov_seen {
+        // moov 可能不在已取到的窗口里（头部窗口外、尾部窗口前），按需补拉；
+        // 上限 4MB —— 超出说明索引异常，退回裸窗口探测并如实报原因。
+        let in_head = moov_off + moov_size <= head.len() as u64;
+        let in_tail = tail.as_ref().is_some_and(|(b, _)| {
+            let base = total_for_index.saturating_sub(b.len() as u64);
+            moov_off >= base && moov_off + moov_size <= base + b.len() as u64
+        });
+        let moov_bytes: Option<Vec<u8>> = if in_head {
+            Some(head[moov_off as usize..(moov_off + moov_size) as usize].to_vec())
+        } else if in_tail {
+            tail.as_ref().map(|(b, _)| {
+                let base = total_for_index.saturating_sub(b.len() as u64);
+                let s = (moov_off - base) as usize;
+                b[s..s + moov_size as usize].to_vec()
+            })
+        } else if moov_size <= 4 * 1024 * 1024 && total_for_index > 0 {
+            fetch_probe_range(
+                st,
+                req.chat_id,
+                req.message_id,
+                MediaRange::Closed(moov_off, moov_off + moov_size - 1),
+                moov_size,
+            )
+            .await
+            .ok()
+            .map(|(b, _)| b)
+            .filter(|b| b.len() as u64 == moov_size)
+        } else {
+            None
+        };
+        // 内容校验：真 moov 必有 mvhd 头盒；只有签名像 moov 的裸数据一律拒收，
+        // 免得把 ffprobe 指向一个伪造盒子后拿不到格式。
+        if let Some(bytes) = moov_bytes.filter(|b| b.windows(4).any(|w| w == b"mvhd")) {
+            if total_for_index > 0 {
+                moov_tmp =
+                    build_sparse_probe(total_for_index, &[(0, &head), (moov_off, &bytes)]).ok();
+            } else {
+                // 总长未知：退化为 ftyp+moov 顺序拼接，ffprobe 仍能给出编码/分辨率。
+                let mut joined = head.clone();
+                joined.extend_from_slice(&bytes);
+                moov_tmp = write_probe_temp("ftypmoov", &joined).ok();
+            }
+            if total_for_index > 0 {
+                moov_owned = Some((moov_off, bytes));
+            }
+        }
+    }
+    let head_tmp = write_probe_temp("head", &head)?;
+    let mut reasons: Vec<String> = Vec::new();
+    let tail_tmp = tail
+        .as_ref()
+        .and_then(|(b, _)| write_probe_temp("tail", b).ok());
     let format = match resolve_ffprobe_path(&st.store.data_dir()) {
         None => {
             reasons.push("ffprobe 不可用".to_string());
             None
         }
         Some(ffprobe) => {
-            let from_head = ffprobe_format(&ffprobe, &head_tmp.0).await;
-            if from_head.is_some() {
-                from_head
-            } else if let Some(t) = tail_tmp.as_ref() {
-                let from_tail = ffprobe_format(&ffprobe, &t.0).await;
-                if from_tail.is_none() {
-                    reasons.push("头部与尾部区间都无法解析出视频格式".to_string());
-                }
-                from_tail
+            let from_sparse = match moov_tmp.as_ref() {
+                Some(t) => ffprobe_format(&ffprobe, &t.0).await,
+                None => None,
+            };
+            if from_sparse.is_some() {
+                from_sparse
             } else {
-                reasons.push("前段区间无法解析出视频格式，且尾部区间未取到".to_string());
-                None
+                let from_head = ffprobe_format(&ffprobe, &head_tmp.0).await;
+                if from_head.is_some() {
+                    from_head
+                } else if let Some(t) = tail_tmp.as_ref() {
+                    let from_tail = ffprobe_format(&ffprobe, &t.0).await;
+                    if from_tail.is_none() {
+                        reasons.push("按 moov 定位与头部/尾部窗口都解不出视频格式".to_string());
+                    }
+                    from_tail
+                } else {
+                    reasons.push("前段区间无法解析出视频格式，且尾部区间未取到".to_string());
+                    None
+                }
             }
         }
     };
+    drop(moov_tmp);
 
     let ffmpeg = resolve_ffmpeg_executable(st).await.ok();
+    // BUG-1319：有 moov 索引时按关键帧精确取帧。裸字节切片对「moov 在文件尾」的
+    // 常规 TG 上传必然解不出（实测 264MB 文件 5 帧全 unknown），索引取帧才是
+    // 「不入库也能看画质/水印」的可行路径。
+    let video_index = moov_owned
+        .as_ref()
+        .and_then(|(_, b)| crate::mp4index::parse_video_index(b));
     let mut frames: Vec<serde_json::Value> = Vec::with_capacity(offsets.len());
-    // BUG-1316：首帧从头部字节解（带 moov，实测可出 JPEG）；跨时间帧仍需完整字节，
-    // 保持 unknown 并写明原因，绝不把裸字节解不出伪装成「无水印」。
-    let first_frame = if let Some(ff) = ffmpeg.as_ref() {
-        probe_decode_frame(ff, &head_tmp.0).await
-    } else {
-        None
-    };
-    for (idx, pct) in offsets.iter().enumerate() {
-        if idx == 0 {
-            frames.push(match first_frame.as_ref() {
-                Some(data) => json!({
-                    "offsetPct": *pct,
-                    "status": "ok",
-                    "reason": "取自文件头部（含容器关键帧），非精确时间点",
-                    "dataUrl": data,
-                }),
-                None => probe_unknown_frame(*pct, "头部字节未能解出首帧"),
-            });
-            continue;
+    for pct in offsets.iter() {
+        if *cancel.borrow() {
+            return Ok(probe_cancelled_result("用户取消探测"));
+        }
+        if let (Some(idx), Some((moov_off, moov_bytes)), Some(ff), Some(total)) = (
+            video_index.as_ref(),
+            moov_owned.as_ref(),
+            ffmpeg.as_ref(),
+            total.filter(|v| *v > 0),
+        ) {
+            let target_ms = idx.duration_ms().saturating_mul(*pct) / 100;
+            if let Some(kf) = idx.keyframe_at_or_before(target_ms) {
+                let range = MediaRange::Closed(kf.offset, kf.offset + kf.size as u64 - 1);
+                if let Ok((bytes, _)) = fetch_probe_range(
+                    st,
+                    req.chat_id,
+                    req.message_id,
+                    range,
+                    kf.size as u64,
+                )
+                .await
+                {
+                    if bytes.len() == kf.size as usize {
+                        if let Ok(tmp) = build_sparse_probe(
+                            total,
+                            &[(0, &head), (*moov_off, moov_bytes), (kf.offset, &bytes)],
+                        ) {
+                            let secs = format!("{:.3}", kf.time_ms as f64 / 1000.0);
+                            if let Some(data) = probe_decode_frame_at(ff, &tmp.0, &secs).await {
+                                frames.push(json!({
+                                    "offsetPct": *pct,
+                                    "status": "ok",
+                                    "reason": format!(
+                                        "关键帧 {:.1}s（按 moov 索引定位，非整片下载）",
+                                        kf.time_ms as f64 / 1000.0
+                                    ),
+                                    "dataUrl": data,
+                                }));
+                                continue;
+                            }
+                        }
+                    }
+                }
+            }
         }
         if *cancel.borrow() {
             return Ok(probe_cancelled_result("用户取消探测"));
@@ -8610,8 +8845,13 @@ pub async fn probe_tg_media(
         }),
     };
     value["cached"] = json!(false);
-    if let Ok(mut m) = results.lock() {
-        m.insert(key, value.clone());
+    // BUG-1319：失败结果不进缓存。旧实现把「区间拉取超时 / tg_non_media」也按
+    // (chat,msg,budget) 永久缓存，进程内重试永远返回同一条 unknown，用户点第二次
+    // 也修不好；只有真正拿到格式的结果才可复用。
+    if value["status"] == json!("ok") {
+        if let Ok(mut m) = results.lock() {
+            m.insert(key, value.clone());
+        }
     }
     if let Some(inflight) = TG_PROBE_CANCEL.get() {
         if let Ok(mut m) = inflight.lock() {
