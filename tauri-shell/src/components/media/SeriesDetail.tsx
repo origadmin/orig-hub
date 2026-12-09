@@ -5029,6 +5029,17 @@ export function SeriesDetail(props: {
                         onChanged={onChanged}
                         onError={onError}
                       />
+                      {/* PR1–PR3：主版本与备用源同口径的跨剧集改归入口。复用 openMove
+                          同一写路径与同一目标弹窗，只改归属/槽位；放在展开层不增常驻按钮。 */}
+                      <button
+                        type="button"
+                        onClick={() => openMove([cur.itemId])}
+                        className="rounded border border-border-subtle/70 px-1.5 py-0.5 text-[10px] text-muted hover:bg-surface-2 hover:text-fg-mid"
+                        title={t('media.series.moveSlotHint')}
+                        data-testid="episode-source-primary-move"
+                      >
+                        {t('media.episode.moveToSlot')}
+                      </button>
                       {curTgAt && props.onViewInTg ? (
                         <button
                           type="button"
