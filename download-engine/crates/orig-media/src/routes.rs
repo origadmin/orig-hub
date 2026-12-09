@@ -8319,7 +8319,7 @@ async fn fetch_probe_range(
 ) -> Result<(Vec<u8>, Option<u64>), String> {
     use futures::StreamExt;
     let stream = tokio::time::timeout(
-        std::time::Duration::from_secs(25),
+        std::time::Duration::from_secs(40),
         st.client.media(chat_id, message_id, Some(range)),
     )
     .await
@@ -8550,8 +8550,14 @@ async fn probe_tg_media_inner(
         .and_then(|m| m.size)
         .map(|v| v.max(0) as u64)
         .filter(|v| *v > 0);
-    let (head, stream_total) =
-        fetch_probe_range(st, req.chat_id, req.message_id, head_range, budgetBytes).await?;
+    // 冷启动第一次取流可能整段超时（TG 刚连上）。失败重试一次，别把冷启动抖动
+    // 直接报成「TG 区间拉取超时」让用户以为插件坏了。
+    let mut head_try = fetch_probe_range(st, req.chat_id, req.message_id, head_range, budgetBytes).await;
+    if head_try.is_err() {
+        tokio::time::sleep(std::time::Duration::from_millis(600)).await;
+        head_try = fetch_probe_range(st, req.chat_id, req.message_id, head_range, budgetBytes).await;
+    }
+    let (head, stream_total) = head_try?;
     if head.is_empty() {
         return Err("TG 前段区间没有返回字节".to_string());
     }
@@ -8562,7 +8568,7 @@ async fn probe_tg_media_inner(
 
     // BUG-1319：MP4 的 moov 常在文件尾，且尾部窗口未必刚好落在盒子边界上。
     // 先按盒子结构定位 moov，再按它自己的长度精确补拉，最后用稀疏文件交给 ffprobe。
-    let tail = fetch_probe_range(st, req.chat_id, req.message_id, MediaRange::Tail(1048576), 1048576)
+    let mut tail = fetch_probe_range(st, req.chat_id, req.message_id, MediaRange::Tail(1048576), 1048576)
         .await
         .ok()
         .filter(|(b, _)| !b.is_empty());
@@ -8570,11 +8576,28 @@ async fn probe_tg_media_inner(
     let mut moov_tmp: Option<TgProbeTemp> = None;
     let mut moov_owned: Option<(u64, Vec<u8>)> = None;
     let mut moov_seen: Option<(u64, u64)> = find_moov_in(&head, 0, total_for_index.max(head.len() as u64));
-    if moov_seen.is_none() {
+    // 冷启动时 TG 客户端刚连上，尾部区间可能拿到残缺字节（实测刚重启后第一次
+    // 预检会「定位不到 moov」）。定位失败重取一次，别把冷启动抖动报成「格式不可解析」。
+    let mut attempt = 0;
+    while moov_seen.is_none() && attempt < 2 {
+        if attempt > 0 {
+            tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+            tail = fetch_probe_range(
+                st,
+                req.chat_id,
+                req.message_id,
+                MediaRange::Tail(1048576),
+                1048576,
+            )
+            .await
+            .ok()
+            .filter(|(b, _)| !b.is_empty());
+        }
         if let Some((tail_bytes, _)) = tail.as_ref() {
             let tail_base = total_for_index.saturating_sub(tail_bytes.len() as u64);
             moov_seen = find_moov_in(tail_bytes, tail_base, total_for_index);
         }
+        attempt += 1;
     }
     if let Some((moov_off, moov_size)) = moov_seen {
         // moov 可能不在已取到的窗口里（头部窗口外、尾部窗口前），按需补拉；
@@ -8802,6 +8825,15 @@ async fn probe_tg_media_inner(
         "cached": false,
         "cancelled": false,
         "frames": frames,
+        // 诊断字段：不参与判定，只让「为什么没拿到 moov/索引」在响应里可见，
+        // 免得每次都要靠猜。total=None 说明总长未知，moov=None 说明没定位到盒子。
+        "diag": {
+            "total": total,
+            "headLen": head.len() as u64,
+            "tailLen": tail.as_ref().map(|(b, _)| b.len() as u64),
+            "moov": moov_seen,
+            "indexSamples": video_index.as_ref().map(|i| i.samples.len() as u64),
+        },
     }))
 }
 
