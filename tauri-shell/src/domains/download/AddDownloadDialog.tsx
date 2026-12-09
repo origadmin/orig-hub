@@ -51,16 +51,29 @@ export function AddDownloadDialog({ open, onClose }: Props) {
   // （直连 / 使用统一地址 / 独立设置）由引擎 GET /api/config 的 proxy 视图
   // 唯一决定。显示值必须回读引擎，禁止写死「沿用全局」这类假信息。
   const [proxyView, setProxyView] = useState<ProxyView | null>(null)
-  // 内容默认根（用户 2026-10-19 裁定「禁止往C盘写入任何数据,所有内容应该写D盘」
-  // ⇒ Windows 恒 `D:\OrigDown`）：未显式指定保存目录时作占位/回退。
+  // 默认保存目录 = **生效根**（BUG-1320）。
+  //
+  // 旧实现取 `default_download_dir`，那是**名义**平台默认（`C:\Users\…\Downloads`），
+  // 且不随用户配置变化 —— 直接违反 `api/daemon.ts:401-407` 的契约原文
+  // 「它只是名义值，**不得当写点**；实际落点看 manual_download_root /
+  // effective_download_root」。后果：占位恒显示 C 盘、改完默认路径不刷新，
+  // 而真实落盘在 D 盘，显示值与落盘值长期分叉。
+  //
+  // 现在取 `effective_download_root`（回退 `manual_download_root`），并把该值
+  // **实填进值域**（见下方 effect）—— 用户不改就用它，与市面下载工具一致；
+  // 提交时也带上它，不再依赖后端回退链，三者恒等。
   const [defaultDir, setDefaultDir] = useState('')
 
-  // 打开时拉一次内容默认根（daemon 下发，替代写死的 ~/Downloads）。
+  // 打开时拉一次生效根（daemon 下发，替代写死的 ~/Downloads）。
   useEffect(() => {
     if (!open) return
     getConfig()
       .then((c) => {
-        setDefaultDir(c.default_download_dir ?? '')
+        const root = c.effective_download_root || c.manual_download_root || ''
+        setDefaultDir(root)
+        // 默认值进入**值域**：只做 placeholder 等于「默认未选」，
+        // 用户无法确认这一单落到哪，也看不到自己改过的默认是否生效。
+        setOutputPath((prev) => (prev.trim() ? prev : root))
         setProxyView(c.proxy ?? null)
       })
       .catch(() => {
@@ -94,6 +107,22 @@ export function AddDownloadDialog({ open, onClose }: Props) {
     return `${t('proxy.dl.heading')} · ${label}`
   })()
 
+  // BUG-1320：加速源列表的前置条件。
+  //
+  // 旧实现只要 `resolverView.sources.length > 0` 就列出全部加速源，于是出现
+  // 「全局加速关着、下载地址还是空的，却已经列出一排加速源」—— 没有下载对象
+  // 先给加速手段，因果倒置，用户判定违反逻辑与设计。
+  //
+  // 现在两道门控，缺一不列：
+  //   1. 本任务生效状态必须是「开」（跟随全局时看全局开关，强制开时恒真）；
+  //   2. 必须已经填了下载 URL —— 没有对象就没有加速对象。
+  // 被门控时不是静默消失，而是直出一行原因（取不到 ≠ 没有）。
+  const cdnEffectiveOn =
+    accelOverride === 'on' || (accelOverride === 'global' && !!resolverView?.enabled)
+  const hasUrl = url.trim().length > 0
+  const cdnShowSources =
+    cdnEffectiveOn && hasUrl && !!resolverView && resolverView.sources.length > 0
+
   const handleUrlChange = (v: string) => {
     setUrl(v)
     // 自动从 URL 推断文件名
@@ -120,7 +149,7 @@ export function AddDownloadDialog({ open, onClose }: Props) {
       await addDownload({
         url: url.trim(),
         filename: filename.trim() || undefined,
-        output_path: outputPath.trim() || undefined,
+        output_path: outputPath.trim() || defaultDir || undefined,
         max_connections: maxConnections,
         interfaces:
           hasSecondaries || ifaces.primary
@@ -281,29 +310,40 @@ export function AddDownloadDialog({ open, onClose }: Props) {
           </div>
 
           {/*
-            BUG-1213「开关一行」：代理 / 自动分类 / 覆盖三项各占一整块卡片时，
-            4 个设置项把对话框撑成长条，用户第 N 次指出「排版基础认知错误」。
+            BUG-1320：代理是**只读派生值** —— BUG-935 裁定本对话框不提供单次覆盖入口，
+            三档通道由引擎 `GET /api/config` 的 proxy 视图唯一决定。旧实现把它塞进下面的
+            设置操作行、与「自动分类」「覆盖下载」两个真开关并列等权，读作「无选择、无开关、
+            却被强占位」。现在移出操作行，降为一行只读说明：信息不丢，但不再冒充可操作控件。
+          */}
+          <div
+            className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 px-1 text-[11px] leading-relaxed text-muted"
+            data-testid="add-dialog-proxy-source"
+            title={t('download.addDialog.proxyHint')}
+          >
+            <span className="shrink-0 font-medium text-fg-mid">
+              {t('download.addDialog.proxy')}
+            </span>
+            <span
+              className="shrink-0 rounded bg-surface px-2 py-0.5"
+              data-testid="add-dialog-proxy-badge"
+            >
+              {proxyBadge}
+            </span>
+            <span className="text-[10px] text-muted">
+              {t('download.addDialog.proxyReadonly')}
+            </span>
+          </div>
+
+          {/*
+            BUG-1213「开关一行」：设置项各占一整块卡片时把对话框撑成长条。
             这里改为同一行内的等权紧凑项：每项的 label 与控件仍在同一行（读法不变），
-            但四项共用一条边框、窄视口自动折行。CDN 三态 + 源列表无法压进一行，
-            保持独立块。所有 testid 原样保留，既有验收不断。
+            共用一条边框、窄视口自动折行。CDN 三态 + 源列表无法压进一行，保持独立块。
+            所有 testid 原样保留，既有验收不断。
           */}
           <div
             className="flex flex-wrap items-center gap-x-5 gap-y-2 rounded-md border border-border-subtle bg-surface-2/40 p-2.5"
             data-testid="add-dialog-settings-row"
           >
-            {/* BUG-935 互斥模型：显示值来自引擎 proxy 视图，不写死「沿用全局」 */}
-            <div className="flex min-w-0 items-center gap-2" data-testid="add-dialog-proxy-source">
-              <span className="shrink-0 text-xs font-medium text-fg-mid" title={t('download.addDialog.proxyHint')}>
-                {t('download.addDialog.proxy')}
-              </span>
-              <span
-                className="shrink-0 rounded bg-surface px-2 py-0.5 text-[11px] text-muted"
-                data-testid="add-dialog-proxy-badge"
-              >
-                {proxyBadge}
-              </span>
-            </div>
-
             {/* 自动分类（R3） */}
             <div className="flex min-w-0 items-center gap-2">
               <span className="shrink-0 text-xs font-medium text-fg-mid" title={t('download.addDialog.autoClassifyHint')}>
@@ -321,7 +361,9 @@ export function AddDownloadDialog({ open, onClose }: Props) {
             </div>
           </div>
 
-          {/* BUG-992 CDN 加速选择块：常显；无源时禁用 + 直出原因（取不到 ≠ 没有） */}
+          {/* BUG-1320：CDN 加速块。三态按钮是**开启入口**（所以常显），
+              但加速源列表受 `cdnShowSources` 门控 —— 未开启或没有下载地址时
+              不列源，只直出原因。 */}
           <div
             className="rounded-md border border-border-subtle bg-surface-2/40 p-2.5"
             data-testid="add-dialog-cdn-accel"
@@ -365,8 +407,8 @@ export function AddDownloadDialog({ open, onClose }: Props) {
               </div>
             </div>
 
-            {/* 加速源多选（限定候选集） */}
-            {resolverView && resolverView.sources.length > 0 ? (
+            {/* 加速源多选（限定候选集）：只在「已开启 + 已有 URL + 有源」时出现 */}
+            {cdnShowSources ? (
               <div className="mt-2 space-y-1.5">
                 <p className="text-[10px] leading-relaxed text-muted">
                   {t('download.addDialog.cdnSourcesHint')}
@@ -416,6 +458,16 @@ export function AddDownloadDialog({ open, onClose }: Props) {
                   })}
                 </div>
               </div>
+            ) : !cdnEffectiveOn || !hasUrl ? (
+              /* BUG-1320：前置条件不满足 —— 不列源，但必须直出原因，不许静默消失。 */
+              <p
+                className="mt-2 text-[10px] leading-relaxed text-muted"
+                data-testid="add-dialog-cdn-gated"
+              >
+                {!cdnEffectiveOn
+                  ? t('download.addDialog.cdnOffHint')
+                  : t('download.addDialog.cdnNeedUrl')}
+              </p>
             ) : (
               /* 无可用加速源：常显但禁用 + 直出原因（取不到 ≠ 没有） */
               <div
