@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { Button } from '../ui/button'
 import { useTranslation } from '../../i18n'
 import { fmtDuration } from '../../lib/tgmedia'
@@ -108,7 +109,26 @@ export function SkipSegmentEditor(props: {
   const [drag, setDrag] = useState<{ i: number; edge: 'start' | 'end' } | null>(null)
   const [sprite, setSprite] = useState<SkipSpriteMeta | null>(null)
   const [spriteMissing, setSpriteMissing] = useState(false)
+  /** BUG-1318：悬停定位到轨道上的某一帧（索引），用于放大预览与点帧填端点。 */
+  const [hoverIdx, setHoverIdx] = useState<number | null>(null)
+  const [hoverX, setHoverX] = useState(0)
+  const [hoverY, setHoverY] = useState(0)
+  const hoverTimer = useRef<number | null>(null)
   const D = duration && duration > 0 ? duration : null
+
+  useEffect(() => () => {
+    if (hoverTimer.current != null) window.clearTimeout(hoverTimer.current)
+  }, [])
+
+  /** 离开轨道/悬停卡时延迟清除，避免两者之间的空隙把放大卡闪掉。 */
+  const scheduleHoverClear = () => {
+    if (hoverTimer.current != null) window.clearTimeout(hoverTimer.current)
+    hoverTimer.current = window.setTimeout(() => setHoverIdx(null), 120)
+  }
+  const cancelHoverClear = () => {
+    if (hoverTimer.current != null) window.clearTimeout(hoverTimer.current)
+    hoverTimer.current = null
+  }
 
   // 只读：/sprite/meta 404 就显示未生成；本组件绝不调用 /sprite（生成端点）。
   useEffect(() => {
@@ -271,63 +291,12 @@ export function SkipSegmentEditor(props: {
         )
       })}
 
-      {/* BUG-1302 M3：有雪碧图时只读浏览时间轴；点帧只写秒数，绝不在此触发生成。 */}
-      {itemId ? (
-        <div className="flex flex-col gap-1" data-testid="episode-skip-sprite">
-          <p className="text-[10px] text-muted">{t('media.skipSpriteHint')}</p>
-          {sprite ? (
-            <div
-              className="grid gap-px rounded border border-border-subtle bg-surface-2/40 p-1"
-              style={{ gridTemplateColumns: `repeat(${sprite.cols}, minmax(0, 1fr))` }}
-              data-testid="episode-skip-sprite-strip"
-              data-cols={sprite.cols}
-              data-count={sprite.count}
-            >
-              {Array.from({ length: sprite.count }, (_, i) => {
-                const sec = Math.round(i * sprite.interval)
-                const label = fmtTimecode(sec)
-                return (
-                  <div
-                    className="relative min-w-0"
-                    key={i}
-                    data-testid={`episode-skip-sprite-frame-${i}`}
-                    data-seconds={sec}
-                  >
-                    <button
-                      type="button"
-                      className="block w-full"
-                      style={{
-                        ...spriteTileBackground(mediaItemSpriteJpgUrl(itemId), sprite.cols, i),
-                        aspectRatio: `${sprite.tile_w} / ${sprite.tile_h}`,
-                      }}
-                      onClick={() => fillFromFrame('start', i)}
-                      title={`${label} · ${t('media.skipSpriteFillStart')}`}
-                      aria-label={`${label} ${t('media.skipSpriteFillStart')}`}
-                      data-testid={`episode-skip-sprite-start-${i}`}
-                    />
-                    <span className="pointer-events-none absolute left-0 top-0 bg-black/60 px-0.5 text-[9px] tabular-nums text-white">
-                      {label}
-                    </span>
-                    <button
-                      type="button"
-                      className="absolute bottom-0 right-0 bg-black/70 px-0.5 text-[9px] text-white"
-                      onClick={() => fillFromFrame('end', i)}
-                      title={`${label} · ${t('media.skipSpriteFillEnd')}`}
-                      aria-label={`${label} ${t('media.skipSpriteFillEnd')}`}
-                      data-testid={`episode-skip-sprite-end-${i}`}
-                    >
-                      {t('media.skipSpriteFillEnd')}
-                    </button>
-                  </div>
-                )
-              })}
-            </div>
-          ) : spriteMissing ? (
-            <p className="text-[10px] text-muted" data-testid="episode-skip-sprite-missing">
-              {t('media.skipSpriteMissing')}
-            </p>
-          ) : null}
-        </div>
+      {/* BUG-1318 方案 A：格子网格整块移除。雪碧图按 sec/D 铺到下方的
+          episode-skip-track 上，与绿带/手柄共用同一时间轴；悬停放大当前帧。 */}
+      {itemId && !sprite && spriteMissing ? (
+        <p className="text-[10px] text-muted" data-testid="episode-skip-sprite-missing">
+          {t('media.skipSpriteMissing')}
+        </p>
       ) : null}
 
       {D ? (
@@ -337,6 +306,20 @@ export function SkipSegmentEditor(props: {
             className="relative h-11 select-none rounded-md border border-border-subtle bg-surface-2/60"
             data-testid="episode-skip-track"
             data-duration={D}
+            onPointerMove={(ev) => {
+              if (drag) onMove(ev.clientX)
+              if (sprite) {
+                const sec = secFromClientX(ev.clientX)
+                const idx = Math.min(sprite.count - 1, Math.floor(sec / sprite.interval))
+                // fixed 卡必须用视口坐标，不能用相对轨道坐标（否则浮层跑到页面顶部）。
+                setHoverX(ev.clientX)
+                setHoverY(ev.clientY)
+                setHoverIdx(idx)
+              }
+            }}
+            onPointerLeave={() => {
+              if (sprite) scheduleHoverClear()
+            }}
             onPointerDown={(ev) => {
               // 点空白处：把最近的手柄拖到该点（就地定位，无需先精确抓到手柄）。
               const sec = secFromClientX(ev.clientX)
@@ -354,12 +337,36 @@ export function SkipSegmentEditor(props: {
                 onMove(ev.clientX)
               }
             }}
-            onPointerMove={(ev) => {
-              if (drag) onMove(ev.clientX)
-            }}
             onPointerUp={() => setDrag(null)}
             onPointerCancel={() => setDrag(null)}
           >
+            {/* BUG-1318：雪碧帧按 sec/D 铺在轨道上，与绿带/手柄共用同一时间轴。
+                每帧宽度 = 采样间隔/D，位置 = 帧秒数/D；只读背景，不在此触发生成。 */}
+            {sprite && itemId ? (
+              <div
+                className="pointer-events-none absolute inset-x-0 top-0 bottom-0 overflow-hidden rounded"
+                data-testid="episode-skip-track-sprite"
+                aria-hidden="true"
+              >
+                {Array.from({ length: sprite.count }, (_, i) => {
+                  const sec = Math.round(i * sprite.interval)
+                  if (sec > D) return null
+                  return (
+                    <div
+                      key={`frame-${i}`}
+                      className="absolute inset-y-0 border-r border-black/20"
+                      style={{
+                        ...spriteTileBackground(mediaItemSpriteJpgUrl(itemId), sprite.cols, i),
+                        left: `${(sec / D) * 100}%`,
+                        width: `${(sprite.interval / D) * 100}%`,
+                      }}
+                      data-testid={`episode-skip-track-frame-${i}`}
+                      data-seconds={sec}
+                    />
+                  )
+                })}
+              </div>
+            ) : null}
             {/* 暗红底贯穿全轨 = 未标记（播放时跳过）；绿带盖在上面 = 会播放的段落。
                 配色方向与语义一致：绿 = 播，暗红 = 跳。 */}
             <div
@@ -402,6 +409,7 @@ export function SkipSegmentEditor(props: {
                         )}
                         style={{ left: `${p}%` }}
                         data-testid={`episode-skip-handle-${edge}-${i}`}
+                        onPointerEnter={() => cancelHoverClear()}
                         onPointerDown={(ev) => {
                           ev.stopPropagation()
                           setDrag({ i, edge })
@@ -421,6 +429,23 @@ export function SkipSegmentEditor(props: {
                           }
                         }}
                       />
+                    )
+                  })}
+                  {/* BUG-1318：端点读数是手柄的可见标签，点帧后肉眼可确认起/终。 */}
+                  {(['start', 'end'] as const).map((edge) => {
+                    const p = edge === 'start' ? sp : ep
+                    return (
+                      <span
+                        key={`label-${edge}`}
+                        className={cn(
+                          'pointer-events-none absolute bottom-0 -translate-x-1/2 rounded bg-black/65 px-0.5 text-[9px] tabular-nums text-white',
+                          edge === 'start' ? 'left-0' : 'right-0',
+                        )}
+                        style={{ left: `${p}%` }}
+                        data-testid={`episode-skip-endpoint-${edge}-${i}`}
+                      >
+                        {edge === 'start' ? '起' : '终'} {fmtTimecode(edge === 'start' ? s : e)}
+                      </span>
                     )
                   })}
                 </div>
@@ -458,6 +483,56 @@ export function SkipSegmentEditor(props: {
       >
         {t('media.skipSegmentAdd')}
       </Button>
+
+      {/* BUG-1318：悬停放大当前帧，portal 到 body 并按视口双向钳制，
+          避免小窗口（1024×768）下浮层被裁出屏幕。卡上按钮写同一份 segments。 */}
+      {hoverIdx != null && sprite && itemId
+        ? createPortal(
+            <div
+              className="fixed z-[80] w-[200px] rounded-md border border-border-subtle bg-surface p-1.5 shadow-xl"
+              style={{
+                left: `${Math.min(Math.max(hoverX + 12, 8), window.innerWidth - 208)}px`,
+                top: `${Math.min(Math.max(hoverY + 12, 8), window.innerHeight - 168)}px`,
+              }}
+              data-testid="episode-skip-hover-card"
+              onPointerEnter={() => cancelHoverClear()}
+              onPointerLeave={() => scheduleHoverClear()}
+            >
+              <div
+                className="w-full overflow-hidden rounded border border-border-subtle"
+                style={{
+                  ...spriteTileBackground(mediaItemSpriteJpgUrl(itemId), sprite.cols, hoverIdx),
+                  aspectRatio: `${sprite.tile_w} / ${sprite.tile_h}`,
+                }}
+                data-testid="episode-skip-hover-frame"
+              />
+              <div className="mt-1 flex items-center justify-between gap-1">
+                <span className="text-[10px] tabular-nums text-fg-mid">
+                  {fmtTimecode(Math.round(hoverIdx * sprite.interval))}
+                </span>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="h-6 px-1.5 text-[10px]"
+                  onClick={() => fillFromFrame('start', hoverIdx)}
+                  data-testid="episode-skip-hover-start"
+                >
+                  {t('media.skipSpriteFillStart')}
+                </Button>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="h-6 px-1.5 text-[10px]"
+                  onClick={() => fillFromFrame('end', hoverIdx)}
+                  data-testid="episode-skip-hover-end"
+                >
+                  {t('media.skipSpriteFillEnd')}
+                </Button>
+              </div>
+            </div>,
+            document.body,
+          )
+        : null}
     </div>
   )
 }

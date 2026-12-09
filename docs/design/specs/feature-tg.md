@@ -376,7 +376,7 @@ flowchart LR
 | B | 保留网格、自适应列数放大，点帧后画「起/终」角标并同步高亮绿条手柄 | 仍两套坐标系，帧多时网格长 |
 | C | A+B 合流到同一 `segments` 真源，双向高亮 | 改动面最大 |
 
-**未拍板前不改代码**；判据在拍板后按所选方案落（两视口几何断言：帧时间比 = 手柄 left% = 绿带边界 ±2px）。
+**已拍板 A + 悬停放大**（2026-12-09 用户「就按 A 来，悬停放大当前帧」），实现与判据的规格主落 `feature-play-interval-toggle.md §9`（本域只留裁定链接，不复制两份规格）。
 
 ## 讨论节点台账
 
@@ -402,4 +402,4 @@ flowchart LR
 | `M25` | 2026-12-09 00:14 用户「收集规则点击后的默认全选问题,这里之前提过,默认是不选. 因为抽取内容是千分之1~10」 | **推翻 BUG-327 在本域的默认全选**：收集规则命中首屏零勾选，用户主动挑选；全选按钮保留 | 本文件 §9.5/§9.6；`TgFilterPanel.tsx` 首屏 effect；`verify_bug1315_filter_default_unselected.cjs`；git-bug BUG-1315 |
 | `M26` | 2026-12-09 用户 bin 反馈「入库预检出错,水印检测呢? 我记得筛选逻辑之前就定下了吧. : 未知：502 Bad Gateway: orig-tg unreachable at http://127.0.0.1:19787/api/tg/monitor/probe」 | **推翻「一律 unreachable」**：预检单独 120s 客户端、超时与连接失败分型；水印抽帧首帧从头部字节真解、跨时间裸字节如实 unknown，格式探测补尾部 moov 兜底；筛选逻辑（默认不选/chip）不动 | 本文件 §9.7；`orig-daemon/src/state.rs::build_probe_client` / `routes.rs::forward_tg_probe`；`orig-media/src/routes.rs::probe_tg_media_inner`；`verify_bug1316_probe_timeout_and_frames.cjs`；git-bug BUG-1316 `7b94cc3` |
 | `M27` | 2026-12-09 用户 bin 反馈「400 Bad Request [DELETE .../sources/4177?deleteLocal=1]，来源被下后，次来源内容删除失败」 | **推翻裸 bool query**：后端收字符串自行解析 1/0/true/false，非法值 422；BUG-1087 的引用计数与删字节纪律不动 | 本文件 §9.8；`orig-media/src/routes.rs::parse_delete_local/detach_episode_source`；`verify_bug1317_delete_local_query.cjs`；git-bug BUG-1317 `6a0d557` |
-| `M28` | 2026-12-09 用户截图 +「媒体库详情编辑这样不行啊.图片也看不清,点击也无法确认起始/终点. 我的设想是绿条按照比率上面显示雪碧图,就和播放的进度条一样. 你觉得呢?」 | **待拍板，未实现**：截图逐项转文字（598×230、16×10 雪碧格、`0:00`–`15:40` 每 10 秒、每格叠「插入终点」）；A 合一进度条 / B 网格加端点确认 / C 组合三案；未拍板前不改代码 | 本文件 §9.9（待拍板后补）；`SkipSegmentEditor.tsx`；git-bug BUG-1318 `0a8cae0` |
+| `M28` | 2026-12-09 用户截图 +「媒体库详情编辑这样不行啊.图片也看不清,点击也无法确认起始/终点. 我的设想是绿条按照比率上面显示雪碧图,就和播放的进度条一样. 你觉得呢?」；随后裁定「就按 A 来，悬停放大当前帧」 | 采用方案 A：帧按 sec/D 铺到绿条、绿带半透明覆盖、手柄保留、格子网格移除、悬停放大、端点可见。**已实现**（属播放区间域，规格主落在 `feature-play-interval-toggle.md §9`） | `feature-play-interval-toggle.md` §9 / M18；`SkipSegmentEditor.tsx`；`verify_bug1318_sprite_on_track.cjs` / `verify_bug1318_live_geometry.cjs`；git-bug BUG-1318 `0a8cae0` |

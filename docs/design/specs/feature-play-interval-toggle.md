@@ -84,8 +84,17 @@ playIntervalApplied = false ⇒ effectiveSkip = null            （全播，补�
 - 无清单 / jpg 时只显示「未生成雪碧图」，禁止调用会生成的 `/sprite`，禁止在编辑面 spawn ffmpeg。
 - 判据：帧条 DOM 与帧时间一致；无图时生成端点请求数恒 0；反向把帧条改回 `/sprite` 必须 FAIL + exit1。
 
+## §9 BUG-1318：帧铺轨道 + 悬停放大（2026-12-09 用户拍板 A）
+
+- **裁定**：用户原话「就按 A 来，悬停放大当前帧」。取代 §8 的 16 列格子网格（单格约 37×23px，画面看不清；每格叠「插入终点」；点格无可见端点确认）。
+- **唯一时间轴**：`SkipSegmentEditor` 的 `episode-skip-track` 是真源。sprite 帧按 `left = sec/D`、`width = interval/D` 铺在轨道内（`episode-skip-track-sprite` 层）；绿带 `bg-accent/35` 半透明覆盖、手柄与端点标签仍在原处。格子网格（`episode-skip-sprite-strip`）整块移除。
+- **悬停放大**：指针在轨道上移动时按 `sec/interval` 定位帧，`createPortal` 到 `document.body` 显示放大帧 + 时码 + 「填入起点/终点」两按钮（写同一份 `segments`，不新增帧状态）。fixed 卡用**视口坐标**并双向 `Math.min(Math.max(...))` 钳制，保证 1024×768 小窗也贴着指针且不出屏。
+- **端点可见**：手柄旁常驻「起 mm:ss」「终 mm:ss」标签（`episode-skip-endpoint-{edge}-{i}`），点帧后肉眼可确认；保留 `fillFromFrame` 供 BUG-1302 只读语义。
+- **判据**：`verify_bug1318_sprite_on_track.cjs` 静态 7/7 + 反向 6/6；`verify_bug1318_live_geometry.cjs` 真栈 18/18（1200×800 与 1024×768 两视口、帧 left 与 sec/D 误差 ≤2px、portal 到 body、卡贴指针 <160px、点帧写秒数）。截图 `verify_shots/bug1318/`。
+
 ## 讨论节点台账
 
 | 节点 | 原话 / 时机 | 结论 | 落点 |
 |---|---|---|---|
 | `M16` | 2026-12-08 16:28「设置播放区间的时候如果有雪碧图是不是可以浏览了?」 | 只读帧条增强，时间标尺仍为真源；未生成不触发生成 | 本文 §8；`components/media/SkipSegmentEditor.tsx`；`decisions/media-preview-quality-and-background-jobs-2026-12-08.md` |
+| `M18` | 2026-12-09 截图 +「媒体库详情编辑这样不行啊. 图片也看不清,点击也无法确认起始/终点. 我的设想是绿条按照比率上面显示雪碧图,就和播放的进度条一样」；随后拍板「就按 A 来，悬停放大当前帧」 | **推翻 §8 的格子网格**：帧按 sec/D 铺到绿条进度轨，绿带半透明覆盖、手柄保留；悬停放大当前帧且 portal 钳制；点帧写同一份 `segments`，端点标签可见 | 本文 §9；`SkipSegmentEditor.tsx`；`verify_bug1318_sprite_on_track.cjs` / `verify_bug1318_live_geometry.cjs`；git-bug BUG-1318 `0a8cae0` |
