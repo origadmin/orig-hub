@@ -26,6 +26,19 @@ pub const FFMPEG_URL: &str =
     "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl.zip";
 pub const YTDLP_URL: &str =
     "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe";
+/// BUG-1250 / OR1：水印 OCR 运行时 = 官方 tesseract win64 NSIS 安装包。
+/// 官方无 zip 便携版（UB-Mannheim `tessexe-win64.zip` 已 404），因此落位走
+/// `/S /D=<bin>\tesseract` 静默安装到应用私有目录，不写 Program Files / 注册表全局路径。
+pub const TESSERACT_URL: &str =
+    "https://github.com/tesseract-ocr/tesseract/releases/download/5.5.3/tesseract-ocr-w64-setup-5.5.3.20260724.exe";
+/// 语言包走 raw.githubusercontent（实测可达且体积极小），落 `<bin>\tesseract\tessdata`。
+pub const TESSDATA_CHI_SIM_URL: &str =
+    "https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/main/chi_sim.traineddata";
+pub const TESSDATA_ENG_URL: &str =
+    "https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/main/eng.traineddata";
+/// 供应链信任闭环预留位：设置后 NSIS 安装包下载完先校验 sha256，不符直接 error。
+/// 与 `ORIG_FFMPEG_SHA256` / `ORIG_YTDLP_SHA256` 同一形态（rolling latest 无固定 sha）。
+pub const TESSERACT_SHA256_ENV: &str = "ORIG_TESSERACT_SHA256";
 
 /// 安装状态机（模块级单例，无需穿过 AppState）。
 #[derive(Clone)]
@@ -83,6 +96,7 @@ pub async fn start_install(id: &str, proxy: Option<String>) -> serde_json::Value
     let (url, is_zip, targets): (&str, bool, &[&str]) = match id {
         "ffmpeg" => (FFMPEG_URL, true, &["ffmpeg.exe", "ffprobe.exe"]),
         "ytdlp" => (YTDLP_URL, false, &["yt-dlp.exe"]),
+        "tesseract" => (TESSERACT_URL, false, &["tesseract-ocr-w64-setup.exe"]),
         _ => {
             return json!({ "id": id, "status": "error", "error": format!("unknown tool {id}") });
         }
@@ -159,7 +173,24 @@ async fn run_install(
         let mut g = st.lock().unwrap();
         g.status = "extracting".to_string();
     }
-    if is_zip {
+    if id == "tesseract" {
+        // 供应链闸门（OR1 预留位）：钉了 sha 就必须先对账，不接受滚动 latest 悄悄换包。
+        if let Ok(want) = std::env::var(TESSERACT_SHA256_ENV) {
+            if !want.trim().is_empty() {
+                use sha2::{Digest, Sha256};
+                let mut hasher = Sha256::new();
+                hasher.update(&bytes);
+                let got = format!("{:x}", hasher.finalize());
+                if !got.eq_ignore_ascii_case(want.trim()) {
+                    return Err(format!(
+                        "tesseract sha256 mismatch: want {}, got {}",
+                        want.trim(), got
+                    ))
+                }
+            }
+        }
+        install_tesseract(&bin, &bytes, proxy).await?;
+    } else if is_zip {
         let bin2 = bin.clone();
         let targets2: Vec<String> = targets.iter().map(|s| s.to_string()).collect();
         tokio::task::spawn_blocking(move || extract_zip(&bytes, &bin2, &targets2))
@@ -245,8 +276,68 @@ fn extract_zip(
     Ok(())
 }
 
+/// BUG-1250：NSIS 静默安装 tesseract 到应用私有目录 + 下载语言包。
+/// 不写 Program Files；`/D=` 必须是**最后一个参数且不带引号**（NSIS 契约）。
+async fn install_tesseract(
+    bin: &std::path::Path,
+    installer_bytes: &[u8],
+    proxy: Option<&str>,
+) -> Result<(), String> {
+    let setup = bin.join(".tesseract-setup.exe");
+    tokio::fs::write(&setup, installer_bytes)
+        .await
+        .map_err(|e| format!("写 tesseract 安装包失败：{e}"))?;
+    let dest = bin.join("tesseract");
+    tokio::fs::create_dir_all(&dest)
+        .await
+        .map_err(|e| format!("创建 tesseract 目录失败：{e}"))?;
+    let out = orig_core::proc::hidden_tokio_command(&setup)
+        .arg("/S")
+        .arg(format!("/D={}", dest.display()))
+        .output()
+        .await
+        .map_err(|e| format!("tesseract 静默安装失败：{e}"))?;
+    let _ = tokio::fs::remove_file(&setup).await;
+    if !out.status.success() {
+        return Err(format!(
+            "tesseract 静默安装 exit {}：{}",
+            out.status.code().unwrap_or(-1),
+            String::from_utf8_lossy(&out.stderr).chars().take(300).collect::<String>()
+        ))
+    }
+    // 语言包：chi_sim（中文水印）+ eng（英文/数字水印），与插件 `-l chi_sim+eng` 同源。
+    let tessdata = dest.join("tessdata");
+    tokio::fs::create_dir_all(&tessdata)
+        .await
+        .map_err(|e| format!("创建 tessdata 失败：{e}"))?;
+    let client = build_http_client(proxy, Duration::from_secs(INSTALL_MAIN_SEGMENT_TIMEOUT_SECS))?;
+    for (name, url) in [
+        ("chi_sim.traineddata", TESSDATA_CHI_SIM_URL),
+        ("eng.traineddata", TESSDATA_ENG_URL),
+    ] {
+        let resp = client
+            .get(url)
+            .send()
+            .await
+            .map_err(|e| format!("下载 {name} 失败：{e}"))?;
+        if !resp.status().is_success() {
+            return Err(format!("下载 {name} HTTP {}", resp.status()))
+        }
+        let bytes = resp.bytes().await.map_err(|e| format!("读取 {name} 失败：{e}"))?;
+        let path = tessdata.join(name);
+        tokio::fs::write(&path, &bytes)
+            .await
+            .map_err(|e| format!("写入 {} 失败：{e}", path.display()))?;
+    }
+    Ok(())
+}
+
 async fn verify_tool(id: &str, bin: &std::path::Path) -> Result<(), String> {
-    let exe = bin.join(if id == "ytdlp" { "yt-dlp.exe" } else { "ffmpeg.exe" });
+    let exe = if id == "tesseract" {
+        bin.join("tesseract\\tesseract.exe")
+    } else {
+        bin.join(if id == "ytdlp" { "yt-dlp.exe" } else { "ffmpeg.exe" })
+    };
     let arg = if id == "ytdlp" { "--version" } else { "-version" };
     let out = orig_core::proc::hidden_tokio_command(&exe)
         .arg(arg)
@@ -415,6 +506,16 @@ mod tests {
         assert_eq!(std::fs::read(dir.join("ffprobe.exe")).unwrap(), b"FP");
         assert!(!dir.join("README.txt").exists(), "非 bin/<exe> 条目不得落盘");
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// BUG-1250：tesseract id 必须被 installer 接受（不再 unknown tool），
+    /// 且官方发行形态是 NSIS exe（zip 已 404，不能写假 zip 判据）。
+    #[test]
+    fn tesseract_install_source_is_official_nsis_bug1250() {
+        assert!(TESSERACT_URL.ends_with(".exe"), "官方仅 NSIS 安装包");
+        assert!(TESSERACT_URL.contains("tesseract"), "必须来自官方仓库");
+        assert!(TESSDATA_CHI_SIM_URL.contains("chi_sim.traineddata"));
+        assert!(TESSDATA_ENG_URL.contains("eng.traineddata"));
     }
 
     /// 状态机：未知工具 id 直接 error（不进入 downloading，不双启）。

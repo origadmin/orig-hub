@@ -9,6 +9,7 @@ members = [
     "crates/orig-tg",
     "crates/orig-media",
     "crates/orig-ctl",
+    "crates/orig-watermark-detect",
 ]
 
 [workspace.package]

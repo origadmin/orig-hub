@@ -615,5 +615,7 @@ v5 虽复用 `strategy` 这个名字，但全局模式只收 `strategy/globalEna
 | verify_bug1325_redownload.cjs | download（BUG-1325 重新下载：静态核 Action::Redownload、`actions_for(completed)=[Redownload]`、后端 redownload 端点删旧字节+清身份票+重建、core 公开清票函数、前端 API/store/completed 行按钮；反向突变七项必红；常态 15/15） | S2 |
 | verify_bug1327_rename_prompt.cjs | download（BUG-1327 重名处理：静态核 probe-path 端点+路由、复用 add 落点解析与 next_free_path、返回 exists/resolved/suggested、前端 API+弹窗防抖预检+可见改名/覆盖提示；反向突变六项必红；常态 12/12；真栈隔离 daemon 验存在/不存在两分支） | S2 |
 | verify_bug1326_task_file_binding.cjs | download（BUG-1326 任务→文件绑定，**下载任务域，与 BUG-299 媒体库无关**：S1 详情展示 `dest_path`、S2 详情有打开文件或目录、S3 行与详情共用 `useFileActions` 单一实现、S4 走 plugin-shell/plugin-opener、S5 WEB 不按环境隐藏打开动作、S6 无路径给可见原因；静态判据剥行注释避免措辞假红；反向 T1–T6 每项必红；常态 12/12） | S2 |
+| verify_bug1250_ocr_runtime.cjs | engine/plugin（BUG-1250 OCR 运行时：静态核 installer tesseract id + NSIS + tessdata + sha 位、插件 provides/回环 service/裁格/camelCase 响应零 verdict、宿主按 provides 不按 id、随包注册 enabled=true；自测 6/6、反向 4/4、常态 7/7） | S2 |
+| verify_bug1250_live_chain.cjs | engine/plugin（BUG-1250 L4 宿主链 mock OCR：隔离 daemon + 插件按 provides 拾取 → detect 非 503 → 候选 >0 → 人工裁定 → 筛选收敛；**mock 只验宿主链不验识别质量**，真实 tesseract 安装后同判据重跑） | S2 |
 | verify_bug1318_sprite_on_track.cjs | shell/media（BUG-1318 方案 A：静态核帧按 sec/D 铺轨道、网格移除、绿带覆盖、悬停卡 portal 视口钳制、点帧写同源 segments、端点标记；自测 1/1、反向 6/6、常态 7/7） | S2 |
 | verify_bug1318_live_geometry.cjs | shell/media（BUG-1318 真栈几何：series 1541 / item 4191 带 sprite，帧 left 与 sec/D 误差 ≤2px、1200×800 与 1024×768 两视口 portal 卡不出屏且贴指针 <160px、点帧写秒数端点可见；18/18；截图 `verify_shots/bug1318/`） | S2 |

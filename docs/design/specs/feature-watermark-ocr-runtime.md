@@ -5,7 +5,7 @@ module: engine+plugin+installer
 date: 2026-12-09
 decided-by: 用户裁定（2026-12-09「OCR方案需要考虑性能,插件化」「ocr方案之前已经讨论完成了」）+ 本轮技术侦察
 decided-at: 2026-12-09
-landed-in: pending
+landed-in: download-engine/crates/orig-watermark-detect + orig-media/src/installer.rs + scripts/install-watermark-plugin.py（代码层已落地；L4 真栈全链待 OCR 运行时可安装后执行）
 superseded-by: —
 scope: 解决 BUG-1250 唯一剩余死结——watermark-detect 插件运行时缺失导致检测恒 503；不重新设计 OCR 方案，只落地已定路线 A 的运行时形态
 enforced-by: 复用既有 installer 交付形态；宿主只认 provides；插件不写 verdict；零 Node 运行时依赖
@@ -90,6 +90,24 @@ ref: BUG-1250；docs/design/specs/feature-watermark-detect-plugin.md（WM6/WM8/W
 - L3 反向：删 provides / 给响应加 verdict / 插件不裁格直接全图 OCR / installer 回退未知 id，对应判据必红。
 - L4 真栈：安装 tesseract → 插件启用 → 对已生成雪碧图的条目检测 → 候选 >0 → UI 可见 → 人工裁定 → 筛选收敛；
   无插件时 503 code 稳定且界面不显示「无水印」。
+
+### 形态修正（2026-12-09 实测，不改 OR1–OR4 裁定）
+
+规格原文假设 zip 便携包，实测证伪：UB-Mannheim `tessexe-win64.zip` 已 404，官方仅提供 NSIS 安装包
+（GitHub `tesseract-ocr/tesseract` release 5.5.3 的 `tesseract-ocr-w64-setup-*.exe`，26MB）。
+因此 installer 的 `tesseract` id 走 `install_tesseract()`：`/S /D=<bin>\tesseract` **静默安装到应用私有目录**，
+不写 Program Files / 全局 PATH；语言包 `chi_sim/eng` 从 raw.githubusercontent 单独下载到 `tessdata/`。
+`ORIG_TESSERACT_SHA256` 预留供应链闸门；自检仍为功能性（`tesseract.exe --version` 退出 0）。
+
+插件本体 `orig-watermark-detect` 是 workspace 内独立 crate（axum service，零 Node）：
+裁格按 `cols` 为两轴分母（BUG-1301），只处理 `frameIndices` 指定格，逐格调 tesseract CLI `--psm 11 tsv`，
+解析 level=5 词行并按格原点平移 bbox；DTO 必须 camelCase（宿主 `WatermarkDetectRequest` 同名），
+响应零 verdict。`scripts/install-watermark-plugin.py` 把清单 + exe + `plugins.toml`(enabled=true) 落数据根，
+daemon `restore_registry_plugins()` 按 provides 现读自动拉起。
+
+判据：`verify_bug1250_ocr_runtime.cjs` 静态 7/7 + 自测 6/6 + 反向 4/4；
+`verify_bug1250_live_chain.cjs` 用 mock OCR CLI 验证宿主链（检测→候选→裁定→筛选），
+**不冒充识别质量**；真实 tesseract 安装后按同一契约重跑即可。
 
 ## 7. 防止「做了一半又死」的完成定义
 

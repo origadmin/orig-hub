@@ -1234,4 +1234,33 @@ base_url = \"http://10.0.0.5:19801\"
         );
         assert!(bad.is_err(), "非法 proxy_support 必须解析失败");
     }
+
+    /// BUG-1250：随包注册脚本产出的 [[plugins]] + [plugins.service] 必须能被
+    /// 宿主真实注册表读出 provides / enabled / base_url，否则插件永远不被拾取。
+    #[test]
+    fn watermark_plugin_registry_entry_is_readable_bug1250() {
+        let dir = std::env::temp_dir().join(format!("orig-hub-reg-1250-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("plugins.toml"),
+            "[[plugins]]\nid = \"watermark-detect\"\nlabel = \"WM\"\nversion = \"1\"\n\
+             kind = \"service\"\nprovides = [\"watermark-detect\"]\n\
+             entry = \"orig-watermark-detect.exe\"\nenabled = true\ninstalled_at = 0\n\
+             [plugins.service]\nbase_url = \"http://127.0.0.1:19831\"\ntimeout_ms = 120000\n",
+        )
+        .unwrap();
+        let reg = PluginRegistry::open(&dir);
+        let entry = reg
+            .entries()
+            .iter()
+            .find(|e| e.manifest.provides.iter().any(|p| p == "watermark-detect"))
+            .expect("watermark-detect must be picked by provides");
+        assert!(entry.enabled, "随包注册必须 enabled=true");
+        assert_eq!(entry.manifest.kind, "service");
+        let svc = entry.manifest.service.as_ref().expect("[plugins.service] must parse");
+        assert_eq!(svc.base_url, "http://127.0.0.1:19831");
+        assert_eq!(svc.timeout_ms, 120000);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
