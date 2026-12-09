@@ -47,6 +47,7 @@ export function DownloadItem({
   const resume = useStore((s) => s.resume)
   const cancel = useStore((s) => s.cancel)
   const retry = useStore((s) => s.retry)
+  const redownload = useStore((s) => s.redownload)
   const remove = useStore((s) => s.remove)
   const setError = useStore((s) => s.setError)
   const [sheetOpen, setSheetOpen] = useState(false)
@@ -133,6 +134,11 @@ export function DownloadItem({
   // BUG-322：停住的行（错误 / 已取消 / 已中断）的重试入口，title 明说「整任务重跑」。
   if (can('retry')) {
     actions.push({ key: 'retry', label: t('download.item.retry'), title: t('download.item.retryTitle'), testId: 'download-retry', onClick: () => retry(item.id) })
+  }
+  // BUG-1325：重新下载 —— 后端 actions 契约对 completed 下发 redownload；
+  // 作废旧字节从头重下，供损坏文件（如 WinRust.exe）恢复。按 actions 渲染，不按 status 推。
+  if (can('redownload')) {
+    actions.push({ key: 'redownload', label: t('download.item.redownload'), title: t('download.item.redownloadTitle'), testId: 'download-redownload', onClick: () => redownload(item.id) })
   }
   if (item.status === 'completed') {
     if (isTauri() && item.dest_path) {

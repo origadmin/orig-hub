@@ -330,6 +330,89 @@ async fn retry_one(
         .into_response()
 }
 
+/// BUG-1325：`POST /api/downloads/:id/redownload` — 重新下载。
+///
+/// 与 retry_one 正交：retry 复活同一任务并靠长度/身份票续传；redownload 明确
+/// **作废旧字节与身份票**，同 URL 从头重下，供损坏文件（如 WinRust.exe）恢复。
+/// 只作用于记录（无活体句柄）；活体行拒绝，避免与在途 IO 竞争同一个 output。
+async fn redownload_one(
+    State(st): State<Arc<AppState>>,
+    Path(id): Path<String>,
+) -> impl IntoResponse {
+    if st.tasks.lock().await.contains_key(&id) {
+        return (
+            StatusCode::CONFLICT,
+            axum::Json(serde_json::json!({"error": "task is live; cancel first", "id": id})),
+        )
+            .into_response();
+    }
+    let rec = match &st.task_store {
+        Some(store) => store.get(&id).await,
+        None => None,
+    };
+    let rec = match rec {
+        Some(r) => r,
+        None => {
+            return (
+                StatusCode::NOT_FOUND,
+                axum::Json(serde_json::json!({"error": "no such record", "id": id})),
+            )
+                .into_response()
+        }
+    };
+    // 终态行可重下；downloading/queued/paused/resolving 无活体句柄属异常态，
+    // 不在这儿偷偷复活（那些各有自己的语义），只接受明确的终态。
+    if !matches!(
+        rec.status.as_str(),
+        crate::task_store::ST_COMPLETED
+            | crate::task_store::ST_INTERRUPTED
+            | crate::task_store::ST_ERROR
+            | crate::task_store::ST_CANCELLED
+    ) {
+        return (
+            StatusCode::CONFLICT,
+            axum::Json(serde_json::json!({"error": "not redownloadable", "status": rec.status})),
+        )
+            .into_response();
+    }
+    let output = std::path::PathBuf::from(&rec.output);
+    // 显式作废：删落盘旧字节 + 清续传身份票（路径规则只在 core 的
+    // resume_ticket_path 一处）。清票与删文件失败都不静默吞 —— 旧字节还在
+    // 却假装从头下，会重现 BUG-1323 的污染。
+    if output.exists() {
+        if let Err(e) = tokio::fs::remove_file(&output).await {
+            return (
+                StatusCode::BAD_GATEWAY,
+                axum::Json(serde_json::json!({"error": "remove old file failed", "detail": e.to_string()})),
+            )
+                .into_response();
+        }
+    }
+    orig_core::engine::clear_resume_ticket(&output).await;
+    // 字节归零后重建任务：进度从 0 起，total 由 probe 重新探测；probe 失败
+    // 时 requeue 内部回退 rec.total（此时已被清零）——  conservative 但诚实。
+    let mut clean = rec.clone();
+    clean.downloaded = 0;
+    clean.total = 0;
+    clean.error = None;
+    clean.content_hash = None;
+    if let Some(store) = &st.task_store {
+        store.upsert(&clean).await;
+    }
+    if let Err(e) = requeue(&st, &clean, crate::task_store::ST_DOWNLOADING, true).await {
+        return (
+            StatusCode::BAD_GATEWAY,
+            axum::Json(serde_json::json!({"error": "redownload failed", "detail": e})),
+        )
+            .into_response();
+    }
+    (
+        StatusCode::OK,
+        axum::Json(serde_json::json!({"status": "redownloading", "id": id, "resume": false})),
+    )
+        .into_response()
+}
+
 /// `POST /api/downloads` 与启动恢复共用这一段：两条入队路径的终态处理只能是
 /// 同一份，否则「新建的任务记了、恢复的任务没记」又会变成一类分叉。
 fn spawn_task(st: &Arc<AppState>, id: String, task: Arc<Task>) {
@@ -4356,6 +4439,8 @@ pub fn router(state: Arc<AppState>) -> axum::Router {
         // BUG-322：重试与 pause/resume/cancel 操作对象不同（记录 vs 活体句柄），
         // 故独立成动词端点，不塞进 body `action`。
         .route("/api/downloads/:id/retry", axum::routing::post(retry_one))
+        // BUG-1325：重新下载 —— 作废旧字节与身份票、同 URL 从头重下（与 retry 正交）。
+        .route("/api/downloads/:id/redownload", axum::routing::post(redownload_one))
         .route("/api/events", get(events))
         .route("/api/activity", get(activity))
         // BUG-299 M2-T00a：受管下载根成品事实（文件域「全部文件」的 downloads 一侧）。

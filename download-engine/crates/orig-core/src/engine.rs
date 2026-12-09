@@ -274,7 +274,7 @@ struct ResumeTicket {
     total: u64,
 }
 
-fn resume_ticket_path(output: &PathBuf) -> PathBuf {
+fn resume_ticket_path(output: &std::path::Path) -> PathBuf {
     let mut os = output.as_os_str().to_os_string();
     os.push(".orighub-resume");
     PathBuf::from(os)
@@ -301,6 +301,15 @@ async fn read_resume_ticket(output: &PathBuf) -> Option<ResumeTicket> {
 
 async fn write_resume_ticket(output: &PathBuf, t: &ResumeTicket) {
     let _ = tokio::fs::write(resume_ticket_path(output), encode_ticket(t)).await;
+}
+
+/// BUG-1325：清除输出文件的续传身份票。
+///
+/// 重新下载必须显式作废旧身份，否则引擎会用 `<output>.orighub-resume` 把损坏文件
+/// 的旧字节当成可续传进度。路径规则只在 `resume_ticket_path` 一处，外部不重复拼串。
+/// 票不存在时静默成功（幂等）。
+pub async fn clear_resume_ticket(output: &std::path::Path) {
+    let _ = tokio::fs::remove_file(resume_ticket_path(output)).await;
 }
 
 /// 一次下载任务：块映射 + 源集合 + 输出文件 + 控制句柄。

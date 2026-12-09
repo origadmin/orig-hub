@@ -163,6 +163,9 @@ pub enum Action {
     Cancel,
     /// 任务级重试：TG 侧唯一可达的「继续」（无真续传，只能整任务重跑）。
     Retry,
+    /// BUG-1325：重新下载 —— 作废旧字节与身份票，同 URL 从头重下。
+    /// 与 Retry 正交：Retry 复活同一任务并续传，Redownload 明确丢弃旧字节。
+    Redownload,
 }
 
 /// 写操作的归属侧（控制分流：聚合视图只给读）。
@@ -853,6 +856,7 @@ pub fn action_word(a: Action) -> &'static str {
         Action::Resume => "resume",
         Action::Cancel => "cancel",
         Action::Retry => "retry",
+        Action::Redownload => "redownload",
     }
 }
 
@@ -875,6 +879,10 @@ pub fn actions_for(kind: TaskKind, status: &str) -> Vec<Action> {
             // （记录保留、仍可 retry），见 `routes.rs::action` 的无句柄分支。
             "interrupted" | "error" => vec![Action::Retry, Action::Cancel],
             "cancelled" => vec![Action::Retry],
+            // BUG-1325：已完成文件仍可「重新下载」—— 损坏文件（如 WinRust.exe）需要
+            // 作废旧字节从头重下。Retry 不覆盖 completed（见上注释），Redownload 才是
+            // 终态行唯一合法的「再下一次」出口；不按 status 推、由 actions 契约下发。
+            "completed" => vec![Action::Redownload],
             _ => vec![],
         },
         TaskKind::Cache => match status {
@@ -1072,8 +1080,8 @@ mod tests {
             "cancelled",
             "interrupted",
         ];
-        for a in [Action::Pause, Action::Resume, Action::Cancel, Action::Retry] {
-            // 枚举仅四个动词，无删除类变体（编译期即成立，这里再断言序列化词表）。
+        for a in [Action::Pause, Action::Resume, Action::Cancel, Action::Retry, Action::Redownload] {
+            // 动词无删除类变体（编译期即成立，这里再断言序列化词表）。
             let json = serde_json::to_string(&a).unwrap_or_default();
             assert!(
                 !json.contains("delete") && !json.contains("remove") && !json.contains("purge"),
@@ -1099,7 +1107,10 @@ mod tests {
             actions_for(TaskKind::Download, "paused"),
             vec![Action::Resume, Action::Cancel]
         );
-        assert!(actions_for(TaskKind::Download, "completed").is_empty());
+        assert_eq!(
+            actions_for(TaskKind::Download, "completed"),
+            vec![Action::Redownload]
+        );
         // BUG-976：停住态 = 重试 + 取消（取消推到 cancelled，记录保留）。
         assert_eq!(
             actions_for(TaskKind::Cache, "failed"),
@@ -1139,10 +1150,12 @@ mod tests {
             vec![Action::Retry],
             "cancelled 只能重试（取消对终态无可观察变化）"
         );
-        // 已完成不重试：落盘路径不重命名，重试已完成的文件只会覆盖它自己。
-        assert!(
-            actions_for(TaskKind::Download, "completed").is_empty(),
-            "completed 不该有动作（重试它是噪音）"
+        // BUG-1325：已完成不重试（重试会覆盖自己），但可「重新下载」——
+        // 作废旧字节从头重下，供损坏文件恢复。
+        assert_eq!(
+            actions_for(TaskKind::Download, "completed"),
+            vec![Action::Redownload],
+            "completed 只给 redownload，不给 retry"
         );
     }
 

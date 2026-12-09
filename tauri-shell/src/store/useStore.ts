@@ -24,6 +24,7 @@ import {
   notifyMediaChanged,
   removeDownload as apiRemoveDownload,
   restartPlugin,
+  redownloadDownload as apiRedownloadDownload,
   retryDownload as apiRetryDownload,
   setDaemonPort,
   setPluginEnabled,
@@ -517,6 +518,8 @@ interface DownloadState {
   cancel: (id: string) => Promise<void>
   /** 重试一条停住的行。端点独立于 pause/resume/cancel（它作用于记录，不是活体）。 */
   retry: (id: string) => Promise<void>
+  /** BUG-1325：重新下载 —— 作废旧字节从头重下，与 retry 正交。 */
+  redownload: (id: string) => Promise<void>
   remove: (id: string) => Promise<void>
   pauseAll: () => Promise<void>
   resumeAll: () => Promise<void>
@@ -866,6 +869,15 @@ export const useStore = create<DownloadState>((set, get) => ({
     // 观感就是「重试无效」。失败原因原样上报，不猜、不吞。
     try {
       await apiRetryDownload(id)
+      await get().refresh()
+    } catch (e) {
+      get().setError(t('download.retryFailed', { reason: e instanceof Error ? e.message : String(e) }))
+    }
+  },
+  redownload: async (id) => {
+    // 与 retry 同样把失败上报到可见层；从头重下失败不能静默。
+    try {
+      await apiRedownloadDownload(id)
       await get().refresh()
     } catch (e) {
       get().setError(t('download.retryFailed', { reason: e instanceof Error ? e.message : String(e) }))

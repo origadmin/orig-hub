@@ -312,6 +312,8 @@
   "download.item.resume": "恢复",
   "download.item.retry": "重试",
   "download.item.retryTitle": "重试：从 0 重新下载（引擎不支持断点续传）",
+  "download.item.redownload": "重新下载",
+  "download.item.redownloadTitle": "重新下载：作废旧字节，从头重新下载该文件",
   "download.item.revealTitle": "在资源管理器中显示文件",
   "download.item.status.cancelled": "已取消",
   "download.item.status.completed": "已完成",

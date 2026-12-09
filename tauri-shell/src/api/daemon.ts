@@ -299,6 +299,20 @@ export function retryDownload(
   })
 }
 
+/**
+ * BUG-1325：POST /api/downloads/:id/redownload — 重新下载。
+ *
+ * 与 retry 正交：retry 复活同一任务、靠长度/身份票续传；redownload 作废旧字节与
+ * 身份票、同 URL 从头重下（供损坏文件恢复）。响应 `resume:false` 明确「从头」。
+ */
+export function redownloadDownload(
+  id: string,
+): Promise<{ status: string; id: string; resume: boolean }> {
+  return request(`/api/downloads/${pathSegment(id)}/redownload`, {
+    method: 'POST',
+  })
+}
+
 /** DELETE /api/downloads/:id — 删除任务（含磁盘文件？由 daemon 决定） */
 export function removeDownload(id: string): Promise<void> {
   return request(`/api/downloads/${pathSegment(id)}`, {

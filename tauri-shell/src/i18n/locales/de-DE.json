@@ -306,6 +306,8 @@
   "download.item.resume": "Resume",
   "download.item.retry": "Retry",
   "download.item.retryTitle": "Retry: download again from 0 (the engine cannot resume)",
+  "download.item.redownload": "Erneut herunterladen",
+  "download.item.redownloadTitle": "Erneut herunterladen: alte Bytes verwerfen und von vorne beginnen",
   "download.item.revealTitle": "Reveal the file in Explorer",
   "download.item.status.cancelled": "Cancelled",
   "download.item.status.completed": "Completed",

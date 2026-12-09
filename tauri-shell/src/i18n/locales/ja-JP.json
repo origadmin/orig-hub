@@ -306,6 +306,8 @@
   "download.item.resume": "Resume",
   "download.item.retry": "Retry",
   "download.item.retryTitle": "Retry: download again from 0 (the engine cannot resume)",
+  "download.item.redownload": "再ダウンロード",
+  "download.item.redownloadTitle": "再ダウンロード：古いバイトを破棄して最初からやり直す",
   "download.item.revealTitle": "Reveal the file in Explorer",
   "download.item.status.cancelled": "Cancelled",
   "download.item.status.completed": "Completed",
