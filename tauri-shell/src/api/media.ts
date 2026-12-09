@@ -739,6 +739,17 @@ export interface ItemFormat {
  */
 const itemFormatCache = new Map<number, ItemFormat>()
 
+/**
+ * FP6：`available:false` / 网络失败 / 超时取消只表示「这次没取到格式」，不是不可直投。
+ * 单独记一份失败态，给播放页在探测结束后 fail-open 到 /raw；成功探测会清掉它。
+ * 失败不进 `itemFormatCache`，下一次打开仍会重试，不把一次失败永久化。
+ */
+const itemFormatProbeFailed = new Set<number>()
+
+export function hasItemFormatProbeFailed(itemId: number | null | undefined): boolean {
+  return itemId != null && itemFormatProbeFailed.has(itemId)
+}
+
 /** BUG-1048：同步读取已知格式；`undefined` = 尚未探测，调用方按默认可直投处理。 */
 export function peekItemFormat(itemId: number | null | undefined): ItemFormat | undefined {
   return itemId == null ? undefined : itemFormatCache.get(itemId)
@@ -758,12 +769,23 @@ export function peekItemFormat(itemId: number | null | undefined): ItemFormat | 
 export async function fetchItemFormat(itemId: number, signal?: AbortSignal): Promise<ItemFormat> {
   const cached = itemFormatCache.get(itemId)
   if (cached) return cached
-  const f = await request<ItemFormat>(
-    `/api/media/items/${itemId}/format`,
-    signal ? { signal } : undefined,
-  )
-  if (f.available) itemFormatCache.set(itemId, f)
-  return f
+  try {
+    const f = await request<ItemFormat>(
+      `/api/media/items/${itemId}/format`,
+      signal ? { signal } : undefined,
+    )
+    if (f.available) {
+      itemFormatProbeFailed.delete(itemId)
+      itemFormatCache.set(itemId, f)
+    } else {
+      itemFormatProbeFailed.add(itemId)
+    }
+    return f
+  } catch (e) {
+    // 超时 abort / 网络失败同样是「探测已结束但没结论」，不能留在永久 pending。
+    itemFormatProbeFailed.add(itemId)
+    throw e
+  }
 }
 
 /**

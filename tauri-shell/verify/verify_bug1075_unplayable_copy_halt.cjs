@@ -87,7 +87,8 @@ function staticChecks(vpSrc, zhSrc, enSrc) {
   )
   check(
     'S6 /stream 由 probe 副本结论门控（无副本不发媒体请求）',
-    /const copyGateActive = playableCopyAvailable !== undefined/.test(s) &&
+    // 在线流豁免（!onlineStream）不改变「probe 副本结论门控」语义，只是不再对纯在线流设门。
+    /const copyGateActive = (?:!onlineStream && )?playableCopyAvailable !== undefined/.test(s) &&
       /const copyUnavailable = copyGateActive && nativePlayable === false && playableCopyAvailable === false/.test(s) &&
       /const initialSource = copyUnavailable \|\| copyPending \? '' :/.test(s),
   )

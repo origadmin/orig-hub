@@ -10478,6 +10478,15 @@ fn resolve_tool_path(
     explicit_env: &str,
     tg_data_dir: &std::path::Path,
 ) -> Option<PathBuf> {
+    resolve_tool_path_with_source(exe, explicit_env, tg_data_dir).map(|(p, _)| p)
+}
+
+/// 与 [`resolve_tool_path`] 同一条六候选链，但保留命中来源（BUG-1250 诊断）。
+fn resolve_tool_path_with_source(
+    exe: &str,
+    explicit_env: &str,
+    tg_data_dir: &std::path::Path,
+) -> Option<(PathBuf, ToolSource)> {
     let explicit = std::env::var(explicit_env).ok();
     let exe_dir = std::env::current_exe()
         .ok()
@@ -10492,7 +10501,7 @@ fn resolve_tool_path(
         std::env::var("USERPROFILE").ok().as_deref(),
     );
     let path_var = std::env::var("PATH").ok();
-    resolve_tool_from(
+    resolve_tool_from_with_source(
         exe,
         explicit.as_deref(),
         exe_dir.as_deref(),
@@ -10504,7 +10513,14 @@ fn resolve_tool_path(
 
 /// ffprobe 解析（BUG-573）：与 ffmpeg 同一条六候选链、同一个安装位。
 fn resolve_ffprobe_path(tg_data_dir: &std::path::Path) -> Option<PathBuf> {
-    resolve_tool_path(FFPROBE_EXE, "ORIG_FFPROBE_PATH", tg_data_dir)
+    resolve_ffprobe_path_with_source(tg_data_dir).map(|(p, _)| p)
+}
+
+/// 同 [`resolve_ffprobe_path`]，但保留 ToolSource 供 format 失败诊断。
+fn resolve_ffprobe_path_with_source(
+    tg_data_dir: &std::path::Path,
+) -> Option<(PathBuf, ToolSource)> {
+    resolve_tool_path_with_source(FFPROBE_EXE, "ORIG_FFPROBE_PATH", tg_data_dir)
 }
 
 /// 应用 bin 目录推导（BUG-572）：`LOCALAPPDATA` 优先；缺失时按
@@ -10746,7 +10762,7 @@ fn bit_depth_from(pix_fmt: &str, profile: &str, bits_per_raw: Option<i64>) -> i6
 
 /// BUG-573：跑一次 ffprobe（10s 超时），成功返回格式摘要 JSON。
 pub async fn ffprobe_format(ffprobe: &std::path::Path, file: &std::path::Path) -> Option<serde_json::Value> {
-    let out = tokio::time::timeout(
+    let out = match tokio::time::timeout(
         std::time::Duration::from_secs(10),
         orig_core::proc::hidden_tokio_command(ffprobe)
             .args(["-v", "quiet", "-print_format", "json", "-show_format", "-show_streams"])
@@ -10754,22 +10770,57 @@ pub async fn ffprobe_format(ffprobe: &std::path::Path, file: &std::path::Path) -
             .output(),
     )
     .await
-    .ok()?
-    .ok()?;
+    {
+        Ok(Ok(out)) => out,
+        Ok(Err(e)) => {
+            tracing::warn!(
+                target: "orig_media::format",
+                "ffprobe spawn failed file={} ffprobe={} error={}",
+                file.display(),
+                ffprobe.display(),
+                e
+            );
+            return None;
+        }
+        Err(_) => {
+            tracing::warn!(
+                target: "orig_media::format",
+                "ffprobe timeout file={} ffprobe={}",
+                file.display(),
+                ffprobe.display()
+            );
+            return None;
+        }
+    };
     if !out.status.success() || out.stdout.is_empty() {
         tracing::warn!(
-            target: "orig_tg::probe",
-            "ffprobe failed file={} status={:?} stderr={}",
+            target: "orig_media::format",
+            "ffprobe failed file={} ffprobe={} status={:?} stdout_bytes={} stderr={}",
             file.display(),
+            ffprobe.display(),
             out.status.code(),
+            out.stdout.len(),
             String::from_utf8_lossy(&out.stderr).chars().take(300).collect::<String>()
         );
         return None;
     }
-    let probe: serde_json::Value = serde_json::from_slice(&out.stdout).ok()?;
+    let probe: serde_json::Value = match serde_json::from_slice(&out.stdout) {
+        Ok(v) => v,
+        Err(e) => {
+            tracing::warn!(
+                target: "orig_media::format",
+                "ffprobe json parse failed file={} ffprobe={} stdout_bytes={} error={}",
+                file.display(),
+                ffprobe.display(),
+                out.stdout.len(),
+                e
+            );
+            return None;
+        }
+    };
     let got = extract_format(&probe);
     if got.is_none() {
-        tracing::warn!(target: "orig_tg::probe", "ffprobe produced no format for {}", file.display());
+        tracing::warn!(target: "orig_media::format", "ffprobe produced no format for {}", file.display());
     }
     got
 }
@@ -10828,11 +10879,18 @@ pub async fn media_item_format(
     if tokio::fs::metadata(&src).await.is_err() {
         return Ok(Json(unavailable("source file missing")).into_response());
     }
-    let Some(ffprobe) = resolve_ffprobe_path(&st.store.data_dir()) else {
+    let Some((ffprobe, ffprobe_source)) = resolve_ffprobe_path_with_source(&st.store.data_dir()) else {
         return Ok(Json(unavailable("ffprobe not available")).into_response());
     };
     match ffprobe_format(&ffprobe, &src).await {
         Some(fmt) => {
+            tracing::info!(
+                target: "orig_media::format",
+                "format probe ok item={} ffprobe={} source={}",
+                id,
+                ffprobe.display(),
+                ffprobe_source.as_str()
+            );
             let body = fmt.to_string();
             // BUG-1047：先派生可播性布尔（同一份 format 摘要），再落库 + 下发。
             let direct_playable = crate::media::derive_direct_playable(Some(&body));
@@ -10857,7 +10915,17 @@ pub async fn media_item_format(
                 "directPlayable": direct_playable,
             })).into_response())
         }
-        None => Ok(Json(unavailable("probe failed")).into_response()),
+        None => {
+            tracing::warn!(
+                target: "orig_media::format",
+                "format probe failed item={} file={} ffprobe={} source={}",
+                id,
+                src.display(),
+                ffprobe.display(),
+                ffprobe_source.as_str()
+            );
+            Ok(Json(unavailable("probe failed")).into_response())
+        }
     }
 }
 

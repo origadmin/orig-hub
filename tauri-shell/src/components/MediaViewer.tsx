@@ -17,7 +17,7 @@ import { EpisodePlayStateChip, playStateHint } from './media/episodePlayState'
 import { repairEpisode } from '../lib/episodeRepair'
 import { createTranscodeJob, DEFAULT_TRANSCODE_PARAMS } from '../api/transcode'
 import { useStore } from '../store/useStore'
-import { computePlayedSegments, episodeSkipSegments, fetchItemFormat, isBrowserNativePlayable, mediaItemSpriteUrl, mediaItemStreamUrl, peekItemFormat, probeMediaStream } from '../api/media'
+import { computePlayedSegments, episodeSkipSegments, fetchItemFormat, hasItemFormatProbeFailed, isBrowserNativePlayable, mediaItemSpriteUrl, mediaItemStreamUrl, peekItemFormat, probeMediaStream } from '../api/media'
 import type { MediaEpisode } from '../api/media'
 import { getCacheTasksForItems } from '../api/tg'
 import { useSeriesDetail } from '../hooks/useSeriesDetail'
@@ -512,13 +512,17 @@ export function MediaViewer(props: {
     }
   }, [fmtId])
   /**
-   * BUG-1075：格式未回时必须保持 unknown，不能让 `isBrowserNativePlayable(undefined)`
-   * 的默认值 `true` 先把 `/raw` 发出去。播放器在媒体库条目上会等格式 + 副本 probe
-   * 两个结论齐了再起源，避免「先直投、后判死」的假启动。
+   * BUG-1075：探测**在途**必须保持 unknown，不让 `isBrowserNativePlayable(undefined)`
+   * 的默认值先把 `/raw` 抢跑出去。FP4 补另一侧：探测已结束但失败/超时 = 取不到信息，
+   * 不是不可直投，此时按未知可直投放行 `/raw`，避免 `formatPending` 永久空源等待。
    */
   const nativePlayable = useMemo(
-    () => (fmt === undefined ? undefined : isBrowserNativePlayable(fmt)),
-    [fmt],
+    () => (fmt !== undefined
+      ? isBrowserNativePlayable(fmt)
+      : hasItemFormatProbeFailed(fmtId)
+        ? true
+        : undefined),
+    [fmt, fmtId, formatProbeEpoch],
   )
 
   /**

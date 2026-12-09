@@ -30,7 +30,13 @@ function checks(src) {
     C2: viewer.includes('const fmt = fmtId != null ? peekItemFormat(fmtId) : void 0')
       || viewer.includes('const fmt = fmtId != null ? peekItemFormat(fmtId) : undefined'),
     C3: /return\s+targetNative\s*\?\s*preloadTarget\.src\s*:\s*\(preloadTarget\.streamSrc\s*\?\?\s*preloadTarget\.src\)/.test(viewer),
-    C4: player.includes('const desiredSlotSrc = streamFirst && compatSrc ? compatSrc : src'),
+    // 切段选源不得受 format 探测门控；允许前置 copy 门（BUG-1075），但选源核心保持 streamFirst。
+    C4: (() => {
+      const line = player.split('\n').find((l) => l.includes('const desiredSlotSrc ='))
+      return Boolean(line)
+        && /streamFirst\s*&&\s*compatSrc\s*\?\s*compatSrc\s*:\s*src/.test(line)
+        && !/formatPending|nativePlayable/.test(line)
+    })(),
     C5: /const spinnerActive = isBuffering \|\| \(Boolean\(autoPlay\) && !hasStarted && !autoplayBlocked\)/.test(player)
       && /setShowBuffering\(true\), 300/.test(player),
     C6: player.includes('pendingRateSwitchRef.current = null'),
@@ -53,6 +59,9 @@ const mutations = [
   ['restore-stream-first-preload', { viewer: src.viewer.replace(
     /return\s+targetNative\s*\?\s*preloadTarget\.src\s*:\s*\(preloadTarget\.streamSrc\s*\?\?\s*preloadTarget\.src\)/,
     'return preloadTarget.streamSrc ?? preloadTarget.src') }, 'C3'],
+  ['format-gate-slot-src', { player: src.player.replace(
+    "const desiredSlotSrc = copyUnavailable || copyPending ? '' : (streamFirst && compatSrc ? compatSrc : src)",
+    "const desiredSlotSrc = formatPending ? '' : (streamFirst && compatSrc ? compatSrc : src)") }, 'C4'],
   ['restore-immediate-spinner', { player: src.player.replace(
     /const spinnerActive = isBuffering \|\| \(Boolean\(autoPlay\) && !hasStarted && !autoplayBlocked\)/,
     'const spinnerActive = isBuffering') }, 'C5'],
