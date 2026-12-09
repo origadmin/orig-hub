@@ -1,4 +1,4 @@
-import { memo, useEffect, useRef, useState } from 'react'
+import { memo, useEffect, useRef, useState, type KeyboardEventHandler } from 'react'
 import { X } from 'lucide-react'
 import { useTranslation } from '../i18n'
 import { useFilesSearch } from '../store/filesSearch'
@@ -95,6 +95,21 @@ export const FilesGlobalSearch = memo(function FilesGlobalSearch() {
   const shown = chips.slice(0, MAX_VISIBLE_CHIPS)
   const hidden = chips.length - shown.length
 
+  /**
+   * BUG-1334：输入框为空时按 Backspace（←）删除**最后一枚**筛选标签，逐次退格逐个删。
+   * 只在 `value` 为空时接管 —— 有文字时退格是删字，不抢。
+   * chips 顺序 = 面板推送顺序（tag → type → watermark → favorites），
+   * 故「前面的标签」= 末枚可见筛选，删它即回到上一个筛选态。
+   */
+  const onSearchKeyDown: KeyboardEventHandler<HTMLInputElement> = (e) => {
+    if (e.key !== 'Backspace') return
+    if (filterViewSearchQuery.length > 0) return
+    if (chips.length === 0) return
+    e.preventDefault()
+    const last = chips[chips.length - 1]
+    removeChip?.(last.key)
+  }
+
   return (
     <div className="col-start-2 flex min-w-0 items-center justify-center">
       <TokenSearchInput
@@ -113,6 +128,7 @@ export const FilesGlobalSearch = memo(function FilesGlobalSearch() {
         aria-label={t('media.search')}
         testid="media-search-input"
         clearTestid="files-global-search-clear"
+        onKeyDown={onSearchKeyDown}
         containerClassName="w-full max-w-[30rem] min-w-[15rem]"
         leftAdornment={
           <>
@@ -139,7 +155,7 @@ export const FilesGlobalSearch = memo(function FilesGlobalSearch() {
                   <span
                     key={c.key}
                     data-chip={c.key}
-                    className="inline-flex max-w-[7.5rem] shrink items-center gap-0.5 rounded bg-accent/15 px-1.5 text-[11px] leading-[18px] text-accent"
+                    className="inline-flex max-w-[8.5rem] shrink items-center gap-0.5 rounded bg-accent/15 px-1.5 text-[13px] leading-[20px] text-accent"
                   >
                     <span className="min-w-0 truncate" title={c.label}>
                       {c.label}
@@ -156,7 +172,7 @@ export const FilesGlobalSearch = memo(function FilesGlobalSearch() {
                   </span>
                 ))}
                 {hidden > 0 ? (
-                  <span className="shrink-0 text-[11px] text-muted">{`+${hidden}`}</span>
+                  <span className="shrink-0 text-[13px] text-muted">{`+${hidden}`}</span>
                 ) : null}
               </span>
             ) : null}

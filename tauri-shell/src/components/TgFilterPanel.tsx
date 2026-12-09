@@ -42,6 +42,7 @@ import {
   type ContentType,
 } from '../api/media'
 import { TgHitDetail, TgHitRow } from './tg/TgHitUnit'
+import { contentTitleOf } from './tg/contentTitle'
 import { TG_CARD_SPEC, TgCardOpenInAppButton } from './tg/TgCardSpec'
 import { t } from '../i18n'
 import { cn } from '../lib/utils'
@@ -339,30 +340,28 @@ export function parseKeywordChips(raw: string | null | undefined): string[] {
   return out
 }
 
-/** TG 内容标题原文：caption 首行 → 文件名；两者都无返回 null。
- *  BUG-1231：这是**唯一**的标题真源，零清洗、零拼接、零翻译注入。
- *  文件名这一级必须留：大量视频消息没有 caption、只有文件名（BUG-220）。 */
-function rawTitleOf(h: TgMonitorFilterHit): string | null {
-  const cap = (h.caption ?? '').split('\n')[0].trim()
-  if (cap) return cap
-  const name = (h.fileName ?? '').trim()
-  return name || null
+/**
+ * ★ BUG-1331：标题唯一真源下沉到 `contentTitleOf`（用户 2026-12-10 裁定）。
+ * 标题 = 消息组标题/内容（caption 首行）；无数据 = 类型词（视频/图片/音频/文件）。
+ * **禁止**用文件名或消息号作标题 —— 那是定位信息，不是内容标题，与 TG 消息展示不符。
+ */
+function rawTitleOf(h: TgMonitorFilterHit): string {
+  return contentTitleOf(h.caption, h.type, t)
 }
 
-/** 单条标题兜底：原文 → 消息号（展开成员行、单条详情用）。 */
+/** 单条标题（展开成员行、单条详情用）：与单元标题同真源。 */
 function hitTitle(h: TgMonitorFilterHit): string {
-  return rawTitleOf(h) ?? `#${h.messageId}`
+  return rawTitleOf(h)
 }
 
-/** 单元标题 = 组内第一条有原文的 TG 内容标题（BUG-1231）。
- *  相册 caption 只落在一条成员上，故**遍历**而非只取 thumbM；
- *  与展开成员行 hitTitle() 共用 rawTitleOf 同一真源，杜绝两套口径。 */
+/** 单元标题 = 组内第一条有 caption 的成员标题，否则取该组类型词。
+ *  相册 caption 只落在一条成员上，故**遍历**而非只取 thumbM。 */
 function unitRawTitle(u: HitUnit): string {
   for (const m of u.members) {
-    const t = rawTitleOf(m)
-    if (t) return t
+    const cap = (m.caption ?? '').split(/\r?\n/).map((s) => s.trim()).find((s) => s.length > 0)
+    if (cap) return cap
   }
-  return `#${u.members[0].messageId}`
+  return rawTitleOf(u.members[0])
 }
 
 /* §2：类型词由唯一模板 `cardTypeWord` / `TgMetaLine` 产出，此处不再保留第二份词表。 */

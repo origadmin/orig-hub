@@ -227,6 +227,8 @@ export function DownloadPanel({ dlFilter, items, ingest, onOpenMedia, onOpenTg }
           buckets[section],
           (r) => (r.kind === 'engine' ? engineSortTime(r.item) : (r.group.latest.updatedAt ?? 0)),
           (r) => (r.kind === 'engine' ? r.item.id : r.group.key),
+          /* BUG-1335：置顶的入库任务排在同阶段最前；引擎任务恒 0（无 priority 概念）。 */
+          (r) => (r.kind === 'ingest' ? (r.group.latest.priority ?? 0) : 0),
         ),
       )
     }

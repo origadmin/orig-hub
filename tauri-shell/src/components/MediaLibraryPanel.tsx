@@ -1799,7 +1799,8 @@ export function MediaLibraryPanel({ mode, onModeChange, onCounts, onOpenTg }: Pr
     const chips: FilterChip[] = []
     if (activeTagId != null) {
       const name = tags.find((x) => x.id === activeTagId)?.name
-      chips.push({ key: 'tag', label: `#${name ?? activeTagId}` })
+      // BUG-1334：标签即名称本身，用户裁定去掉 `#` 前缀（定位符不是内容）。
+      chips.push({ key: 'tag', label: String(name ?? activeTagId) })
     }
     if (contentType) chips.push({ key: 'type', label: contentTypeLabel(contentType, contentTypes) })
     if (watermarkVerdict !== '') {

@@ -1,5 +1,6 @@
 import type { CaptionSeg } from '../../types'
 import type { TgCardView } from './TgCard'
+import { contentTitleOf } from './contentTitle'
 
 /**
  * ★ BUG-1003 第五次裁定（「要绝对一致,不能有任何区别」）：**C 面频道流的唯一模型入口**。
@@ -30,13 +31,9 @@ export interface FeedCardSource {
   groupId?: string
 }
 
-/** 标题兜底与入库面 `hitTitleOf` 同口径：caption 首行 → 文件名 → 消息号。 */
+/** ★ BUG-1331：标题与入库面同真源 —— caption 首行 → 类型词，绝不用文件名/消息号。 */
 export function feedTitleOf(m: FeedCardSource): string {
-  const cap = (m.caption ?? '').split('\n')[0].trim()
-  if (cap) return cap
-  const name = (m.filePath ?? '').split(/[\\/]/).pop()?.trim()
-  if (name) return name
-  return `#${m.messageId}`
+  return contentTitleOf(m.caption, m.type)
 }
 
 /** 单条消息 → 唯一视图模型。 */

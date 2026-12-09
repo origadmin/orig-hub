@@ -139,8 +139,15 @@ export function sortSection<T>(
   rows: readonly T[],
   timeOf: (r: T) => number,
   tieBreak: (r: T) => string,
+  /** 可选优先级键（BUG-1335）：越大越靠前；不传 = 全部 0，旧调用行为不变。 */
+  priorityOf: (r: T) => number = () => 0,
 ): T[] {
   return [...rows].sort((a, b) => {
+    /* ★ BUG-1335：同一阶段内，被置顶（priority>0）的算“更靠前”——与引擎队列
+       `CACHE_TASK_QUEUE_ORDER = priority DESC, id ASC` 同向。此前展示层只按时间倒序，
+       用户「设了高优先级还排最后」即源于此。终态任务 priority 已归零，不影响完成档。 */
+    const dp = priorityOf(b) - priorityOf(a)
+    if (dp !== 0) return dp
     const dt = timeOf(b) - timeOf(a)
     if (dt !== 0) return dt
     return tieBreak(a).localeCompare(tieBreak(b))

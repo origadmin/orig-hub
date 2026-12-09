@@ -3,6 +3,7 @@ import { useTranslation } from '../../i18n'
 import { fmtSize } from '../../lib/tgmedia'
 import type { CaptionSeg } from '../../types'
 import { cardTypeWord, TgCardDetail, TgCardRow } from './TgMediaCard'
+import { contentTitleOf } from './contentTitle'
 
 /*
  * ★ BUG-1003 终局：**入库面不再有自己的模板**。
@@ -39,17 +40,14 @@ export interface TgHitView {
   downloaded: boolean
 }
 
-/** 标题兜底：caption 首行 → 文件名 → 消息号（BUG-220：大量视频只有文件名） */
+/** ★ BUG-1331：标题与全局同真源 —— caption 首行 → 类型词，绝不用文件名/消息号。 */
 export function hitTitleOf(m: {
   caption?: string
   fileName?: string
   messageId: number
+  type?: string
 }): string {
-  const cap = (m.caption ?? '').split('\n')[0].trim()
-  if (cap) return cap
-  const name = (m.fileName ?? '').trim()
-  if (name) return name
-  return `#${m.messageId}`
+  return contentTitleOf(m.caption, m.type)
 }
 
 /** 类型词（单一真源在 TgMediaCard.cardTypeWord，两面共用同一份词表） */

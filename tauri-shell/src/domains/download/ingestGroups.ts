@@ -143,6 +143,12 @@ export function groupIngestTasks(tasks: TgCacheTask[]): IngestGroup[] {
   groups.sort((a, b) => {
     const byRank = rank(a.latest.status) - rank(b.latest.status)
     if (byRank !== 0) return byRank
+    /* ★ BUG-1335：等待中档内按 priority 降序，与引擎队列 `CACHE_TASK_QUEUE_ORDER`
+       （`priority DESC, id ASC`）同向 —— 用户「设了高优先级还排最后」的根因是此前
+       展示排序完全不含 priority，与后台执行顺序分叉。终态任务 priority 已被迁移归零，
+       故本键只作用于仍在排队的任务。 */
+    const byPriority = (b.latest.priority ?? 0) - (a.latest.priority ?? 0)
+    if (byPriority !== 0) return byPriority
     if (b.latest.updatedAt !== a.latest.updatedAt) {
       return b.latest.updatedAt - a.latest.updatedAt
     }

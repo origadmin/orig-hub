@@ -43,15 +43,14 @@ async function tgApi(method, url, body) {
   return res.json()
 }
 
-/** 与 TgFilterPanel.groupHits / unitRawTitle 同规则复算（原文，零清洗） */
+/** 与 BUG-1331 后 TgFilterPanel.unitRawTitle 同规则复算：caption 首行 → 类型词，绝不用文件名/消息号。 */
+const TYPE_WORD = { photo: '图片', video: '视频', audio: '音频', file: '文件' }
 function expectedTitle(u) {
   for (const m of u.members) {
-    const cap = (m.caption ?? '').split('\n')[0].trim()
+    const cap = (m.caption ?? '').split(/\r?\n/).map((s) => s.trim()).find((s) => s.length > 0)
     if (cap) return cap
-    const name = (m.fileName ?? '').trim()
-    if (name) return name
   }
-  return `#${u.members[0].messageId}`
+  return TYPE_WORD[u.members[0].type] ?? '文件'
 }
 function groupHits(hits) {
   const out = []
