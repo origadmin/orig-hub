@@ -122,7 +122,11 @@ fn tesseract_exe() -> PathBuf {
         .map(PathBuf::from)
         .or_else(|_| std::env::var("USERPROFILE").map(|p| PathBuf::from(p).join("AppData\\Local")))
         .unwrap_or_else(|_| PathBuf::from("."));
-    base.join("OrigHub\\bin\\tesseract.exe")
+    // installer 用 NSIS /D=<bin>/tesseract 静默装，exe 实际落在 bin/tesseract/tesseract.exe；
+    // 旧版只找 bin/tesseract.exe ⇒ 装成功仍报「not installed」。
+    let primary = base.join("OrigHub\\bin\\tesseract.exe");
+    let nested = base.join("OrigHub\\bin\\tesseract\\tesseract.exe");
+    if primary.is_file() { primary } else { nested }
 }
 
 /// 语言数据目录：installer 把 chi_sim/eng 落到 `<bin>/tessdata`。

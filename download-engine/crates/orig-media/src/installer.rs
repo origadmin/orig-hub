@@ -389,7 +389,7 @@ async fn verify_tool(id: &str, bin: &std::path::Path) -> Result<(), String> {
     } else {
         bin.join(if id == "ytdlp" { "yt-dlp.exe" } else { "ffmpeg.exe" })
     };
-    let arg = if id == "ytdlp" { "--version" } else { "-version" };
+    let arg = if id == "ytdlp" || id == "tesseract" { "--version" } else { "-version" };
     let out = orig_core::proc::hidden_tokio_command(&exe)
         .arg(arg)
         .output()

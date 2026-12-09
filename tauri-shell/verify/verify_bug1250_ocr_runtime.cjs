@@ -51,7 +51,9 @@ function judge(src) {
     /tessexe-win64|tesseract-ocr-w64-setup/.test(inst) &&
     /"tesseract"\s*=>/.test(inst) &&
     /ORIG_TESSERACT_SHA256/.test(inst) &&
-    /fn verify_tool[\s\S]{0,1200}?tesseract/.test(inst)
+    /fn verify_tool[\s\S]{0,1200}?tesseract/.test(inst) &&
+    /id == "tesseract"[^\n]*--version/.test(inst)
+  const s1b = /tesseract\\\\tesseract\.exe/.test(plugCode)
   const s2 =
     /TESSDATA_CHI_SIM_URL/.test(inst) &&
     /@tessdata\/chi_sim/.test(inst) &&
@@ -82,8 +84,8 @@ function judge(src) {
   const s7 =
     /watermark-ocr-engine-unavailable/.test(routes) &&
     /(未找到候选|unavailable|未自动检测)/.test(zh)
-  return { s1, s2, s3, s4, s5, s6, s7,
-    all: s1 && s2 && s3 && s4 && s5 && s6 && s7 }
+  return { s1, s1b, s2, s3, s4, s5, s6, s7,
+    all: s1 && s1b && s2 && s3 && s4 && s5 && s6 && s7 }
 }
 
 function snapshot() {
@@ -102,6 +104,7 @@ function snapshot() {
 function staticGate() {
   const c = judge(snapshot())
   ok('S1 installer 接受 tesseract id + 功能性自检 + sha 位', c.s1)
+  ok('S1b 插件解析 NSIS 嵌套安装路径', c.s1b)
   ok('S2 tessdata 子目录（chi_sim/eng）落位', c.s2)
   ok('S3 独立 service 插件：provides + 回环 base_url + 裁格', c.s3)
   ok('S4 响应 ok+hits 且零 verdict', c.s4)
@@ -117,10 +120,11 @@ function selfTest() {
       'pub const TESSDATA_CHI_SIM_URL: &str = "https://x/@tessdata/chi_sim/-/chi_sim.tgz";\n' +
       'pub const TESSDATA_ENG_URL: &str = "https://x/@tessdata/eng/-/eng.tgz";\n' +
       '"tesseract" => { tessdata join(format!("{lang}.traineddata")) }\n' +
-      'ORIG_TESSERACT_SHA256\nfn verify_tool(..) { tesseract --version }',
+      'ORIG_TESSERACT_SHA256\nfn verify_tool(..) { id == "tesseract" { "--version" } tesseract }',
     manifest: 'kind = "service"\nprovides = ["watermark-detect"]\n[service]\n' +
       'base_url = "http://127.0.0.1:19832"\nenabled = true',
-    plugin: 'POST /watermark/detect "ok": true frameIndex bboxX crop(...)',
+    plugin: 'POST /watermark/detect "ok": true frameIndex bboxX crop(...) ' +
+      'base.join("OrigHub\\\\bin\\\\tesseract\\\\tesseract.exe")',
     dm: 'e.manifest\n  .provides\n  .any(|p| p == "watermark-detect")',
     reg: '[[plugins]]\nenabled = true\nreturn root / "plugins" / PLUGIN_ID\nshutil.copy2(args.exe, target / args.exe.name)',
     routes: 'watermark-ocr-engine-unavailable',
@@ -128,6 +132,7 @@ function selfTest() {
   }
   ok('ST0 夹具基线全绿', judge(good).all, JSON.stringify(judge(good)))
   ok('ST1 去 tesseract 分支必红', !judge({ ...good, inst: good.inst.replace('"tesseract" =>', '"bad" =>') }).s1)
+  ok('ST1b 去嵌套安装路径必红', !judge({ ...good, plugin: good.plugin.replace(/tesseract\\\\tesseract\.exe/, 'tesseract.exe') }).s1b)
   ok('ST2 去 provides 必红', !judge({ ...good, manifest: good.manifest.replace('watermark-detect', 'bad') }).s3)
   ok('ST2b 去 tessdata 落位必红', !judge({ ...good, inst: good.inst.replace('join(format!("{lang}.traineddata"))', '') }).s2)
   ok('ST3 响应写 verdict 必红', !judge({ ...good, plugin: good.plugin + ' verdict' }).s4)

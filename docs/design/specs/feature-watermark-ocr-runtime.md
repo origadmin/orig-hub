@@ -148,8 +148,10 @@ daemon `restore_registry_plugins()` 按 provides 现读自动拉起。
 | 插件端口 | 默认 19831，与内置 `tg-ref` 插件同端口 | 改 19832；`plugin.toml` / 注册脚本 / 单测 / 判据同步 |
 | 候选聚类 | 插件回雪碧图绝对 bbox，宿主直接拿绝对坐标量化；同一水印跨格被拆成 95 个单帧簇 | 聚类前减掉 `frame_index` 对应的格原点（cols 为两轴分母），按格内坐标聚类 |
 | 验收模拟 OCR | mock 为 `.cmd`，Windows CreateProcess 不能直接执行；TSV 列头与真实 tesseract 不符 | 插件对 `.cmd/.bat` 走 `cmd.exe /C`；mock 输出真实 12 列 TSV |
+| 运行时路径 | NSIS `/D=<bin>/tesseract` 实际落 `bin/tesseract/tesseract.exe`，插件只找 `bin/tesseract.exe` | 插件按主路径 + 嵌套路径依次解析，tessdata 跟随实际 exe |
+| 安装自检 | `verify_tool` 用单横线 `-version`，tesseract 5.5.3 只认 `--version`，装完误报 error | 改为 `--version`；本机实测 v5.5.3 自检通过 |
 
-`verify_bug1250_ocr_runtime.cjs` 静态 7/7 + 自测 8/8；
+`verify_bug1250_ocr_runtime.cjs` 静态 8/8 + 自测 9/9；
 `verify_bug1250_live_chain.cjs` 真栈 9/9（检测→候选→裁定→筛选），
 `cargo test -p orig-media --lib ocr_hits` 2/2、`cargo test -p orig-watermark-detect` 3/3、
 插件注册单测 1/1；`check-delivery.py PASS`。
