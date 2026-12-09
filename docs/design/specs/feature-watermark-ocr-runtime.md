@@ -1,0 +1,103 @@
+---
+status: decided
+topic: media-library
+module: engine+plugin+installer
+date: 2026-12-09
+decided-by: 用户裁定（2026-12-09「OCR方案需要考虑性能,插件化」「ocr方案之前已经讨论完成了」）+ 本轮技术侦察
+decided-at: 2026-12-09
+landed-in: pending
+superseded-by: —
+scope: 解决 BUG-1250 唯一剩余死结——watermark-detect 插件运行时缺失导致检测恒 503；不重新设计 OCR 方案，只落地已定路线 A 的运行时形态
+enforced-by: 复用既有 installer 交付形态；宿主只认 provides；插件不写 verdict；零 Node 运行时依赖
+ref: BUG-1250；docs/design/specs/feature-watermark-detect-plugin.md（WM6/WM8/WM9）；docs/design/decisions/watermark-detection-plugin-assessment-2026-12-02.md；download-engine/crates/orig-media/src/installer.rs
+---
+
+# 水印 OCR 插件运行时（交付形态决断）
+
+## 0. 讨论节点台账
+
+| 代号 | 结论 | 落点 | 触发原话或时机 |
+|---|---|---|---|
+| OR1 | **不再抛选择题**：运行时形态已由既有工程事实锁定——复用 `installer.rs` 的「按需下载原生工具到 `%LocalAppData%\OrigHub\bin`」机制（ffmpeg/yt-dlp 先例），不需要用户为 OCR 单独拍板新交付形态 | 本文 §2 / §3 | 用户「不要选择题，要原因/处置/防止决策」 |
+| OR2 | **不采用 Node 运行时**：tesseract.js 7 + chi_sim 本机可加载（5.9s），但 bin 无 Node；`entry=node server.js` 在用户环境跑不起来，这是已证死结，不再重试 | 本文 §5 | 2026-12-09 前轮侦察实证 |
+| OR3 | **Windows.Media.Ocr 本轮不作为主路径**：当前环境 WinRT `OcrEngine` 类型不可解析，无法做 L4 真栈；留作后续可选 provider，不阻塞已定路线 | 本文 §5 | 2026-12-09 PowerShell 只读侦察 `Unable to find type` |
+| OR4 | 插件本体是独立 HTTP service exe，走 `provides=["watermark-detect"]` 注册；宿主按能力拾取，不按插件名分支，不把 OCR 塞进 daemon | 本文 §3 / §4 | WM8/WM9 既有裁定 |
+
+## 1. 问题（不是方案未定，是运行时没落）
+
+宿主链已完整落地（commit `2723dbe6`）：契约、注册表按 `provides` 拾取、雪碧图纯读、聚类、候选落库、
+前端候选面板与人工裁定全在。黑名单标识也已闭环（commit `71283f9`）。
+但仓库与 bin 中**没有任何提供 `watermark-detect` 的插件**，`POST /api/media/items/:id/watermark/detect`
+恒返回 503 `watermark-ocr-engine-unavailable`。这是 BUG-1250 至今 OPEN 的唯一实质原因。
+
+## 2. 已查明的工程事实（决定形态，不需再问用户）
+
+1. `download-engine/crates/orig-media/src/installer.rs` 已有成熟机制：
+   `POST /api/tools/:id/install` → 下载 → 解压/校验 → 落 `%LocalAppData%\OrigHub\bin` →
+   下次 `tools_payload` 磁盘探测命中 `managed`。ffmpeg/yt-dlp 已走通。
+2. 落点解析链第 4 优先位 `app_bin_dir()` 已被 format probe 实证可用
+   （`C:\Users\godcong\AppData\Local\OrigHub\bin\ffprobe.exe source=managed`）。
+3. 因此「随包附带 OCR 运行时」= 复用既有 installer 加一个 tool id，不是新交付形态。
+4. 本机与 bin 均无 tesseract；`installer.rs` 当前 match 只有 `ffmpeg` / `ytdlp`。
+
+## 3. 处置（三段式）
+
+**现象**：水印识别恒 503，候选表只有人工/mock 数据，用户反复报「做了一半又死」。
+
+**处置**：
+1. `installer.rs` 新增 tool id `tesseract`：URL 指向 win64 tesseract 发行包 +
+   `chi_sim.traineddata`，解压支持 `tessdata/` 子目录落位（当前实现只把 zip 内单文件重命名为
+   bin 根名，需扩展）；功能性自检 `tesseract.exe --version` 退出 0；预留 `ORIG_TESSERACT_SHA256`。
+2. 新增独立插件 `watermark-detect`（service 型，回环 HTTP）：契约完全遵循
+   `feature-watermark-detect-plugin.md` §4（请求含 spritePath/cols/rows/tileW/tileH/frameIndices，
+   响应含 hits[].text/bbox/confidence，**无 verdict 字段**）。实现上裁格后调 tesseract CLI，
+   按「文字 + 8px 量化位置」聚类由宿主完成，插件只出逐格命中。
+3. 随包自动注册：插件清单落插件目录并 `enabled=true`；宿主仍按 `provides` 现读注册表，
+   装卸/启停立即生效，不按插件 id 分支。
+4. 性能：常驻进程 + 批量端点（一次请求吃多个 frameIndex）+ 只裁 `frameIndices` 指定格 + 区域裁剪，
+   避免每格冷启 tesseract。
+
+**防止决策**：
+- 零 Node 依赖、零 Docker、零云 OCR 调用；不往 daemon 内嵌 OCR 库（WM8）。
+- 机器不写 verdict、不判原厂/第三方（WM6/WM9，I1）。
+- 不恢复已消失的 `episode-source-reingest` 之类的旧 testid 来假装完成。
+- 无插件时仍返回 503 + 明确原因，不静默空候选（I4/I5）。
+
+## 4. 代码落点（已锚定，可直接开工）
+
+| 层 | 文件 | 动作 |
+|---|---|---|
+| 安装器 | `download-engine/crates/orig-media/src/installer.rs` | 加 `TESSERACT_URL`、match 分支、tessdata 子目录解压、自检与 sha 位 |
+| 安装器单测 | 同文件 `mod tests` | 新 id 被接受、未知 id 仍 error、子目录落位、自检失败不报 done |
+| 插件 | 新 crate（建议 `plugins/watermark-detect/`） | HTTP service + 裁格 + tesseract CLI + 批量端点 |
+| 插件清单 | 插件目录 `manifest.toml` | `provides=["watermark-detect"]`、`[service] base_url` 回环 |
+| 宿主 | `orig-media/src/state.rs` / `routes.rs`、`orig-daemon/src/main.rs` | **不改**：既有 provider 按 provides 拾取即可 |
+| 判据 | `tauri-shell/verify/verify_watermark_ocr_runtime.cjs` | 新登记；既有 `verify_watermark_ocr_plugin.cjs --live` 复用 |
+
+## 5. 不采用的路径（已证伪，不再重试）
+
+| 路径 | 证伪事实 |
+|---|---|
+| tesseract.js + Node | bin 无 Node 运行时，`entry=node server.js` 用户环境跑不起来 |
+| Windows.Media.Ocr | 当前环境 WinRT `OcrEngine` 类型解析失败，无法 L4 真栈；留作后续可选 provider |
+| 云 OCR / Google Cloud Vision | 用户不要求联网识别，且引入凭据与隐私面；WM 裁定是第三方**文字**水印从画面读 |
+| daemon 内嵌 OCR 库 | WM8 明确不往 daemon 塞重依赖，失败语义不得污染缩略图管线 |
+
+## 6. 验收判据
+
+- L1 单测：installer 接受 `tesseract` id、tessdata 子目录落位、自检失败不报 done；插件裁格/聚类纯函数。
+- L2 静态：`provides` 含 watermark-detect；插件响应无 verdict；宿主不按插件名分支；无 Node 依赖。
+- L3 反向：删 provides / 给响应加 verdict / 插件不裁格直接全图 OCR / installer 回退未知 id，对应判据必红。
+- L4 真栈：安装 tesseract → 插件启用 → 对已生成雪碧图的条目检测 → 候选 >0 → UI 可见 → 人工裁定 → 筛选收敛；
+  无插件时 503 code 稳定且界面不显示「无水印」。
+
+## 7. 防止「做了一半又死」的完成定义
+
+本单**不算完成**，直到同时满足：
+1. bin 内有可用 OCR 运行时或可一键安装且安装判据绿；
+2. 插件被注册表按 provides 拾取，检测端点在真栈返回候选而非 503；
+3. 用户在候选面板看到真实候选并完成一次人工裁定；
+4. `verify_watermark_ocr_plugin.cjs --live` 真栈通过；
+5. 用户按 BUG-1250 编号在 `bin/` 验收后才 close。
+
+任何一条只做到「代码存在 / 字段存在 / 静态判据绿」都不算闭环。
