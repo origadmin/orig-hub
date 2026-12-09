@@ -10536,10 +10536,21 @@ pub async fn ffprobe_format(ffprobe: &std::path::Path, file: &std::path::Path) -
     .ok()?
     .ok()?;
     if !out.status.success() || out.stdout.is_empty() {
+        tracing::warn!(
+            target: "orig_tg::probe",
+            "ffprobe failed file={} status={:?} stderr={}",
+            file.display(),
+            out.status.code(),
+            String::from_utf8_lossy(&out.stderr).chars().take(300).collect::<String>()
+        );
         return None;
     }
     let probe: serde_json::Value = serde_json::from_slice(&out.stdout).ok()?;
-    extract_format(&probe)
+    let got = extract_format(&probe);
+    if got.is_none() {
+        tracing::warn!(target: "orig_tg::probe", "ffprobe produced no format for {}", file.display());
+    }
+    got
 }
 
 /// `GET /api/media/items/:id/format` — 视频格式摘要（BUG-573，可选依赖契约）。
