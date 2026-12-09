@@ -5680,10 +5680,20 @@ impl Store {
             .clone()
             .filter(|t| !t.trim().is_empty())
             .unwrap_or(existing.content_type);
-        let has_watermark = patch.has_watermark.unwrap_or(existing.has_watermark);
         let watermark_verdict = patch
             .watermark_verdict
             .unwrap_or(existing.watermark_verdict);
+        // BUG-1250：两个字段不得各取各的。
+        //
+        // 旧实现在这里先算 `has_watermark`（只看 patch/existing），再算 `watermark_verdict`，
+        // 于是 PATCH 只传 verdict 时前者保持 false。真栈 2560 条里有 13 条
+        // verdict=1/2 却 has_watermark=false —— 用户在媒体库日常路径看到的就是
+        // 「判定写了又像没写」，与本单标题「做了一半」完全对上。
+        //
+        // 不变量：verdict 非零（原厂 / 脏）必然意味着有水印。
+        // verdict=0 时保留用户对 has_watermark 的显式值（识别手段未必只有裁定）。
+        let has_watermark = patch.has_watermark.unwrap_or(existing.has_watermark)
+            || watermark_verdict != crate::media::WATERMARK_VERDICT_UNKNOWN;
         self.conn
             .execute(
                 "UPDATE media_item SET title = ?1, poster = ?2, duration = ?3,
