@@ -124,6 +124,8 @@
   "download.addDialog.nicHint": "勾选参与网卡；权重按公式自动分配（主 2 份 / 附属 1 份）。",
   "download.addDialog.overwrite": "覆盖下载",
   "download.addDialog.overwriteHint": "目标文件已存在时删除旧文件重新下载",
+  "download.addDialog.renameWillOverwrite": "目标已存在 — 将覆盖：{path}",
+  "download.addDialog.renameWillRename": "目标已存在 — 将保存为：{suggested}",
   "download.addDialog.cdnAccel": "CDN 加速",
   "download.addDialog.cdnAccelHint": "全局加速：{global}；本任务可单独覆盖，强制关闭时下方选择不生效。",
   "download.addDialog.cdnGlobalOn": "开",

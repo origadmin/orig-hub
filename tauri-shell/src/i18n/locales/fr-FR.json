@@ -121,6 +121,8 @@
   "download.addDialog.nicHint": "Tick the NICs to use; weights are assigned automatically (primary 2 shares / secondary 1).",
   "download.addDialog.overwrite": "Overwrite",
   "download.addDialog.overwriteHint": "Delete the existing file and download it again",
+  "download.addDialog.renameWillOverwrite": "La cible existe — sera écrasée : {path}",
+  "download.addDialog.renameWillRename": "La cible existe — sera enregistrée sous : {suggested}",
   "download.addDialog.cdnAccel": "CDN acceleration",
   "download.addDialog.cdnAccelHint": "Global acceleration: {global}; overridable per task. Forced off ignores the selections below.",
   "download.addDialog.cdnGlobalOn": "on",

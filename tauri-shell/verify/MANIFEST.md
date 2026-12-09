@@ -609,3 +609,4 @@ v5 虽复用 `strategy` 这个名字，但全局模式只收 `strategy/globalEna
 | verify_bug1317_delete_local_query.cjs | engine/media（BUG-1317 摘除备用源：静态核 `DetachSourceReq.delete_local` 为字符串、`parse_delete_local` 接 1/0/true/false、非法 422、BUG-1087 refs 422 保留；纯函数自测 5/5、反向变异 9/9；真栈 8/8 见 `verify_shots/bug1317/`：旧 400 → 新 422；Rust 端到端删字节单测） | S2 |
 | verify_tg_single_open_badge_geometry.cjs | shell/tg+shell（TG 命中行展开后 open-in-app 动作唯一 + 状态栏铃铛角标不被底栏裁切：静态核 `hideOpenAction` 开关/门控/两处调用/透传、角标无越界负 top 且铃铛不裁切；真栈数每展开行 openInApp≤1、角标矩形完整落在 footer；反向突变五项必红；常态 10/10） | S2 |
 | verify_bug1325_redownload.cjs | download（BUG-1325 重新下载：静态核 Action::Redownload、`actions_for(completed)=[Redownload]`、后端 redownload 端点删旧字节+清身份票+重建、core 公开清票函数、前端 API/store/completed 行按钮；反向突变七项必红；常态 15/15） | S2 |
+| verify_bug1327_rename_prompt.cjs | download（BUG-1327 重名处理：静态核 probe-path 端点+路由、复用 add 落点解析与 next_free_path、返回 exists/resolved/suggested、前端 API+弹窗防抖预检+可见改名/覆盖提示；反向突变六项必红；常态 12/12；真栈隔离 daemon 验存在/不存在两分支） | S2 |

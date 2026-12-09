@@ -50,6 +50,17 @@ use crate::task_store::{
 
 // ---- 请求结构 ----
 
+/// BUG-1327：新建任务前的目标路径预检请求。
+/// 用与 `add` 相同的落点解析规则，回答「目标是否已存在、将落到哪、若不覆盖会改成什么」。
+#[derive(Deserialize, Clone)]
+pub struct ProbePathReq {
+    pub filename: String,
+    #[serde(default)]
+    pub output_path: Option<String>,
+    #[serde(default)]
+    pub classify: Option<bool>,
+}
+
 #[derive(Deserialize, Clone)]
 pub struct AddReq {
     pub url: String,
@@ -834,6 +845,43 @@ fn classify_ytdlp_resolve_response(
 fn is_resolver_timeout(reason: &str) -> bool {
     let lower = reason.to_ascii_lowercase();
     lower.contains("timed out") || lower.contains("timeout")
+}
+
+/// BUG-1327：`POST /api/downloads/probe-path` — 新建任务前的目标路径预检。
+///
+/// 与 `add` **共用同一套落点解析**（`resolve_output[_classified]`）和改名规则
+/// （`next_free_path`），因此这里说「会改成 name (1).ext」，实际落盘就是它 ——
+/// 不存在两套算法各算各的。纯读文件系统，不建目录、不落库、无副作用。
+async fn probe_path(
+    State(st): State<Arc<AppState>>,
+    Json(req): Json<ProbePathReq>,
+) -> axum::Json<serde_json::Value> {
+    if req.filename.trim().is_empty() {
+        return axum::Json(serde_json::json!({"error": "filename is required"}));
+    }
+    let output = {
+        let cfg_guard = st.cfg();
+        let classify_on = req.classify.unwrap_or(cfg_guard.classify.enabled);
+        if req.output_path.as_deref().is_some_and(|s| !s.is_empty()) {
+            // 用户显式指定目录 ⇒ 与 add 一致：不分类。
+            resolve_output(req.output_path.as_deref(), &cfg_guard, &req.filename)
+        } else if classify_on {
+            resolve_output_classified(None, &cfg_guard, &req.filename, true)
+        } else {
+            resolve_output(None, &cfg_guard, &req.filename)
+        }
+    };
+    let exists = output.is_file();
+    let suggested = if exists {
+        Some(orig_core::paths::to_wire(&next_free_path(&output).await))
+    } else {
+        None
+    };
+    axum::Json(serde_json::json!({
+        "exists": exists,
+        "resolved": orig_core::paths::to_wire(&output),
+        "suggested": suggested,
+    }))
 }
 
 async fn add(
@@ -4430,6 +4478,8 @@ pub fn router(state: Arc<AppState>) -> axum::Router {
         .route("/health", get(health))
         // BUG-392：GET 是**统一列表**（全来源）；POST（新增任务）语义不变。
         .route("/api/downloads", get(list_unified).post(add))
+        // BUG-1327：新建任务前目标路径预检（纯读，复用 add 的落点/改名规则）。
+        .route("/api/downloads/probe-path", axum::routing::post(probe_path))
         .route(
             "/api/downloads/:id",
             get(get_one).post(action).delete(delete_one),

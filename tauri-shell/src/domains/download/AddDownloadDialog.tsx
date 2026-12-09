@@ -10,7 +10,7 @@ import {
 } from '../../components/InterfacePickerDialog'
 import { Switch } from '../../components/ui/switch'
 import { useStore } from '../../store/useStore'
-import { getConfig, getResolverConfig } from '../../api/daemon'
+import { getConfig, getResolverConfig, probeDownloadPath, type PathProbeResult } from '../../api/daemon'
 import type { ProxyView, ResolverView } from '../../api/daemon'
 import { filenameFromUrl } from '../../lib/utils'
 import { useTranslation } from '../../i18n'
@@ -41,6 +41,8 @@ export function AddDownloadDialog({ open, onClose }: Props) {
   const [classify, setClassify] = useState(settings.autoClassify)
   const [showAdvanced, setShowAdvanced] = useState(false)
   const [overwrite, setOverwrite] = useState(false)
+  // BUG-1327：目标路径预检结果（文件名/目录/分类变化后刷新），用于提交前告知重名。
+  const [pathProbe, setPathProbe] = useState<PathProbeResult | null>(null)
   // BUG-992：CDN 加速单任务覆盖。三态：跟随全局 / 强制开 / 强制关。
   const [accelOverride, setAccelOverride] = useState<'global' | 'on' | 'off'>('global')
   // 选中的加速源子集 id；空 = 不限定（跟随全局全部候选）。
@@ -94,6 +96,24 @@ export function AddDownloadDialog({ open, onClose }: Props) {
         setResolverView(null)
       })
   }, [open])
+
+  // BUG-1327：文件名 / 目录 / 分类确定后预检目标是否已存在。防抖，避免每次按键都打后端；
+  // 纯读端点失败不阻断提交，只清空提示（不编造「无冲突」）。
+  useEffect(() => {
+    if (!open) return
+    const fn = filename.trim()
+    if (!fn) { setPathProbe(null); return }
+    const timer = window.setTimeout(() => {
+      probeDownloadPath({
+        filename: fn,
+        output_path: outputPath.trim() || defaultDir || undefined,
+        classify,
+      })
+        .then(setPathProbe)
+        .catch(() => setPathProbe(null))
+    }, 300)
+    return () => window.clearTimeout(timer)
+  }, [open, filename, outputPath, defaultDir, classify])
 
   if (!open) return null
 
@@ -373,6 +393,21 @@ export function AddDownloadDialog({ open, onClose }: Props) {
               <Switch checked={overwrite} onChange={setOverwrite} />
             </div>
           </div>
+
+          {/* BUG-1327：目标已存在时提交前明确告知，禁止静默改名。
+              覆盖开启 ⇒ 提示将覆盖；否则提示实际将采用的改名。 */}
+          {pathProbe?.exists ? (
+            <div
+              className="rounded-md border border-warn/40 bg-warn/10 px-2.5 py-1.5 text-xs text-warn"
+              data-testid="add-dialog-rename-hint"
+            >
+              {overwrite
+                ? t('download.addDialog.renameWillOverwrite', { path: pathProbe.resolved })
+                : t('download.addDialog.renameWillRename', {
+                    suggested: pathProbe.suggested ?? pathProbe.resolved,
+                  })}
+            </div>
+          ) : null}
 
           {/* BUG-1320：CDN 加速块。三态按钮是**开启入口**（所以常显），
               但加速源列表受 `cdnShowSources` 门控 —— 未开启或没有下载地址时

@@ -268,6 +268,26 @@ export function addDownload(req: AddDownloadRequest): Promise<{ id: string }> {
 }
 
 /**
+ * BUG-1327：新建任务前预检目标路径。返回目标是否已存在、实际落点、以及
+ * 不覆盖时将被改成的新名。与 add 共用同一套落点/改名规则。
+ */
+export interface PathProbeResult {
+  exists: boolean
+  resolved: string
+  suggested?: string | null
+}
+export function probeDownloadPath(req: {
+  filename: string
+  output_path?: string
+  classify?: boolean
+}): Promise<PathProbeResult> {
+  return request('/api/downloads/probe-path', {
+    method: 'POST',
+    body: JSON.stringify(req),
+  })
+}
+
+/**
  * POST /api/downloads/:id — 状态变更（BUG-929）。
  *
  * `action` 走 **JSON body**，不再挂 `?action=`：写操作已有请求体，把参数塞进 URL
