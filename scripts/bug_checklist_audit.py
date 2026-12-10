@@ -35,7 +35,7 @@ import urllib.request
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DEFAULT_CONFIRM = os.path.join(REPO, "docs", "bugs", "CONFIRM.md")
 BOX_RE = re.compile(r"([☐☑])\s*(OK|NG)", re.I)
-JUDGE_HEADS = ("结果", "判定", "确认后", "确认前")
+JUDGE_HEADS = ("检查结果", "结果", "判定", "确认后", "确认前")
 # BUG-1346：v3 的「确认前/确认后」只是 ☐/☑ 复选框，不是判定；
 # 唯一判定列是「结果」，取值 OK / NG / 未判（也兼容旧 ☑OK / ☑NG 写法）。
 RESULT_OK = {"OK", "☑OK", "✓OK"}
@@ -217,6 +217,14 @@ def self_test() -> int:
     c = scan_text(v4)
     checks.append(("T11 v4 以确认后为最终结果列，确认前不重复计数",
                    c["rows"] == 3 and c["ok"] == 2 and c["ng"] == 1))
+    v5 = ("| # | 分支 | 做什么 | 怎么检查 | 检查结果 | 证据 |\n"
+          "|---|---|---|---|---|---|\n"
+          "| C1 | 成功 | 做 | 查 | NG | t1 |\n"
+          "| C2 | 失败 | 做 | 查 | OK | t2 |\n"
+          "| C3 | 边界 | 做 | 查 | NG | t3 |\n")
+    c = scan_text(v5)
+    checks.append(("T12 v5 单一检查结果列计数",
+                   c["rows"] == 3 and c["ok"] == 1 and c["ng"] == 2))
     for name, ok in checks:
         print(("PASS " if ok else "FAIL ") + name)
     bad = [n for n, ok in checks if not ok]

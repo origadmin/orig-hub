@@ -205,6 +205,10 @@ RESULT_NG = {"NG", "☑NG", "✗NG"}
 CONCLUSION_RE = re.compile(r"^-\s*清单结论\s*[:：]\s*(待确认|NG\s*退回|已确认通过)\s*$", re.M)
 CHECKLIST_COLS_V4 = ("分支", "做什么", "怎么检查", "确认前", "确认后", "证据")
 CHECKLIST_V4_FROM = 1347
+# BUG-1348（19:41 用户裁定）：`确认前 | 确认后` 同时出现 ⇒ 直接判 NG，不看内容。
+# 同一个检查项只有一个检查结果，随阶段更新；两阶段不是两列。
+CHECKLIST_COLS_V5 = ("分支", "做什么", "怎么检查", "检查结果", "证据")
+CHECKLIST_V5_FROM = 1348
 VERDICT_RE = re.compile(r"^(OK|NG|☑OK|☑NG|✓OK|✗NG|未判)$", re.I)
 CHECKLIST_ROW_RE = re.compile(r"^C\d+$")
 BOX_RE = re.compile(r"([☐☑])\s*(OK|NG)", re.I)
@@ -376,10 +380,16 @@ def validate_checklist(body: str, number: int | None = None) -> tuple[bool, str]
     m = CHECKLIST_RE.search(body)
     if not m:
         return False, "missing '## 检查清单' section (BUG-1337)"
-    v4 = number is None or number >= CHECKLIST_V4_FROM
-    v3 = not v4 and number is not None and number >= CHECKLIST_V3_FROM
-    v2 = not v4 and not v3 and (number is None or number >= CHECKLIST_V2_FROM)
-    cols = (CHECKLIST_COLS_V4 if v4 else CHECKLIST_COLS_V3 if v3
+    # 一票否决：两阶段列并列即拒，不读内容（用户 19:41 原话）。
+    if any("确认前" in ln and "确认后" in ln
+           for ln in m.group(1).splitlines() if ln.strip().startswith("|")):
+        return False, ("清单禁止同时出现 '确认前' 与 '确认后' 两列"
+                       "—— 同一检查项只有一个检查结果，随阶段更新，不并列")
+    v5 = number is None or number >= CHECKLIST_V5_FROM
+    v4 = not v5 and number is not None and number >= CHECKLIST_V4_FROM
+    v3 = not v5 and not v4 and number is not None and number >= CHECKLIST_V3_FROM
+    v2 = not v5 and not v4 and not v3 and (number is None or number >= CHECKLIST_V2_FROM)
+    cols = (CHECKLIST_COLS_V5 if v5 else CHECKLIST_COLS_V4 if v4 else CHECKLIST_COLS_V3 if v3
             else CHECKLIST_COLS_V2 if v2 else CHECKLIST_COLS_V1)
     head: list[str] = []
     rows: list[list[str]] = []
@@ -418,6 +428,13 @@ def validate_checklist(body: str, number: int | None = None) -> tuple[bool, str]
         if not rx.search(text):
             return False, "'## 检查清单' has no %s branch" % name
 
+    if v5:
+        for i, cells in enumerate(rows, 1):
+            v = cell_of(cells, "检查结果").strip()
+            if not VERDICT_RE.fullmatch(v):
+                return False, ("'## 检查清单' C%d 检查结果 必须是单一 OK / NG；"
+                               "禁止 ☐OK ☐NG 双选项" % i)
+        return True, ""
     if v4:
         return validate_checklist_v4(rows, cell_of)
     if v3:
@@ -807,69 +824,37 @@ def self_test() -> int:
     check("T35 反向证伪：旧校验会放过无清单 BUG",
           legacy_validate_cl(no_cl) is True and vb(no_cl)[0] is False)
     # BUG-1339（2026-12-10）：清单可勾选 —— v2 口径必须被接受，缺列/自签必须被拒。
-    cl_v2 = cl_head + (
+    # BUG-1348（19:41）：单结果列；两阶段列并列直接拒，不读内容。
+    cl_v5 = cl_head + (
         "## 检查清单\n"
-        "| # | 分支 | 做什么 | 怎么检查 | 通过判据 | 确认前 | 确认后 | 证据 |\n"
-        "|---|---|---|---|---|---|---|---|\n"
-        "| C1 | 搜索命中成功 | 输入标题 | 真栈读列表 | 返回该条 | ☑OK | ☐OK ☐NG | t1 |\n"
-        "| C2 | 搜索失败空结果 | 输入不存在词 | 真栈读列表 | 空态可见 | ☐OK ☐NG | ☐OK ☐NG | — |\n"
-        "| C3 | 边界：清空回退 | 清空搜索框 | 真栈读列表 | 恢复全量 | ☐OK ☐NG | ☐OK ☐NG | — |\n")
-    check("T36 接受 v2 双勾选清单", validate_body(cl_v2, 1343)[0] is True)
-    check("T37 拒绝缺「确认后」列的清单",
-          validate_body(cl_v2.replace("| 确认后 ", "| 备注 "), 1343)[0] is False)
-    check("T38 拒绝确认后自签（用户未验收）",
-          validate_body(cl_v2.replace("☑OK | ☐OK ☐NG | t1",
-                                      "☑OK | ☑OK | t1"), 1343)[0] is False)
-    # BUG-1343（2026-12-10）：状态类判断必须先做三查，缺表/缺 file:line 必拒。
-    state_bad = cl_v2 + "## 根因\n两个状态位双写导致冲突（selected/probes）。\n"
+        "| # | 分支 | 做什么 | 怎么检查 | 检查结果 | 证据 |\n"
+        "|---|---|---|---|---|---|\n"
+        "| C1 | 搜索命中成功 | 输入标题 | 真栈读列表 | NG | t1 |\n"
+        "| C2 | 搜索失败空结果 | 输入不存在词 | 真栈读列表 | OK | t2 |\n"
+        "| C3 | 边界：清空回退 | 清空搜索框 | 真栈读列表 | NG | t3 |\n")
+    check("T36 v5 单一检查结果列通过", validate_body(cl_v5)[0] is True)
+    dual = cl_v5.replace("| 检查结果 |", "| 确认前 | 确认后 |") \
+        .replace("| NG | t1 |", "| NG | NG | t1 |") \
+        .replace("| OK | t2 |", "| OK | OK | t2 |") \
+        .replace("| NG | t3 |", "| NG | NG | t3 |")
+    check("T37 两阶段列并列直接拒（不读内容）", vb(dual)[0] is False)
+    check("T38 检查结果写 ☐OK ☐NG 必拒",
+          validate_body(cl_v5.replace("| NG | t1 |", "| ☐OK ☐NG | t1 |"))[0] is False)
+    check("T39 检查结果缺值必拒",
+          validate_body(cl_v5.replace("| NG | t1 |", "| — | t1 |"))[0] is False)
+    # BUG-1343：状态类判断仍需三查表（基线换成 v5 清单）。
+    state_bad = cl_v5 + "## 根因\n两个状态位双写导致冲突（selected/probes）。\n"
     state_good = state_bad + (
         "## 状态三查\n"
         "| 字段 | 写入点 | 读取点 | 提交派生 |\n"
         "|---|---|---|---|\n"
         "| selected | TgFilterPanel.tsx:600 | TgFilterPanel.tsx:152 | TgFilterPanel.tsx:152 |\n"
         "| probes.status | TgFilterPanel.tsx:600 | 无（仅展示，TgFilterPanel.tsx:156） | 无（不进提交集） |\n")
-    check("T39 状态类判断缺三查表必拒", validate_body(state_bad, 1343)[0] is False)
-    check("T40 三查表齐全且带 file:line 必过", validate_body(state_good, 1343)[0] is True)
-    check("T41 三查表提交派生缺 file:line 必拒",
+    check("T40 状态类判断缺三查表必拒", validate_body(state_bad)[0] is False)
+    check("T41 三查表齐全且带 file:line 必过", validate_body(state_good)[0] is True)
+    check("T42 三查表提交派生缺 file:line 必拒",
           validate_body(state_good.replace("| TgFilterPanel.tsx:152 | TgFilterPanel.tsx:152 |",
-                                           "| TgFilterPanel.tsx:152 | ingest() |"), 1343)[0] is False)
-    # BUG-1346（19:02 用户裁定）：v3 把「谁确认」与「结果」拆开，并派生整单结论。
-    cl_v3 = cl_head + (
-        "## 检查清单\n"
-        "| # | 分支 | 做什么 | 怎么检查 | 通过判据 | 确认前 | 确认后 | 结果 | 证据 |\n"
-        "|---|---|---|---|---|---|---|---|---|\n"
-        "| C1 | 搜索命中成功 | 输入标题 | 真栈读列表 | 返回该条 | ☑ | ☐ | OK | t1 |\n"
-        "| C2 | 搜索失败空结果 | 输入不存在词 | 真栈读列表 | 空态可见 | ☐ | ☐ | 未判 | — |\n"
-        "| C3 | 边界：清空回退 | 清空搜索框 | 真栈读列表 | 恢复全量 | ☑ | ☐ | NG | t3 |\n"
-        "## 限制与 NG\n"
-        "- C3 NG → 新 BUG BUG-1347；复测：装回旧实现必红\n"
-        "- 清单结论: NG 退回\n")
-    check("T42 v3 单一结果 + 派生结论通过", validate_body(cl_v3, 1346)[0] is True)
-    check("T43 结果写 ☐OK ☐NG 双未判必拒",
-          validate_body(cl_v3.replace("| ☐ | OK |", "| ☐ | ☐OK ☐NG |", 1))[0] is False)
-    check("T44 结论与逐行派生不一致必拒",
-          validate_body(cl_v3.replace("- 清单结论: NG 退回", "- 清单结论: 待确认"), 1346)[0] is False)
-    check("T45 确认后自签必拒",
-          validate_body(cl_v3.replace("| ☑ | ☐ | OK |", "| ☑ | ☑ | OK |", 1))[0] is False)
-    check("T46 结果 OK 但确认前未勾必拒",
-          validate_body(cl_v3.replace("| ☑ | ☐ | OK |", "| ☐ | ☐ | OK |", 1))[0] is False)
-    check("T47 缺整单结论行必拒",
-          validate_body(cl_v3.replace("- 清单结论: NG 退回\n", ""), 1346)[0] is False)
-    # BUG-1347（19:14 用户裁定）：确认前/确认后是同一项的两个时点，各自单选 OK/NG。
-    cl_v4 = cl_head + (
-        "## 检查清单\n"
-        "| # | 分支 | 做什么 | 怎么检查 | 确认前 | 确认后 | 证据 |\n"
-        "|---|---|---|---|---|---|---|\n"
-        "| C1 | 搜索命中成功 | 输入标题 | 真栈读列表 | NG | OK | t1 |\n"
-        "| C2 | 搜索失败空结果 | 输入不存在词 | 真栈读列表 | NG | NG | t2 |\n"
-        "| C3 | 边界：清空回退 | 清空搜索框 | 真栈读列表 | OK | OK | t3 |\n")
-    check("T48 v4 两时点 OK/NG 直接通过（无需结论行/NG 段）", validate_body(cl_v4)[0] is True)
-    check("T49 v4 确认前写 ☐OK ☐NG 必拒",
-          validate_body(cl_v4.replace("| NG | OK |", "| ☐OK ☐NG | OK |", 1))[0] is False)
-    check("T50 v4 确认前 OK 的行不需额外注明",
-          validate_body(cl_v4.replace("| OK | OK | t3 |", "| OK | OK | — |"))[0] is True)
-    check("T51 v4 确认前 NG 的行不要求限制与 NG 段",
-          "限制与 NG" not in cl_v4 and validate_body(cl_v4)[0] is True)
+                                           "| TgFilterPanel.tsx:152 | ingest() |"))[0] is False)
     print("SELFTEST %d/%d%s" % (checks - len(failed), checks,
                                 "" if not failed else " FAILED=" + str(failed)))
     return 1 if failed else 0
