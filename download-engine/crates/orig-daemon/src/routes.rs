@@ -400,11 +400,13 @@ async fn redownload_one(
         }
     }
     orig_core::engine::clear_resume_ticket(&output).await;
-    // 字节归零后重建任务：进度从 0 起，total 由 probe 重新探测；probe 失败
-    // 时 requeue 内部回退 rec.total（此时已被清零）——  conservative 但诚实。
+    // BUG-1345：字节归零，但 total 必须保留原值作为探测失败的回退。
+    // 旧实现把 total 清零 ⇒ probe 失败时 requeue 用 `rec.total=0` 构造任务 ⇒
+    // `block_map.all_done()` 对空块集恒 true ⇒ 立刻 Completed ⇒
+    // 空文件算出 SHA-256 e3b0c442… 被当成「已校验」，即用户看到的 0K「已完成」。
+    // 新任务仍会 probe 覆盖 total；保留旧值只影响「探测不到」的降级路径。
     let mut clean = rec.clone();
     clean.downloaded = 0;
-    clean.total = 0;
     clean.error = None;
     clean.content_hash = None;
     if let Some(store) = &st.task_store {

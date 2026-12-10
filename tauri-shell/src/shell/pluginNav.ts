@@ -44,10 +44,13 @@ export function usePluginNavItems(): PluginNavItem[] {
         .then((c) => {
           if (!alive) return
           const next = (c.plugins ?? [])
-            // 插件装上即可用（2026-11-19 修复）：有声明式页面（ui）**或** 自带数据服务
-            // （hasService，service 型）的已启用插件都要生成侧栏入口。旧条件只认 ui，
-            // 导致 service 型插件装上后侧栏无浏览入口（用户报「Navi 没对应的浏览」）。
-            .filter((p) => p.enabled && (p.ui || (p as { hasService?: boolean }).hasService))
+            // BUG-1344：侧栏入口 = 后端 `/api/plugins/:id/ui` 真能出页面的插件。
+            // 唯一判据是 manifest `ui` —— 上面 DaemonPlugin.ui 的类型注释已写明
+            // 「没有值的插件不会产生导航位」。`hasService` 只表示子服务在跑，
+            // 不表示它有声明式页面：水印检测就是 hasService=true / ui=undefined，
+            // 旧条件把它放进侧栏，点开必 404（实测响应 plugin declares no declarative ui）。
+            // 纯后台能力插件不进侧栏，仍留在插件管理表格里可见。
+            .filter((p) => p.enabled && !!p.ui)
             .map((p) => ({ id: p.id, label: p.label }))
           // 只在内容真变时 setState，避免每轮刷新都触发重渲染（侧栏是高频挂载点）。
           setItems((prev) =>

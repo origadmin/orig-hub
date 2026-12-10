@@ -42,6 +42,8 @@ const NIC_PALETTE = [
 ]
 
 const UNASSIGNED = 255
+/** 空输入的 SHA-256 —— 0 字节文件也会算出这个值，不能被当成完整性凭据（BUG-1345）。 */
+const EMPTY_SHA256 = 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855'
 
 export function DownloadDetailSheet({
   item,
@@ -63,6 +65,11 @@ export function DownloadDetailSheet({
   // BUG-1326：任务详情与任务行共用同一套打开动作，杜绝两处各写一份 Tauri IPC。
   const { openFile, openDir } = useFileActions(item.dest_path)
   const downloads = useStore((s) => s.downloads)
+  // BUG-1345：0 字节 / 空串 SHA-256（e3b0c442…）不算已校验。
+  // 单文件大小判据只在详情这一处派生，不复制进别处（唯一真源）。
+  const integrityVerified = Boolean(
+    item.hash_sha256 && item.total_size > 0 && item.hash_sha256 !== EMPTY_SHA256,
+  )
   const statusLabel = t(STATUS_KEY[item.status] ?? STATUS_KEY.idle)
   /**
    * BUG-922 / BUG-921：全局代理状态槽恒在。真源 `GET /api/config`（bug-911 已做
@@ -194,17 +201,19 @@ export function DownloadDetailSheet({
             {t('download.detail.blocksUnit')}
             {item.blocks_total ? t('download.detail.perBlock', { size: formatBytes(Math.ceil((item.total_size || 0) / (item.blocks_total || 1))) }) : ''}
           </span>
-          {/* BUG-711：完整性凭据。完成且有 sha256 ⇒ 已校验；完成但没指纹 ⇒ 明说「未校验」，
-              不让「100%」冒充「文件是完整的」。 */}
+          {/* BUG-711 / BUG-1345：完整性凭据。完成且有 sha256 ⇒ 已校验；
+              完成但没指纹 ⇒ 明说「未校验」，不让「100%」冒充「文件是完整的」。
+              BUG-1345 实测：0 字节文件的 SHA-256 恰是 e3b0c442…，旧实现只判 hash 非空
+              就把 0K 损坏文件标成「已校验」。空字节 / 空串哈希一律不认作已校验。 */}
           {item.status === 'completed' ? (
             <span
-              className={item.hash_sha256 ? 'font-mono text-emerald-500' : 'font-mono text-amber-500'}
-              title={item.hash_sha256 ?? t('download.detail.notVerifiedHint')}
+              className={integrityVerified ? 'font-mono text-emerald-500' : 'font-mono text-amber-500'}
+              title={integrityVerified ? String(item.hash_sha256) : t('download.detail.notVerifiedHint')}
               data-testid="download-integrity"
-              data-verified={item.hash_sha256 ? '1' : '0'}
+              data-verified={integrityVerified ? '1' : '0'}
             >
-              {item.hash_sha256
-                ? t('download.detail.verified', { hash: item.hash_sha256.slice(0, 12) })
+              {integrityVerified
+                ? t('download.detail.verified', { hash: String(item.hash_sha256).slice(0, 12) })
                 : t('download.detail.notVerified', undefined, '未校验')}
             </span>
           ) : null}
@@ -245,7 +254,10 @@ export function DownloadDetailSheet({
             >
               {item.dest_path ?? t('download.item.errPathMissingOpen')}
             </code>
+            {/* BUG-1345：同一动作在行内是 size="sm"(h-8)，详情里也必须 h-8 ——
+                不给 size 会落到默认 h-9，与左侧行按钮差 4px。 */}
             <Button
+              size="sm"
               variant={TONE_VARIANT.secondary}
               title={t('download.item.revealTitle')}
               data-testid="download-detail-open-file"
@@ -254,6 +266,7 @@ export function DownloadDetailSheet({
               {t('download.item.openFile')}
             </Button>
             <Button
+              size="sm"
               variant={TONE_VARIANT.secondary}
               title={t('download.item.openDirTitle')}
               data-testid="download-detail-open-dir"

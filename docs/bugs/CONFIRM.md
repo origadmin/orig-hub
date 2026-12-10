@@ -328,3 +328,16 @@
 
 > 实体回写：12 条含单列 `检查结果` 的表已改为 `修复前 / 修复后` 两列状态描述；复扫旧表 0 条。
 > 门禁：`bug_create.py` self-test 47/47；`check_bug_content.py` 40/40；`bug_checklist_audit.py` 12/12；`check-docs.py` fail=0。
+
+## 二十六、2026-12-10 20:16：BUG-1344/1345 真修复（用户二次发同组截图）
+
+> 18:55 只建档未修；20:16 用户再发同组截图。本轮**实际改代码**，不再只登记。
+
+| BUG | 根因 | 修复落点 | 检查结果 |
+|---|---|---|---|
+| BUG-1344 (`b147c1c`) | `pluginNav.ts` 把 `hasService` 当页面入口；水印插件 `hasService=true / ui=undefined` ⇒ 侧栏有入口、后端必 404（实测 `plugin declares no declarative ui`） | `tauri-shell/src/shell/pluginNav.ts` 过滤器改 `p.enabled && !!p.ui`，与 `DaemonPlugin.ui` 类型注释「无 ui 不产生导航位」一致 | OK |
+| BUG-1345 (`5592fdf`) a | 详情按钮无 `size` ⇒ 默认 h-9，行内 sm ⇒ h-8，差 4px | `DownloadDetailSheet.tsx` 两枚按钮加 `size="sm"` | OK |
+| BUG-1345 b/c/d | `redownload_one` 清零 `total` ⇒ probe 失败回退 `total=0` ⇒ `all_done()` 对空块集恒 true ⇒ 立刻 Completed + 空哈希 `e3b0…`；详情只凭 hash 非空显示「已校验」 | `routes.rs` 重下保留原 `total`；`DownloadDetailSheet.tsx` 增 `integrityVerified`（`total_size>0` 且 hash 非 `EMPTY_SHA256`） | OK |
+
+> 判据：`tauri-shell/verify/verify_bug1344_1345.cjs` **11 passed / 0 failed**（S1–S11）；反向证伪装回 `hasService` 或 + `clean.total=0` ⇒ **4 条必红**，恢复后 11/11。
+> 编译：`cargo check -p orig-daemon -p orig-core` **Finished**（仅既有 warning）；`npx tsc --noEmit` **0 error**。未改另一会话的引擎文件。
