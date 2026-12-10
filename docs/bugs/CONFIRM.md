@@ -194,3 +194,14 @@
 |---|---|---|---|---|---|---|---|
 | BUG-1339 (`1045956`) | `scripts/bug_create.py::validate_checklist` + git-bug 实体正文 + `docs/bugs/CONFIRM.md` | 清单只有四列、无判定列，能写不能勾；无「确认前/确认后」双态，AI 自检与用户验收混同；无 NG 分支要求与出口，也无全绿守卫。实测 1340 条实体中判定行 0、旧口径不可判定行 20 | 版本化校验：`number≥1339` 要求 `确认前/确认后/证据` 三列 + 三态勾选（`☐OK ☐NG`/`☑OK`/`☑NG`），`确认后` 建档必须未判、`☑OK` 必带证据、`☑NG` 必须在 `## 限制与 NG` 给出口；新增 `bug_checklist_audit.py`（≥100 判定行且 NG=0 判 ANOMALY 退出 1，并报旧口径覆盖率）；`check_bug_content` V9 走版本化 + T37–T39；`bug-registry.md §一·五` 落规格；`AGENTS.md §4/§8` 加判据（146 行） | `bug_checklist_audit --self-test` 9/9；`check_bug_content --self-test` 全 PASS（含 T38 自签必红、T39 NG 无出口必红）；`verify_doc_first` 14/14（V10e 退役表述必红）；`check-docs` fail=0 | ☑OK | ☐OK ☐NG | `stage:完成`（待用户验收） |
 | BUG-1338 待拍板 A (`42f9a7d`) | `scripts/check-docs.py` 枚举 + 4 篇 `docs/design/specs/*` front-matter | 8 条存量 C1a/C1d 红：topic `architecture`/`engine`、module `engine+plugin+shell`/`engine+plugin+installer`/`engine/daemon`/`engine/tg + engine/media` 不在枚举内；`tg-range-and-precheck-index.md` 缺 decided-by/at | 按 A 扩枚举：`TOPICS` 增 `architecture`/`plugin`，`MODULES` 增 `engine+plugin`/`engine+daemon`；4 篇归一化（plugin 两篇 → `engine+plugin`；daemon → `engine+daemon`；tg-range topic→`tg`、module→`engine`）并补 `decided-by`/`decided-at`/`landed-in` | `python scripts/check-docs.py` → **fail=0**（原 8 条全清） | ☑OK | ☐OK ☐NG | `stage:完成`（待用户验收） |
+
+## 十五、2026-12-10 17:30：BUG-1329 复报与预检链路四条缺陷（均未修复，待拍板/待修）
+
+> 用户 17:19 复报：BUG-1329 方案不合理，且预检链路多处不可用。只登记事实，**没有任何代码改动**，不替用户签收。
+
+| BUG | 对象 · 位置 | 现象 | 当前处置 | 确认前 | 确认后 |
+|---|---|---|---|---|---|
+| BUG-1329 (`5720e06`) | `TgFilterPanel.tsx` 预检卡片「跳过入库」`tg-filter-probe-skip` | 「跳过」与勾选抢同一个 `selected` 状态位（删除 key + 写 `status=unknown`），单条/多条同构冲突；原 A/B/C 三选项被用户否决 | 已重定义：行级三态 `待定/入库/不入库`，删除「跳过入库」按钮，组行聚合；stage:方案评审，**未改代码** | ☐OK ☐NG | ☐OK ☐NG |
+| BUG-1340 (`915e2ce`) | `orig-watermark-detect` 插件 OCR 执行段 | `POST /watermark/detect` 实测 502 `watermark-detect-plugin-failed`（插件回 `ok=false`）；雪碧图 370s 视频首生成 66s | 待定位插件 error（宿主未透出）；先让 502 带原文 + 启动自检 tesseract/chi_sim | ☐OK ☐NG | ☐OK ☐NG |
+| BUG-1341 (`f037e2f`) | `TgFilterPanel.tsx` 帧渲染 + `probe_unknown_frame` | 帧仅当 `status==='ok' && dataUrl` 才出图，否则渲染裸 `?`；稀疏探测中段解不出即 `unknown + dataUrl:null` | 待改：透出 reason、`unknown` 给可读占位与「拉取该帧」动作 | ☐OK ☐NG | ☐OK ☐NG |
+| BUG-1342 (`229638b`) | 黑名单配置面 | 后端 `GET/POST/DELETE /api/media/watermark-blacklist` 实测 200 且可写；前端仅 `ItemEditDialog.tsx:546` 内嵌，预检与全局设置零入口，列表为空 | 待加：预检卡片入口 + 全局管理面 + 空态说明 | ☐OK ☐NG | ☐OK ☐NG |
