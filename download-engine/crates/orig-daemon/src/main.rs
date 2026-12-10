@@ -111,7 +111,17 @@ impl orig_media::state::WatermarkDetectProvider for PluginWatermarkDetector {
             ))
         }
         if payload.get("ok") != Some(&serde_json::Value::Bool(true)) {
-            return Err("watermark plugin response must carry ok=true".to_string())
+            /* BUG-1340：插件用 HTTP 200 + `ok:false` 表达「我跑了但失败」，
+               真正的根因（tesseract 语言包路径、缺可执行体、雪碧图不存在…）全在
+               `error` 里。旧实现只回一句「must carry ok=true」，等于把根因丢掉，
+               排查必须先绕过宿主直连插件才知道原因。这里把插件正文带出去。 */
+            let detail = payload
+                .get("error")
+                .and_then(|v| v.as_str())
+                .unwrap_or("no error detail");
+            return Err(format!(
+                "watermark plugin response must carry ok=true: {detail}"
+            ))
         }
         let hits = payload
             .get("hits")

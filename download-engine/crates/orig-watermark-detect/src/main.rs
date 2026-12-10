@@ -12,6 +12,11 @@
 use axum::{routing::post, Json, Router};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+/// BUG-1340：同时跑的 tesseract 进程数上界。实测单帧 ~1.3s，93 帧串行会撞上
+/// 插件 120s 超时；4 路并发把总耗时压到约 1/4，又不把 CPU/进程表打满。
+const OCR_CONCURRENCY: usize = 4;
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -140,16 +145,25 @@ fn tessdata_dir() -> Option<PathBuf> {
     }
 }
 
-async fn crop_tile(src: &Path, rect: (u32, u32, u32, u32), out: &Path) -> Result<(), String> {
+/// BUG-1340：Tesseract 4/5 把 `TESSDATA_PREFIX` 当「装 `.traineddata` 的目录」本身，
+/// 直接拼 `<prefix>/<lang>.traineddata`。旧实现传 `dir.parent()`（Tesseract 3 约定），
+/// 5.5.3 上必然 `Error opening data file .../tessdata/../chi_sim.traineddata`。
+/// 抽纯函数只为可单测：判据钉住「前缀 = tessdata 目录」，不依赖本机装没装 tesseract。
+fn tessdata_prefix(dir: &std::path::Path) -> &std::path::Path {
+    dir
+}
+
+/// BUG-1340：从**已解码的整图**裁一格。旧实现每格 `image::open` 一次（93 格 = 93 次
+/// 3840×2160 JPEG 解码），是 135s 里最大浪费；这里整图只解一次，本函数只裁剪。
+fn crop_tile_from(img: &image::DynamicImage, rect: (u32, u32, u32, u32), out: &Path) -> Result<(), String> {
     let (x, y, w, h) = rect;
-    let img = image::open(src).map_err(|e| format!("open sprite failed: {e}"))?;
     // 边界钳制：manifest 的 tile_w/tile_h 来自预览配置，可能与图像实际尺寸差 1-2px。
     let (x, y) = (x.min(img.width().saturating_sub(1)), y.min(img.height().saturating_sub(1)));
     let w = w.min(img.width().saturating_sub(x)).max(1);
     let h = h.min(img.height().saturating_sub(y)).max(1);
-    let tile = img.crop_imm(x, y, w, h);
-    tile.save(out).map_err(|e| format!("write tile failed: {e}"))?;
-    Ok(())
+    img.crop_imm(x, y, w, h)
+        .save(out)
+        .map_err(|e| format!("write tile failed: {e}"))
 }
 
 async fn ocr_tile(png: &Path) -> Result<String, String> {
@@ -178,7 +192,7 @@ async fn ocr_tile(png: &Path) -> Result<String, String> {
     let mut cmd = tokio::process::Command::new(&exe);
     cmd.arg(png).arg("stdout").arg("--psm").arg("11").arg("-l").arg("chi_sim+eng").arg("tsv");
     if let Some(dir) = tessdata_dir() {
-        cmd.env("TESSDATA_PREFIX", dir.parent().unwrap_or(&dir));
+        cmd.env("TESSDATA_PREFIX", tessdata_prefix(&dir));
     }
     let out = cmd.output().await.map_err(|e| format!("tesseract spawn failed: {e}"))?;
     if !out.status.success() {
@@ -218,20 +232,59 @@ async fn detect(Json(req): Json<DetectRequest>) -> Json<DetectResponse> {
     }
     let min_conf: f64 = std::env::var("ORIG_WATERMARK_OCR_MIN_CONF")
         .ok().and_then(|v| v.parse().ok()).unwrap_or(30.0);
-    let mut hits = Vec::new();
-    let mut errs = Vec::new();
+    // BUG-1340：整图只解码一次；旧实现每格 image::open 是 135s 的主因。
+    let src_for_decode = src.clone();
+    let sprite = match tokio::task::spawn_blocking(move || image::open(&src_for_decode)).await {
+        Ok(Ok(img)) => Arc::new(img),
+        Ok(Err(e)) => {
+            return Json(DetectResponse {
+                ok: false,
+                hits: Vec::new(),
+                error: Some(format!("open sprite failed: {e}")),
+            })
+        }
+        Err(e) => {
+            return Json(DetectResponse {
+                ok: false,
+                hits: Vec::new(),
+                error: Some(format!("sprite decode task failed: {e}")),
+            })
+        }
+    };
+    // BUG-1340：93 格串行 OCR ≈ 120s，正好撞上插件 120s 超时（宿主 502）。
+    // 语义不变（仍逐格 OCR、仍不写 verdict），只把执行改成有界并发：
+    // 每帧独立命名临时文件，Semaphore 钉死同时在跑的 tesseract 进程数。
+    let permits = Arc::new(tokio::sync::Semaphore::new(OCR_CONCURRENCY));
+    let mut tasks = tokio::task::JoinSet::new();
     for idx in &req.frame_indices {
         let Some(rect) = tile_rect(*idx, req.cols, req.tile_w, req.tile_h) else { continue };
         let png = tmp.join(format!("tile-{idx}.png"));
-        if let Err(e) = crop_tile(&src, rect, &png).await {
-            errs.push(format!("tile {idx}: {e}"));
-            continue
+        let png_crop = png.clone();
+        let sprite = Arc::clone(&sprite);
+        let permits = Arc::clone(&permits);
+        let idx = *idx;
+        tasks.spawn(async move {
+            let _permit = permits.acquire().await.expect("OCR semaphore is never closed");
+            let crop = tokio::task::spawn_blocking(move || crop_tile_from(&sprite, rect, &png_crop)).await
+                .unwrap_or_else(|e| Err(format!("crop task failed: {e}")));
+            let result = match crop {
+                Ok(()) => ocr_tile(&png).await,
+                Err(e) => Err(e),
+            };
+            let _ = tokio::fs::remove_file(&png).await;
+            (idx, rect, result)
+        });
+    }
+    let mut hits = Vec::new();
+    let mut errs = Vec::new();
+    while let Some(joined) = tasks.join_next().await {
+        match joined {
+            Ok((idx, rect, Ok(tsv))) => {
+                hits.extend(parse_tsv(&tsv, idx, rect.0 as i64, rect.1 as i64, min_conf));
+            }
+            Ok((idx, _, Err(e))) => errs.push(format!("tile {idx}: {e}")),
+            Err(e) => errs.push(format!("tile task failed: {e}")),
         }
-        match ocr_tile(&png).await {
-            Ok(tsv) => hits.extend(parse_tsv(&tsv, *idx, rect.0 as i64, rect.1 as i64, min_conf)),
-            Err(e) => errs.push(format!("tile {idx}: {e}")),
-        }
-        let _ = tokio::fs::remove_file(&png).await;
     }
     let _ = tokio::fs::remove_dir(&tmp).await;
     // 只要有格成功 OCR 就算 ok；全失败时回明确错误，绝不返回空 hits 冒充「没水印」。
@@ -303,5 +356,26 @@ mod tests {
         assert_eq!(hits[0].bbox_x, 3852);
         assert_eq!(hits[0].bbox_y, 246);
         assert!(!serde_json::to_string(&hits[0]).unwrap().contains("verdict"));
+    }
+
+    /// BUG-1340：`TESSDATA_PREFIX` 必须就是 tessdata 目录本身。
+    /// 旧实现传 `dir.parent()`（Tesseract 3 约定），5.5.3 上拼出
+    /// `<bin>/tesseract/chi_sim.traineddata` 必然加载失败；语言包明明在 tessdata/ 里。
+    /// 这条不跑 OCR、不依赖本机装没装 tesseract，可当常驻判据。
+    #[test]
+    fn tessdata_prefix_is_the_tessdata_dir_itself_bug1340() {
+        let dir = std::path::Path::new("AppData/Local/OrigHub/bin/tesseract/tessdata");
+        let prefix = tessdata_prefix(dir);
+        assert_eq!(prefix, dir, "前缀必须指向 tessdata 目录，而不是它的父目录");
+        assert_ne!(prefix, dir.parent().unwrap(), "指向父目录会让 tesseract 拼错语言包路径");
+        assert!(prefix.ends_with("tessdata"), "前缀末段必须是 tessdata（不依赖盘符/用户名）");
+    }
+
+    #[test]
+    fn ocr_concurrency_is_bounded_bug1340() {
+        assert!(
+            (2..=8).contains(&OCR_CONCURRENCY),
+            "并发度必须有界且不为 1：否则 93 帧仍会撞 120s 超时"
+        );
     }
 }
