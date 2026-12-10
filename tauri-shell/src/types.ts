@@ -457,6 +457,19 @@ export interface TgMonitorFilterHit {
   height?: number
 }
 
+/**
+ * 2026-12-11 用户终局裁定 #38–#40：入库前探测帧 OCR 的**行级标记**。
+ * 只有一个真源 verdict：0 未标注 / 1 正常 / 2 脏水印；名单配置与此正交。
+ * texts = 通过「命中≥2帧 + 跨度≥30s」准入的归并文字（证据，不是分类）。
+ */
+export interface TgProbeWatermarkMark {
+  /** 与 api/media.ts 的 `WatermarkVerdict` 逐字同源（0/1/2），此处用字面量避免反向依赖 api 层。 */
+  verdict: 0 | 1 | 2
+  texts: string[]
+  reason?: string | null
+  ocrOk: boolean
+}
+
 /** BUG-1310：入库前预检结果。unknown / cancelled 都是一等状态，不等于干净或可播。 */
 export interface TgMediaProbeResult {
   status: 'ok' | 'unknown'
@@ -478,6 +491,8 @@ export interface TgMediaProbeResult {
     reason?: string | null
     dataUrl?: string | null
   }>
+  /** 2026-12-11 #38：入库前 OCR 行级标记，与入库后 watermarkVerdict 同一真源。 */
+  watermark?: TgProbeWatermarkMark
 }
 
 

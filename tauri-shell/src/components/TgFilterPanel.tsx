@@ -34,8 +34,12 @@ import {
   createSeries,
   getSeries,
   attachEpisodeImages,
+  WATERMARK_VERDICT_DIRTY,
+  WATERMARK_VERDICT_ORIGINAL,
+  WATERMARK_VERDICT_UNKNOWN,
+  watermarkVerdictLabelKey,
   type ContentType,
-  type WatermarkRefBadge,
+  type WatermarkVerdict,
 } from '../api/media'
 import { TgHitDetail, TgHitRow } from './tg/TgHitUnit'
 import { contentTitleOf } from './tg/contentTitle'
@@ -665,18 +669,45 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
     [],
   )
 
-  /** 2026-12-11：TG 行水印徽标——一次请求拿全页摘要，禁止逐行 N+1。
-   *  只标识不拦截：新水印优先提示，已登记按黑/白/中间态着色。 */
-  const [watermarkBadges, setWatermarkBadges] = useState<Record<string, WatermarkRefBadge>>({})
+  /** 2026-12-11 终局裁定 #38–#40：入库行水印标记**只有一个真源 verdict**（0/1/2）。
+   *  已入库条目：一次请求拿全页 by-refs 摘要（禁逐行 N+1）取 `media_item.watermark_verdict`；
+   *  未入库条目：入库前探测帧 OCR 直接出 verdict（见 `probes`）。两者只在渲染处汇合，
+   *  名单（黑/白/中间）是配置，绝不参与标记。 */
+  const [watermarkVerdicts, setWatermarkVerdicts] = useState<Record<string, WatermarkVerdict>>({})
   useEffect(() => {
     let alive = true
     const refs = [...new Set(visibleUnits.flatMap((u) => unitRefs(u).map((x) => x.ref)))]
-    if (refs.length === 0) { setWatermarkBadges({}); return }
+    if (refs.length === 0) { setWatermarkVerdicts({}); return }
     void findMediaItemsByRefs('tg', refs, true)
-      .then((d) => { if (alive) setWatermarkBadges(d.watermarks) })
+      .then((d) => {
+        if (!alive) return
+        const next: Record<string, WatermarkVerdict> = {}
+        for (const [ref, badge] of Object.entries(d.watermarks)) {
+          next[ref] = badge.verdict
+        }
+        setWatermarkVerdicts(next)
+      })
       .catch(() => {})
     return () => { alive = false }
   }, [visibleUnits, unitRefs])
+
+  /** 单条视频/相册组同一入口：verdict 只来自探测 OCR 或已入库真源，空名单也有标记。 */
+  const watermarkMarkVerdict = useCallback(
+    (u: (typeof units)[number]): WatermarkVerdict => {
+      const probeVerdict = probes[u.key]?.result?.watermark?.verdict
+      if (probeVerdict === WATERMARK_VERDICT_DIRTY || probeVerdict === WATERMARK_VERDICT_ORIGINAL) {
+        return probeVerdict
+      }
+      let best: WatermarkVerdict = WATERMARK_VERDICT_UNKNOWN
+      for (const { ref } of unitRefs(u)) {
+        const v = watermarkVerdicts[ref]
+        if (v === WATERMARK_VERDICT_DIRTY) return WATERMARK_VERDICT_DIRTY
+        if (v === WATERMARK_VERDICT_ORIGINAL) best = WATERMARK_VERDICT_ORIGINAL
+      }
+      return best
+    },
+    [probes, watermarkVerdicts, unitRefs],
+  )
 
   /**
    * BUG-1168 / BUG-1263：dev-only 只读探针只暴露单元清单，不再暴露「登记态」。
@@ -1440,15 +1471,8 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
             // BUG-563：视频/音频时长。单条 = 该消息时长；相册 = 成员时长之和
             // （相册口径下「这组视频一共多长」是用户决策要看的信息）。
             const totalDuration = u.members.reduce((sum, m) => sum + (m.duration ?? 0), 0)
-            // 水印徽标：组内任一成员有新水印就提示「新」；否则按黑>中间>白取代表态。
-            const badges = unitRefs(u)
-              .map((x) => watermarkBadges[x.ref])
-              .filter((b): b is WatermarkRefBadge => b != null && b.state !== 'none')
-            const watermarkBadge =
-              badges.find((b) => b.state === 'new')
-              ?? badges.find((b) => b.state === 'black')
-              ?? badges.find((b) => b.state === 'middle')
-              ?? badges.find((b) => b.state === 'white')
+            // 水印标记：唯一真源 verdict（探测 OCR 或已入库判定），单条与组同一入口。
+            const markVerdict = watermarkMarkVerdict(u)
             return (
               <div
                 key={k}
@@ -1492,30 +1516,22 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
                   albumN={isAlbum ? u.members.length : undefined}
                   status={
                     <>
-                    {watermarkBadge ? (
+                    {markVerdict === WATERMARK_VERDICT_UNKNOWN ? null : (
                       <span
                         className={
-                          watermarkBadge.state === 'new'
-                            ? 'text-warning'
-                            : watermarkBadge.state === 'black'
-                              ? 'text-danger'
-                              : watermarkBadge.state === 'white'
-                                ? 'text-success'
-                                : 'text-muted'
+                          markVerdict === WATERMARK_VERDICT_DIRTY
+                            ? 'text-danger'
+                            : markVerdict === WATERMARK_VERDICT_ORIGINAL
+                              ? 'text-success'
+                              : 'text-muted'
                         }
-                        title={t('tg.watermarkBadgeTitle', {
-                          state: watermarkBadge.state,
-                          n: watermarkBadge.newCount,
-                        })}
-                        data-testid="tg-filter-watermark-badge"
-                        data-state={watermarkBadge.state}
-                        data-listState={watermarkBadge.state}
+                        title={t(watermarkVerdictLabelKey(markVerdict))}
+                        data-testid="tg-filter-watermark-mark"
+                        data-verdict={markVerdict}
                       >
-                        {watermarkBadge.state === 'new'
-                          ? t('tg.watermarkBadgeNew', { n: watermarkBadge.newCount })
-                          : t('tg.watermarkBadge', { state: watermarkBadge.state })}
+                        {t(watermarkVerdictLabelKey(markVerdict))}
                       </span>
-                    ) : null}
+                    )}
                     /* BUG-485：不可勾有两种语义，不混成一个「已下载」——
                        本会话提交过 = 「已提交」（等后台落盘），整组已有字节 = 「已下载」。 */
                     submitted.has(k) ? (

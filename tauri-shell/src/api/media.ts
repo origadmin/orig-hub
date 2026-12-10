@@ -1510,10 +1510,13 @@ export async function findMediaItemIdByRef(source: string, ref: string): Promise
 
 /** BUG-1165：by-refs 一次返回 id + 落库 kind。
  *  重归分流必须按 `media_item.kind`（真源），不能拿 TG 消息 type 冒充。 */
-/** TG 入库行水印摘要：state=new/black/white/middle/none；newCount=未登记条数。 */
+/**
+ * 2026-12-11 终局裁定 #39/#40：TG 入库行水印标记**只有一个真源** =
+ * `media_item.watermark_verdict`（0 未标注 / 1 正常 / 2 脏水印）。
+ * new/black/white/middle 分类徽标撤销；名单是配置，不是标记。
+ */
 export interface WatermarkRefBadge {
-  state: 'new' | 'black' | 'white' | 'middle' | 'none'
-  newCount: number
+  verdict: WatermarkVerdict
 }
 
 export async function findMediaItemsByRefs(

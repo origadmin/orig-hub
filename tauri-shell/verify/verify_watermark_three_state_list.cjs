@@ -9,7 +9,13 @@
  *   识别 → 旧 → 标注黑
  *   「主要是新的处理」：新水印必须与旧水印在 UI 上一眼可分。
  *
- * 现状缺口：名单只有黑一态；候选行没有「新」标识；TG 入库行没有任何水印徽标。
+ * 2026-12-11 终局裁定 #40 supersede（范围收缩，非弱化）：
+ *   用户明确「只有脏水印标记，没有分类的标记，和正常标记」——TG 入库行的**标记**
+ *   改为 verdict（0/1/2），new/黑/白/中间分类徽标撤销。主判据迁至
+ *   `verify_watermark_verdict_mark.cjs`（探测帧 OCR → 行级 verdict，自带牙齿）。
+ *   本脚本 T1–T5（名单**配置**三态、候选派生、编辑器）继续有效；T6 由分类徽标
+ *   改写为 verdict 标记检查（与旧实现必红不同，新实现必绿）。
+ *
  * 本判据钉死（不随实现改写）：
  *   T1 名单表有 state 列（black/white/middle），旧库幂等补列。
  *   T2 BlacklistView/读/写 带 state；PATCH 端点可改态。
@@ -17,8 +23,8 @@
  *      blacklisted 保留 = (listState == black)，兼容既有 BL2 判据；命中不写 verdict。
  *   T4 前端 API 有三态类型与改态函数。
  *   T5 候选面板：新徽标 + 待处理计数；名单编辑器每行可选三态。
- *   T6 TG 命中行显示水印徽标（新/黑/白/中间同口径），不拦截入库。
- *   L3 反向：删 state 列 / 新态改死 / 去掉新徽标 / 去掉 TG 徽标 各自必红。
+ *   T6 TG 命中行显示 verdict 标记（脏水印/正常，来自探测 OCR 或已入库真源），不拦截入库。
+ *   L3 反向：删 state 列 / 新态改死 / 去掉新徽标 / 去掉 TG verdict 标记 各自必红。
  *
  * Run: node tauri-shell/verify/verify_watermark_three_state_list.cjs [--teeth]
  */
@@ -84,9 +90,10 @@ function checks(s) {
       && /data-testid="watermark-new-count"/.test(s.panel)
       && /data-testid="watermark-list-state"/.test(s.panel)
       && /'middle'|"middle"/.test(s.panel),
-    // T6：TG 行徽标，且只标识不拦截。
-    t6: /data-testid="tg-filter-watermark-badge"/.test(s.tg)
-      && /listState|watermarkBadge/.test(s.tg),
+    // T6（#40 supersede）：TG 行 verdict 标记，且只标识不拦截。
+    t6: /data-testid="tg-filter-watermark-mark"/.test(s.tg)
+      && /WATERMARK_VERDICT_(DIRTY|ORIGINAL)/.test(s.tg)
+      && !/data-testid="tg-filter-watermark-badge"/.test(s.tg),
   }
 }
 
@@ -97,14 +104,14 @@ function run() {
   ok('T3 候选派生 listState（新=无命中，旧=名单态）', c.t3)
   ok('T4 前端三态类型与改态函数', c.t4)
   ok('T5 候选面板新徽标+待处理计数+三态编辑器', c.t5)
-  ok('T6 TG 命中行水印徽标', c.t6)
+  ok('T6 TG 命中行 verdict 标记（#40 supersede 分类徽标）', c.t6)
   if (process.argv.includes('--teeth')) {
     const clean = src()
     const mutations = [
       ['schema 删 state 列', (x) => ({ ...x, schema: x.schema.replace(/state\s+TEXT\s+NOT\s+NULL\s+DEFAULT\s+'black'/, '') }), 't1'],
       ['派生把 new 改死为 black', (x) => ({ ...x, routes: x.routes.replace('("new".to_string(), None)', '("black".to_string(), None)') }), 't3'],
       ['候选面板删新徽标', (x) => ({ ...x, panel: x.panel.replace('data-testid="watermark-candidate-new"', 'data-testid="x"') }), 't5'],
-      ['TG 行删水印徽标', (x) => ({ ...x, tg: x.tg.replace('data-testid="tg-filter-watermark-badge"', 'data-testid="x"') }), 't6'],
+      ['TG 行删 verdict 标记', (x) => ({ ...x, tg: x.tg.replace('data-testid="tg-filter-watermark-mark"', 'data-testid="x"') }), 't6'],
     ]
     for (const [name, mutate, key] of mutations) {
       const m = checks(mutate(clean))

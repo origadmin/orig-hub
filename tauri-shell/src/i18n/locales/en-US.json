@@ -1620,7 +1620,7 @@
   "tg.filterKeywordChipRemove": "Remove keyword",
   "tg.probeAction": "Pre-ingest probe",
   "tg.probeUnknown": "Unknown: {reason}",
-  "tg.probeFrames": "{n} samples across time (manual review only, not a clean verdict)",
+  "tg.probeFrames": "{n} samples across time · watermark OCR ran (click a frame to zoom; see this row's mark)",
   "tg.probeFrameMissing": "No frame captured at this position",
   "tg.probeFrameZoom": "Click to zoom the {pct}% frame (arrow keys to page)",
   "tg.filterMoreRules": "+{n} more rules",

@@ -341,3 +341,16 @@
 
 > 判据：`tauri-shell/verify/verify_bug1344_1345.cjs` **11 passed / 0 failed**（S1–S11）；反向证伪装回 `hasService` 或 + `clean.total=0` ⇒ **4 条必红**，恢复后 11/11。
 > 编译：`cargo check -p orig-daemon -p orig-core` **Finished**（仅既有 warning）；`npx tsc --noEmit` **0 error**。未改另一会话的引擎文件。
+
+## 二十七、2026-12-11：水印标记终局裁定 BL5（推翻 BL4 分类徽标）
+
+> 用户连报「标记没有，一个都没实现，初始空名单没有任何名单设置过」+ 截图 `watermarkBadge : null`，随后三项拍板（#38 两处都要 / #39 标记一条、配置名单不是一条 / #40 只有脏水印标记和正常标记，哪来的新/旧标记）。
+
+| BUG / 代号 | 修复前 | 修复后 | 检查结果 |
+|---|---|---|---|
+| BL4 分类徽标作标记 | TG 行靠 `by-refs` 的 `state=new/black/white/middle` 派生徽标；空名单/未检测时恒 `watermarkBadge=null`，初始界面零标记 | 行级标记唯一真源改 `watermark_verdict`（0 未标注 / 1 正常 / 2 脏水印）；入库前探测帧 OCR + 入库后 by-refs 同源，单条与组同路径；空名单也出标记 | OK |
+| #40 分类语义 | new/old/黑/白/中间分类徽标 | 只显示脏水印(2)/正常(1) 两态，`tg-filter-watermark-badge` 删除，改 `tg-filter-watermark-mark` | OK |
+| #39 标记 ≠ 配置 | 标记依赖名单 state | 名单三态退为候选面板配置注释；增删名单不改行级 verdict | OK |
+| #38 两处识别 | 只在入库后 detect | 入库前 probe 抽样帧 OCR 出 verdict（未入库行）+ 入库后 detect 写 verdict（已入库行） | OK |
+
+> 判据：`verify_watermark_verdict_mark.cjs` 旧实现 0/7 全红 → 实现后 teeth **13/13**（反向七组必掉）；`verify_watermark_three_state_list.cjs` T6 已 supersede，teeth **10/10**；全量水印判据（variant_merge / ocr_upsample / bug1340 / bug1310 static+teeth / plugin_entry）全绿。规格 `feature-watermark-blacklist.md` BL5 台账与 §5/§6 已收口。

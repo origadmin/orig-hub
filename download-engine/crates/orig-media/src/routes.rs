@@ -6615,68 +6615,27 @@ pub async fn media_item_by_refs(
         ids.insert(r.clone(), json!(id));
         kinds.insert(r.clone(), json!(kind));
     }
-    // 2026-12-11：TG 入库行徽标摘要。一个请求带出全部 refs 的水印态，
-    // 避免前端 N+1；与候选面板共用 blacklist_fold + 名单 state 口径。
+    // 2026-12-11 终局裁定 #39/#40：TG 入库行水印标记**只有一个真源** =
+    // `media_item.watermark_verdict`（0 未标注 / 1 正常 / 2 脏水印）。
+    // 名单（黑/白/中间）是配置，不是标记；new/黑/白/中间分类徽标全部撤销。
+    // 一个请求带出全部 refs 的 verdict，避免前端 N+1。未入库的 ref 不出现（不误报正常）。
     let mut watermarks = serde_json::Map::new();
     if q.with_watermark && !rows.is_empty() {
-        let list: Vec<(i64, String, String)> = st
-            .store
-            .list_watermark_blacklist()
-            .await
-            .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()))?
-            .into_iter()
-            .map(|b| (b.id, b.text, b.state))
-            .collect();
         for (r, (id, _kind)) in &rows {
-            let mut cr = st
+            let mut vr = st
                 .store
                 .conn
                 .query(
-                    "SELECT text FROM media_watermark_candidate \
-                     WHERE item_id = ?1 AND verdict <> ?2",
-                    params![id, WATERMARK_CANDIDATE_IGNORED],
+                    "SELECT watermark_verdict FROM media_item WHERE id = ?1",
+                    params![id],
                 )
                 .await
                 .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()))?;
-            let mut new_count = 0usize;
-            let mut total = 0usize;
-            let mut has_black = false;
-            let mut has_middle = false;
-            while let Some(row) = cr
-                .next()
-                .await
-                .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()))?
-            {
-                total += 1;
-                let text: String = row.get(0).unwrap_or_default();
-                let folded = blacklist_fold(&text);
-                let state = list.iter().find(|(_, b, _)| {
-                    let bf = blacklist_fold(b);
-                    !bf.is_empty() && folded.contains(&bf)
-                }).map(|(_, _, s)| crate::media::watermark_list_state_or_black(s));
-                match state {
-                    Some("black") => has_black = true,
-                    Some("middle") => has_middle = true,
-                    Some(_) => {}
-                    None => new_count += 1,
-                }
-            }
-            // 新水印优先提示；纯已登记项按黑 > 中间 > 白 取代表态。
-            let state = if new_count > 0 {
-                "new"
-            } else if has_black {
-                "black"
-            } else if has_middle {
-                "middle"
-            } else if total == 0 {
-                "none" // 未检测/无候选，不误报成白
-            } else {
-                "white"
+            let verdict = match vr.next().await {
+                Ok(Some(row)) => row.get::<i64>(0).unwrap_or(crate::media::WATERMARK_VERDICT_UNKNOWN),
+                _ => crate::media::WATERMARK_VERDICT_UNKNOWN,
             };
-            watermarks.insert(
-                r.clone(),
-                json!({ "state": state, "newCount": new_count }),
-            );
+            watermarks.insert(r.clone(), json!({ "verdict": verdict }));
         }
     }
     Ok(Json(json!({ "ids": ids, "kinds": kinds, "watermarks": watermarks })))
@@ -8668,7 +8627,7 @@ async fn probe_decode_frame_at(
 fn probe_cancelled_result(reason: &str) -> serde_json::Value {
     let frames = [10u64, 30, 50, 70, 90]
         .iter()
-        .map(|pct| probe_unknown_frame(*pct, reason))
+        .map((|pct| probe_unknown_frame(*pct, reason)))
         .collect::<Vec<_>>();
     json!({
         "status": "unknown",
@@ -8677,6 +8636,118 @@ fn probe_cancelled_result(reason: &str) -> serde_json::Value {
         "cached": false,
         "cancelled": true,
         "frames": frames,
+        "watermark": probe_mark_verdict_at(&[], false, "probe-cancelled"),
+    })
+}
+
+/// 探测帧 OCR → 行级标记真源（2026-12-11 用户终局裁定 #38–#40）。
+/// 只有两态可见：脏水印(verdict=2)/正常(verdict=1)；`ocr_ok=false` ⇒ 未标注(0)，
+/// 绝不静默出「正常」。名单配置（黑/白/中间）与此正交：名单不是标记。
+///
+/// `admitted_texts` = 已过「文字长度 + 命中≥2帧 + 首末跨度≥30s」准入的归并簇文字。
+/// 纯函数：不读库、不碰插件、不写 verdict 真源，判据可脱离 OCR 单测。
+pub fn probe_mark_verdict(admitted_texts: &[String], ocr_ok: bool) -> i64 {
+    if !ocr_ok {
+        return crate::media::WATERMARK_VERDICT_UNKNOWN
+    }
+    if admitted_texts.is_empty() {
+        crate::media::WATERMARK_VERDICT_ORIGINAL
+    } else {
+        crate::media::WATERMARK_VERDICT_DIRTY
+    }
+}
+
+/// 把探测抽出的 JPEG 帧（dataUrl）拼成一张内存雪碧图，直接送 watermark-detect 插件 OCR。
+/// 入库前/入库后走同一插件、同一归并/准入、同一 verdict 真源（用户 #38「两处都要」）。
+///
+/// - 名单空也能识别：这里完全不读 `watermark_blacklist`（用户 #39「配置名单不是一条」）。
+/// - OCR 不可用 / 一帧都没解出 ⇒ verdict=0 未标注，绝不冒充「正常」（BL2/WM6 不变）。
+/// - 单条视频与相册组走同一路径：调用方只喂该单元的探测帧，不按 isAlbum 分支。
+async fn probe_frames_watermark_mark(
+    st: &Arc<AppState>,
+    frames: &[serde_json::Value],
+    duration_secs: Option<i64>,
+) -> serde_json::Value {
+    use base64::Engine;
+    let detector = match st.watermark_detector.as_ref() {
+        Some(d) => d,
+        None => return probe_mark_verdict_at(&[], false, "watermark-ocr-engine-unavailable"),
+    };
+    // dataUrl → JPEG 字节 → 统一缩放到同一格尺寸（探测帧分辨率本就一致；防御性归一化）。
+    let mut tiles: Vec<image::RgbImage> = Vec::with_capacity(frames.len());
+    for f in frames {
+        let Some(url) = f.get("dataUrl").and_then(|v| v.as_str()) else { continue };
+        let Some(b64) = url.strip_prefix("data:image/jpeg;base64,") else { continue };
+        let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(b64) else { continue };
+        let Ok(img) = image::load_from_memory_with_format(&bytes, image::ImageFormat::Jpeg) else { continue };
+        tiles.push(img.to_rgb8());
+    }
+    if tiles.is_empty() {
+        return probe_mark_verdict_at(&[], false, "no-decodable-probe-frames")
+    }
+    let tw = tiles.iter().map(|t| t.width()).max().unwrap_or(0);
+    let th = tiles.iter().map(|t| t.height()).max().unwrap_or(0);
+    if tw == 0 || th == 0 {
+        return probe_mark_verdict_at(&[], false, "probe-frame-zero-size")
+    }
+    let cols = tiles.len() as u32;
+    let mut sprite = image::RgbImage::new(tw * cols, th);
+    for (i, tile) in tiles.iter().enumerate() {
+        let norm = image::imageops::resize(tile, tw, th, image::imageops::FilterType::Lanczos3);
+        image::imageops::overlay(&mut sprite, &norm, (i as u64 * tw as u64) as i64, 0);
+    }
+    let tmp = std::env::temp_dir().join(format!(
+        "orig-hub-probe-wm-{}-{}.png",
+        std::process::id(),
+        uuid::Uuid::new_v4()
+    ));
+    if sprite.save(&tmp).is_err() {
+        return probe_mark_verdict_at(&[], false, "probe-sprite-write-failed")
+    }
+    // 五帧等距抽自 10/30/50/70/90% ⇒ 相邻帧间隔 = 时长 * 20%。
+    // 这样 span_sec 与时间轴同口径，复用候选准入的 T_min=30s 判据。
+    let interval = duration_secs
+        .map(|d| (d as f64 * 0.2).round() as i64)
+        .filter(|v| *v > 0)
+        .unwrap_or(WATERMARK_T_MIN_SEC);
+    let req = WatermarkDetectRequest {
+        item_id: 0, // 入库前无 item，探测纯只读
+        sprite_path: tmp.to_string_lossy().into_owned(),
+        interval,
+        cols,
+        rows: 1,
+        count: cols,
+        tile_w: tw,
+        tile_h: th,
+        frame_indices: (0..cols).collect(),
+    };
+    let result = match detector.detect(req).await {
+        Ok(hits) => {
+            let clusters = cluster_watermark_hits(hits, cols, tw, th);
+            let mut admitted: Vec<String> = Vec::new();
+            for cluster in &clusters {
+                let Some(span) = watermark_span(&cluster.frame_indices, interval, cols) else { continue };
+                if watermark_candidate_admits(&span, &cluster.text) {
+                    admitted.push(cluster.text.clone());
+                }
+            }
+            probe_mark_verdict_at(&admitted, true, "")
+        }
+        Err(e) => {
+            probe_mark_verdict_at(&[], false, &format!("watermark-detect-plugin-failed: {e}"))
+        }
+    };
+    let _ = std::fs::remove_file(&tmp);
+    result
+}
+
+/// verdict 标记的完整下发结构（verdict 真源 + 证据文字 + 原因）。
+fn probe_mark_verdict_at(texts: &[String], ocr_ok: bool, reason: &str) -> serde_json::Value {
+    json!({
+        "verdict": probe_mark_verdict(texts, ocr_ok),
+        "texts": texts,
+        "reason": if reason.is_empty() { serde_json::Value::Null } else { json!(reason) },
+        "ocrOk": ocr_ok,
     })
 }
 
@@ -8984,6 +9055,13 @@ async fn probe_tg_media_inner(
     } else {
         json!(reasons.join("；"))
     };
+    // 入库前 OCR：把抽样帧送插件识别，产出与入库后同一真源的 verdict 标记。
+    // 单条视频与相册组共用本函数（按单元取 target），不按 isAlbum 分支。
+    let duration_secs = format
+        .as_ref()
+        .and_then(|f| f.get("durationSecs"))
+        .and_then(|v| v.as_i64());
+    let watermark = probe_frames_watermark_mark(st, &frames, duration_secs).await;
     Ok(json!({
         "status": status,
         "reason": reason,
@@ -8991,6 +9069,7 @@ async fn probe_tg_media_inner(
         "cached": false,
         "cancelled": false,
         "frames": frames,
+        "watermark": watermark,
         // 诊断字段：不参与判定，只让「为什么没拿到 moov/索引」在响应里可见，
         // 免得每次都要靠猜。total=None 说明总长未知，moov=None 说明没定位到盒子。
         "diag": {
@@ -9041,6 +9120,7 @@ pub async fn probe_tg_media(
             "cached": false,
             "cancelled": false,
             "frames": OFFSETS.iter().map(|pct| probe_unknown_frame(*pct, "探测未完成")).collect::<Vec<_>>(),
+            "watermark": probe_mark_verdict_at(&[], false, "probe-incomplete"),
         }),
     };
     value["cached"] = json!(false);
@@ -24569,6 +24649,22 @@ mod ohc_route_tests {
 #[cfg(test)]
 mod watermark_candidate_tests {
     use super::*;
+
+    #[test]
+    fn probe_mark_verdict_has_only_dirty_and_normal_bug_wm_mark() {
+        // 用户 #40：只有脏水印(2)/正常(1)；ocr_ok=false ⇒ 未标注(0)，不冒充正常。
+        assert_eq!(probe_mark_verdict(&[], false), crate::media::WATERMARK_VERDICT_UNKNOWN);
+        assert_eq!(probe_mark_verdict(&[], true), crate::media::WATERMARK_VERDICT_ORIGINAL);
+        assert_eq!(
+            probe_mark_verdict(&["yeguodj.com".to_string()], true),
+            crate::media::WATERMARK_VERDICT_DIRTY
+        );
+        // 名单配置不参与：同一个 admitted 列表在不同名单下 verdict 恒定。
+        assert_eq!(
+            probe_mark_verdict(&["yeguodj.com".to_string()], true),
+            crate::media::WATERMARK_VERDICT_DIRTY
+        );
+    }
 
     #[test]
     fn span_from_indices_uses_manifest_interval() {

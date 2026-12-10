@@ -1620,7 +1620,7 @@
   "tg.filterKeywordChipRemove": "移除筛选词",
   "tg.probeAction": "入库前预检",
   "tg.probeUnknown": "未知：{reason}",
-  "tg.probeFrames": "跨时间抽样 {n} 帧（仅人工目检，不代表无水印）",
+  "tg.probeFrames": "跨时间抽样 {n} 帧 · 已 OCR 自动识别水印（点帧放大核对；识别结果见本行标记）",
   "tg.probeFrameMissing": "该时间点未取到画面",
   "tg.probeFrameZoom": "点击放大查看第 {pct}% 位置（灯箱内可翻页）",
   "tg.filterMoreRules": "+{n} 条规则",

@@ -3,12 +3,12 @@ status: decided
 topic: media-library
 module: engine+shell
 date: 2026-12-09
-decided-by: 用户裁定（2026-12-09「检查出的视频帧水印带上标识,是否是黑名单列表中的. 入库筛选看标识快速确认」；2026-12-11「识别->登记列表->配置黑/白/中间态名单，新->标识提示，旧->标注黑」）
+decided-by: 用户裁定（2026-12-09「检查出的视频帧水印带上标识,是否是黑名单列表中的. 入库筛选看标识快速确认」；2026-12-11「识别->登记列表->配置黑/白/中间态名单，新->标识提示，旧->标注黑」；2026-12-11 终局 #38–#40「两处都要 / 标记一条，配置名单不是一条 / 只有脏水印标记和正常标记」）
 decided-at: 2026-12-09 / 2026-12-11
-landed-in: 2026-12-09（BUG-1250 黑名单标识）；2026-12-11 扩为三态名单 + 新水印标识
-superseded-by: —
-scope: 水印候选文字三态名单（黑/白/中间）：可编辑文字列表、新水印标识提示、候选与 TG 入库行标注；不把判定权交给机器
-enforced-by: 规格先行于代码；命中只是标识不写 verdict；原厂/第三方裁定权 100% 在人（WM6 不推翻）
+landed-in: 2026-12-09（BUG-1250 黑名单标识）；2026-12-11 扩为三态名单；2026-12-11 终局标记改 verdict 真源（BL5）
+superseded-by: BL4 的「new/黑/白/中间 分类徽标作为标记」部分由 BL5 取代（名单**配置**三态继续有效）
+scope: ① 行级水印标记（verdict 0/1/2，脏水印/正常）——入库前探测帧 OCR 与入库后 detect 同源，单条与组同路径；② 水印候选文字三态名单（黑/白/中间）作为**配置**：可编辑文字列表 + 候选面板注释。标记与名单正交，不把判定权交给机器
+enforced-by: 规格先行于代码；行级标记唯一真源 = watermark_verdict（BL5）；名单命中只是配置注释不写 verdict；原厂/第三方裁定权 100% 在人（WM6 不推翻）
 ref: BUG-1250；docs/design/specs/feature-watermark-candidate-backend.md；docs/design/decisions/watermark-detection-plugin-assessment-2026-12-02.md §4.3/WM5/WM6
 ---
 
@@ -32,11 +32,13 @@ ref: BUG-1250；docs/design/specs/feature-watermark-candidate-backend.md；docs/
 | `BL1` | 黑名单是**识别之后**的过滤/标识工具，不是识别前提——不推翻 WM5：没有黑名单也能出候选，黑名单只给已有候选加「是否命中」标识 | 本文件 §1 | 2026-12-09「检查出的视频帧水印带上标识,是否是黑名单列表中的」 |
 | `BL2` | 命中标识**不写 verdict、不自动标脏**：机器给标识辅助人快速确认，原厂/第三方裁定权仍在人（WM6 不变） | 本文件 §1/§4.2 | 同上「入库筛选看标识快速确认」 |
 | `BL3` | 黑名单与 `media_mark`（自定义标记）、`media_tag`（媒体标签）三者正交、零共享：黑名单匹配候选**文字**，标记挂 item，标签挂 item | 本文件 §3 | 设计裁定（避免重演 WM9/WM10 的混用 NG） |
-| `BL4` | 2026-12-11 用户 NG：名单从纯黑扩为**黑/白/中间三态**（一张表 + state 列）；识别→新（未登记）必须打「新」提示，识别→旧（已登记）按该条 state 标注（黑优先）。重点是**新的处理**；标识只提示、不拦截入库，BL2/WM6 不变 | 本文件 §1–§6；`verify_watermark_three_state_list.cjs` | 「水印标识仍然NG…主要是新的处理。不是错误，不是功能不行」 |
+| `BL4` | 2026-12-11 用户 NG：名单从纯黑扩为**黑/白/中间三态**（一张表 + state 列）；识别→新（未登记）必须打「新」提示，识别→旧（已登记）按该条 state 标注（黑优先）。重点是**新的处理**；标识只提示、不拦截入库，BL2/WM6 不变。**其分类徽标作为标记的部分已被 BL5 取代**；名单三态配置继续有效 | 本文件 §1–§6；`verify_watermark_three_state_list.cjs` | 「水印标识仍然NG…主要是新的处理。不是错误，不是功能不行」 |
+| `BL5` | 2026-12-11 终局裁定：用户连报「标记没有、一个都没实现，初始空名单」后明确——① OCR 识别**入库前+入库后两处都要**；② 识别出的结果是**一条标记**，配置名单不是标记；③ **只有脏水印标记(verdict=2)和正常标记(verdict=1)**，没有 new/old/黑/白/中间分类标记。标记唯一真源 = `media_item.watermark_verdict`（与 BUG-1085 同源）；名单三态退为**配置**，与标记正交。空名单/未入库也必须出标记（来自探测帧 OCR） | 本文件 §1/§2/§5/§6；`verify_watermark_verdict_mark.cjs`（supersede BL4 的分类徽标） | #38「两处都要」/ #39「标记一条，配置名单不是一条」/ #40「哪里来的新/旧标记? 只有脏水印标记…和正常标记」 |
 
 ## 1. 模块定位与边界
 
-- **职责**：① 维护一份可编辑的**水印文字名单**（每条 black/white/middle 三态）；② 候选读出时把文字与名单比对——命中取该条 state，未命中即 `new`（新水印，重点提示）；③ 在候选面板与 TG 入库行呈现标识，辅助人快速确认。
+- **职责**：① 维护一份可编辑的**水印文字名单**（每条 black/white/middle 三态，**配置**，BL5）；② 候选读出时把文字与名单比对，命中取该条 state（候选面板的辅助注释）；③ **行级标记**（TG 入库行）唯一真源 = `WatermarkVerdict`（0 未标注/1 正常/2 脏水印），由入库前探测帧 OCR 或入库后 detect 产出，**不读名单**（BL5）。
+- **标记 ≠ 配置**（BL5）：名单三态是「这条文字算黑/白/中间」的**配置**；标记是「这个条目有没有脏水印」的**判定**。两者正交，名单增删不改写标记，标记产出不依赖名单存在（空名单也出标记）。
 - **不做什么**：
   - **不推翻 WM5**：黑名单不是识别前提。无黑名单时候选照常产出，只是无标识。
   - **不写 verdict / 不自动标脏、不自动忽略**：命中只是标识（BL2）。标原厂/标脏/忽略仍由人在候选面板显式点选，走既有 `PATCH` 端点。
@@ -53,8 +55,9 @@ ref: BUG-1250；docs/design/specs/feature-watermark-candidate-backend.md；docs/
 2. 命中 = 候选 `text` 归一化后**包含**某条黑名单项（归一化后），或与之相等。包含方向为「候选 ⊇ 黑名单项」（黑名单项是水印特征片段，如站点名/频道名）。
 3. 空名单 ⇒ 所有候选 `listState='new'`（不误报为黑/白）；`blacklisted=false`。
 4. 空白/纯标点名单项拒绝写入（避免全命中）。
-5. 派生结果字段 `listState: 'new'|'black'|'white'|'middle'` + `matchedText: string|null`（命中的那条名单原文），随候选 view 下发；`blacklisted: bool` 保留为 `listState==='black'` 的兼容字段。
-6. 未登记（无命中）= `new`，是**重点提示对象**；已登记按该条 state 标注，多条命中时按 black > middle > white 取代表态。
+5. 派生结果字段 `listState: 'new'|'black'|'white'|'middle'` + `matchedText: string|null`（命中的那条名单原文），随候选 view 下发，**仅作候选面板的配置注释**；`blacklisted: bool` 保留为 `listState==='black'` 的兼容字段。
+6. 未登记（无命中）= `new`，是候选面板的**待配置对象**（不是行级标记）；已登记按该条 state 标注，多条命中时按 black > middle > white 取代表态。**TG 入库行的标记不走这套分类**（BL5）。
+7. **行级标记（BL5 唯一真源）**：verdict 0 未标注 / 1 正常 / 2 脏水印。入库前 `probe_tg_media` 把抽样帧拼雪碧图送 watermark-detect OCR，按文字归并命中≥2 帧且首末跨度≥30s 准入 → 有准入文字判脏(2)、OCR 正常执行无准入文字判正常(1)、OCR 不可用/无帧判未标注(0)；入库后 `GET by-refs?withWatermark=true` 直接下发 `media_item.watermark_verdict`。单条视频与相册组同一路径（不按 isAlbum 分支）。空名单也能出标记。
 
 ## 3. 数据模型
 
@@ -80,24 +83,29 @@ CREATE TABLE IF NOT EXISTS watermark_blacklist (
 | `DELETE` | `/api/media/watermark-blacklist/:id` | 删除一项 |
 
 - 候选端点 `GET /api/media/items/:id/watermark/candidates` 的每条候选带 `listState` / `blacklisted`（兼容） / `matchedText`（实时派生）。
-- `GET /api/media/items/by-refs?...&withWatermark=true` 附带 `watermarks: { ref: {state,newCount} }`，一次请求给 TG 入库行徽标，禁止逐行 N+1；无候选返回 `none`，不误报成白。后端 bool 只认 `true/false`，传 `1` 会 400。
+- `GET /api/media/items/by-refs?...&withWatermark=true` 附带 `watermarks: { ref: {verdict} }`（BL5：0/1/2，来自 `media_item.watermark_verdict`），一次请求给 TG 入库行标记，禁止逐行 N+1；未入库的 ref 不出现，不误报成正常。后端 bool 只认 `true/false`，传 `1` 会 400。
+- `POST /api/tg/monitor/probe` 结果附带 `watermark: {verdict,texts,reason,ocrOk}`（BL5：入库前探测帧 OCR 标记），与单条/相册共用；不写库、不读名单。
 - 名单端点与候选读端点都是纯读/轻写，**不触发** ffprobe / 缩略图生成。
 
 ## 5. 前端落点
 
-- 候选面板 `ItemEditDialog.tsx`：候选行加 **`watermark-candidate-new`「新」徽标**（未登记重点提示）+ 面板头 `watermark-new-count` 待处理计数；已登记按三态着色（黑红/白绿/中间灰），黑态保留 `watermark-candidate-blacklist-hit` 兼容标识。
+- **TG 命中/组行——唯一主标记（BL5）**：`TgFilterPanel.tsx` 渲染 `data-testid="tg-filter-watermark-mark"` + `data-verdict={0|1|2}`，文案只取 `watermarkVerdictLabelKey()` 两态——脏水印(2，`text-danger`)/ 正常(1，`text-success`)；verdict=0 不渲染可见标记。**只有脏水印/正常两种标记，没有 new/old/黑/白/中间分类徽标**（`tg-filter-watermark-badge` 已删）。
+  - 真源二选一汇合于同一渲染函数 `watermarkMarkVerdict(u)`：未入库单元取入库前 `probes[u.key]?.result?.watermark?.verdict`（探测帧 OCR）；已入库单元取 `by-refs?withWatermark=true` 的 `watermarks[ref].verdict`（一次请求，禁 N+1）。脏优先于正常，两者优先于未标注。**空名单、未入库、未探测均不读名单**。
+  - 探测入口 `probeUnit` 挂在 `TgHitRow` 的 `children` 模板里，**单条视频与相册组共用**（用户复报「帧在组、视频单独」已按入口层收敛）；探测卡文案 `tg.probeFrames` 明示「已 OCR 自动识别水印（识别结果见本行标记）」。
+  - 入库决策仍是勾选框唯一入口，**标记只提示不拦截**（BUG-1329 用户裁定不变）。
+- 候选面板 `ItemEditDialog.tsx`（BL5 降级为**名单配置注释**，不再是行级标记）：候选行 `watermark-candidate-new` / 三态着色 / `watermark-new-count` / `watermark-candidate-blacklist-hit` 均**仅描述该文字在名单中的配置态**，供人在候选处配黑/白/中间，不进 TG 入库行、不写 `watermark_verdict`。
 - 名单编辑器（输入→列表→三态下拉→删除）与候选区**同屏内联**，每行 `watermark-list-state` 原位切态；入口与 `media_mark` 自定义标记**分开**（BL3）；不新增设置分区。
-- TG 命中/组行：由 `by-refs?withWatermark=true` 摘要渲染 `tg-filter-watermark-badge`（新=琥珀高亮，黑/白/中间同口径）；**只标识不拦截入库**，勾选框仍是唯一决策（BUG-1329 用户裁定不变）。
 - 筛选：`MediaLibraryPanel` 的 `watermarkVerdict` 筛选保持不动；水印标识不新造跨 item 筛选谓词（避免污染 `GET /api/media/items?watermarkVerdict=` 真源）。
 
 ## 6. 判据（verifier-first）
 
-- L1 纯函数：`normalize` / `is_blacklisted`（含 ASCII fold、包含方向、空表、空项拒绝）单测 + 反向。
-- L2 结构：静态核新表、三端点注册、候选 view 新增两字段、前端标识徽标与编辑入口。
-- L3 反向（改坏必 FAIL + exit 1）：删表/删字段/让命中写 verdict/让黑名单成为识别前提/复用 media_mark 表 ⇒ 各自必红。
-- L4 真栈：隔离 daemon 起库 → 建黑名单项 → 造候选 → 读候选断 `blacklisted=true` + `matchedText` → 删项 → 重读变 false（证明实时派生不落库）。
-- L5 真浏览器 DOM：候选面板同屏显示命中徽标；其内联名单编辑区增/删/改态后候选徽标即时反映（不新增设置分区）。
-- 2026-12-11 三态判据 `verify_watermark_three_state_list.cjs`：T1 三态列+旧库补列 / T2 视图读写与 PATCH / T3 候选 new/black/white/middle 派生 / T4 前端类型与改态 / T5 新徽标+待处理计数+三态编辑器 / T6 TG 行徽标；反向四组必红，常态+teeth 10/10。
+- L1 纯函数：`normalize` / `is_blacklisted`（含 ASCII fold、包含方向、空表、空项拒绝）单测 + 反向；`probe_mark_verdict()` 映射 0/1/2 单测 + 反向（空 OCR 成功→1 / OCR 有准入文字→2 / OCR 不可用→0）。
+- L2 结构：静态核新表、三端点注册、候选 view 新增两字段、前端 verdict 标记 + 名单编辑器入口。
+- L3 反向（改坏必 FAIL + exit 1）：删表/删字段/让命中写 verdict/让黑名单成为识别前提/复用 media_mark 表/把 TG 行标记改回分类徽标/让标记依赖名单 ⇒ 各自必红。
+- L4 真栈：隔离 daemon 起库 → 建黑名单项 → 造候选 → 读候选断 `blacklisted=true` + `matchedText` → 删项 → 重读变 false（证明实时派生不落库）；另起 `probe` 断 `watermark.verdict∈{1,2}` 且空名单也能出标记。
+- L5 真浏览器 DOM：TG 单条与组行都出现 `tg-filter-watermark-mark`（`data-verdict=1|2`），探测帧与标记同一行；候选面板名单编辑区增/删/改态后候选注释即时反映（不新增设置分区）。
+- 2026-12-11 三态判据 `verify_watermark_three_state_list.cjs`：T1 三态列+旧库补列 / T2 视图读写与 PATCH / T3 候选 new/black/white/middle 派生 / T4 前端类型与改态 / T5 候选面板新徽标+待处理计数+三态编辑器（**仅为名单配置注释**）/ T6 已由 BL5 supersede 为 `tg-filter-watermark-mark` + verdict 常量、旧分类徽标必须不存在；反向四组必红，常态+teeth 10/10。
+- 2026-12-11 终局判据 `verify_watermark_verdict_mark.cjs`（BL5）：V1 `probe_mark_verdict()` 0/1/2 / V2 探测帧送 OCR 不依赖名单 / V3 probe 结果带 `watermark` 且单条与组同路径 / V4 TG 行从 `probes[...]?.result?.watermark?.verdict` 取标记 / V5 只有脏/正常两态复用 verdict label / V6 无 new/black/white/middle 分类徽标 / V7 by-refs 下发 verdict 真源；初始旧实现 0/7 全红，最终 teeth 13/13 全绿（反向七组必掉）。
 
 ## 7. 防止决策
 
