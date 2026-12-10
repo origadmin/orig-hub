@@ -290,3 +290,13 @@
 | BUG-1347 (`c430cbf`) | `scripts/bug_create.py::validate_checklist_v4`、`docs/rules/bug-registry.md §一·五`、`AGENTS.md §4` | v4 清单列 = `# / 分支 / 做什么 / 怎么检查 / 确认前 / 确认后 / 证据`；两列各填单一 OK/NG；不派生结论、不设 NG 段 | ☑OK | ☐OK ☐NG |
 
 > 复测：`bug_create.py --self-test` 58/58（T48–T51）；`bug_checklist_audit.py --self-test` 11/11；`check-docs.py` fail=0；`verify_doc_first.py` 14/14。1337/1339/1346 正文不追溯改写。
+
+## 二十二、2026-12-10 19:41：清单最终判据（v5，一票否决）
+
+> 用户原话：「NG\不用看了 确认前 | 确认后 同时出现我就知道肯定不对。」不再推导，直接执行这一条。
+
+| BUG | 判据 | 落地 | 确认前 | 确认后 |
+|---|---|---|---|---|
+| BUG-1347 (`c430cbf`) | 同一个检查项只有一个检查结果，随阶段更新；`确认前` 与 `确认后` 同时作为列出现 ⇒ 直接 NG，不读内容 | `bug_create.py::validate_checklist` 前置一票否决；清单仅一列 `检查结果`（单一 OK/NG）；v2/v3/v4 自证用例删除；`check_bug_content.py`、`bug_checklist_audit.py` 同步 | ☑OK | ☐OK ☐NG |
+
+> 复测：`bug_create.py --self-test` 49/49；`check_bug_content.py --self-test` 40/40；`bug_checklist_audit.py --self-test` 12/12；`check-docs.py` fail=0；`verify_doc_first.py` 14/14。提交 `ad957c79`。
