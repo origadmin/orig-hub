@@ -196,6 +196,17 @@ CHECKLIST_RE = re.compile(r"^##\s*检查清单\s*\n(.*?)(?=^## |\Z)", re.M | re.
 CHECKLIST_COLS_V1 = ("分支", "做什么", "怎么检查", "通过判据")
 CHECKLIST_COLS_V2 = ("分支", "做什么", "怎么检查", "通过判据", "确认前", "确认后", "证据")
 CHECKLIST_V2_FROM = 1339
+# BUG-1346（2026-12-10 19:02 用户裁定）：v2 的 `☐OK ☐NG` 两个未判单元格是伪勾选，
+# 读表人无法回答「到底确认了没有 / 是 OK 还是 NG」。v3 拆开三件事：
+#   · 确认前 / 确认后 = 纯复选框（☐ 或 ☑），只表达「谁已经确认」；
+#   · 结果 = 唯一判定（OK / NG / 未判），一行一个值，禁止双选项并置；
+#   · `## 清单结论` = 由全部行派生的整单终态（待确认 / NG 退回 / 已确认通过）。
+CHECKLIST_COLS_V3 = ("分支", "做什么", "怎么检查", "通过判据", "确认前", "确认后", "结果", "证据")
+CHECKLIST_V3_FROM = 1346
+CONFIRM_BOX_RE = re.compile(r"^[☐☑]$")
+RESULT_OK = {"OK", "☑OK", "✓OK"}
+RESULT_NG = {"NG", "☑NG", "✗NG"}
+CONCLUSION_RE = re.compile(r"^-\s*清单结论\s*[:：]\s*(待确认|NG\s*退回|已确认通过)\s*$", re.M)
 CHECKLIST_ROW_RE = re.compile(r"^C\d+$")
 BOX_RE = re.compile(r"([☐☑])\s*(OK|NG)", re.I)
 NG_SECTION_RE = re.compile(r"^##\s*限制与\s*NG\s*\n(.*?)(?=^## |\Z)", re.M | re.S)
@@ -276,6 +287,73 @@ def parse_boxes(cell: str) -> str | None:
     return checked[0] if checked else ""
 
 
+def validate_checklist_v3(body: str, rows: list[list[str]], cell_of,
+                          ng_sec: re.Pattern, ng_exit: re.Pattern) -> tuple[bool, str]:
+    """v3 清单：确认前/后是纯复选框，结果是唯一值，整单结论由行派生。
+
+    回答三个基础问题：确认了没有（两列复选框）/ 是 OK 还是 NG（单一结果列）/
+    整单什么态（`## 清单结论` 派生行）。禁止 `☐OK ☐NG` 这种双未判伪勾选。
+    """
+    results: list[str] = []
+    posts: list[str] = []
+    for i, cells in enumerate(rows, 1):
+        pre = cell_of(cells, "确认前").strip()
+        post = cell_of(cells, "确认后").strip()
+        raw = cell_of(cells, "结果").strip()
+        if not CONFIRM_BOX_RE.fullmatch(pre):
+            return False, ("'## 检查清单' C%d 确认前 只能是 ☐ 或 ☑（谁自检）" % i)
+        if not CONFIRM_BOX_RE.fullmatch(post):
+            return False, ("'## 检查清单' C%d 确认后 只能是 ☐ 或 ☑（谁验收）" % i)
+        if post == "☑":
+            return False, ("'## 检查清单' C%d 确认后 建档时必须为 ☐"
+                           "—— 用户未验收，AI 不得代签" % i)
+        if raw in RESULT_OK:
+            result = "OK"
+        elif raw in RESULT_NG:
+            result = "NG"
+        elif raw == "未判":
+            result = "未判"
+        else:
+            return False, ("'## 检查清单' C%d 结果 必须是 OK / NG / 未判 单一值；"
+                           "禁止 ☐OK ☐NG 双选项并置（无人能读出结论）" % i)
+        if result == "OK" and pre != "☑":
+            return False, ("'## 检查清单' C%d 结果 OK 但确认前为 ☐"
+                           "—— 未自检就判通过" % i)
+        if result == "OK" and cell_of(cells, "证据").strip() in EVIDENCE_EMPTY:
+            return False, ("'## 检查清单' C%d 结果 OK 但证据为空" % i)
+        results.append(result)
+        posts.append(post)
+
+    ng_rows = [i for i, r in enumerate(results, 1) if r == "NG"]
+    if ng_rows:
+        sec = ng_sec.search(body)
+        if not sec:
+            return False, ("'## 检查清单' 结果 NG（%s）但缺 '## 限制与 NG' 段"
+                           % ",".join("C%d" % i for i in ng_rows))
+        for i in ng_rows:
+            line = next((l for l in sec.group(1).splitlines()
+                         if re.match(r"^-\s*C%d\b" % i, l.strip())), "")
+            if not line:
+                return False, "'## 限制与 NG' 缺 C%d 的处置行" % i
+            if not ng_exit.search(line):
+                return False, "'## 限制与 NG' C%d 未给出口（新 BUG / 新方案 / 复测）" % i
+
+    if "NG" in results:
+        expected = "NG 退回"
+    elif all(r == "OK" for r in results) and all(p == "☑" for p in posts):
+        expected = "已确认通过"
+    else:
+        expected = "待确认"
+    m = CONCLUSION_RE.search(body)
+    if not m:
+        return False, ("缺 '- 清单结论: 待确认|NG 退回|已确认通过' 行"
+                       "—— 清单必须给出整单终态，不能让人猜")
+    got = re.sub(r"\s+", "", m.group(1))
+    if got != re.sub(r"\s+", "", expected):
+        return False, ("'清单结论: %s' 与逐行派生值 %s 不一致" % (got, expected))
+    return True, ""
+
+
 def validate_checklist(body: str, number: int | None = None) -> tuple[bool, str]:
     """拒绝无逐分支检查清单的 BUG 正文；返回 (ok, reason)。
 
@@ -285,8 +363,9 @@ def validate_checklist(body: str, number: int | None = None) -> tuple[bool, str]
     m = CHECKLIST_RE.search(body)
     if not m:
         return False, "missing '## 检查清单' section (BUG-1337)"
-    v2 = number is None or number >= CHECKLIST_V2_FROM
-    cols = CHECKLIST_COLS_V2 if v2 else CHECKLIST_COLS_V1
+    v3 = number is None or number >= CHECKLIST_V3_FROM
+    v2 = not v3 and (number is None or number >= CHECKLIST_V2_FROM)
+    cols = CHECKLIST_COLS_V3 if v3 else (CHECKLIST_COLS_V2 if v2 else CHECKLIST_COLS_V1)
     head: list[str] = []
     rows: list[list[str]] = []
     for line in m.group(1).splitlines():
@@ -323,6 +402,9 @@ def validate_checklist(body: str, number: int | None = None) -> tuple[bool, str]
                      ("boundary", BOUNDARY_BRANCH_RE)):
         if not rx.search(text):
             return False, "'## 检查清单' has no %s branch" % name
+
+    if v3:
+        return validate_checklist_v3(body, rows, cell_of, NG_SECTION_RE, NG_EXIT_RE)
 
     if not v2:
         return True, ""
@@ -715,12 +797,12 @@ def self_test() -> int:
         "| C1 | 搜索命中成功 | 输入标题 | 真栈读列表 | 返回该条 | ☑OK | ☐OK ☐NG | t1 |\n"
         "| C2 | 搜索失败空结果 | 输入不存在词 | 真栈读列表 | 空态可见 | ☐OK ☐NG | ☐OK ☐NG | — |\n"
         "| C3 | 边界：清空回退 | 清空搜索框 | 真栈读列表 | 恢复全量 | ☐OK ☐NG | ☐OK ☐NG | — |\n")
-    check("T36 接受 v2 双勾选清单", validate_body(cl_v2)[0] is True)
+    check("T36 接受 v2 双勾选清单", validate_body(cl_v2, 1343)[0] is True)
     check("T37 拒绝缺「确认后」列的清单",
-          validate_body(cl_v2.replace("| 确认后 ", "| 备注 "))[0] is False)
+          validate_body(cl_v2.replace("| 确认后 ", "| 备注 "), 1343)[0] is False)
     check("T38 拒绝确认后自签（用户未验收）",
           validate_body(cl_v2.replace("☑OK | ☐OK ☐NG | t1",
-                                      "☑OK | ☑OK | t1"))[0] is False)
+                                      "☑OK | ☑OK | t1"), 1343)[0] is False)
     # BUG-1343（2026-12-10）：状态类判断必须先做三查，缺表/缺 file:line 必拒。
     state_bad = cl_v2 + "## 根因\n两个状态位双写导致冲突（selected/probes）。\n"
     state_good = state_bad + (
@@ -729,11 +811,33 @@ def self_test() -> int:
         "|---|---|---|---|\n"
         "| selected | TgFilterPanel.tsx:600 | TgFilterPanel.tsx:152 | TgFilterPanel.tsx:152 |\n"
         "| probes.status | TgFilterPanel.tsx:600 | 无（仅展示，TgFilterPanel.tsx:156） | 无（不进提交集） |\n")
-    check("T39 状态类判断缺三查表必拒", validate_body(state_bad)[0] is False)
-    check("T40 三查表齐全且带 file:line 必过", validate_body(state_good)[0] is True)
+    check("T39 状态类判断缺三查表必拒", validate_body(state_bad, 1343)[0] is False)
+    check("T40 三查表齐全且带 file:line 必过", validate_body(state_good, 1343)[0] is True)
     check("T41 三查表提交派生缺 file:line 必拒",
           validate_body(state_good.replace("| TgFilterPanel.tsx:152 | TgFilterPanel.tsx:152 |",
-                                           "| TgFilterPanel.tsx:152 | ingest() |"))[0] is False)
+                                           "| TgFilterPanel.tsx:152 | ingest() |"), 1343)[0] is False)
+    # BUG-1346（19:02 用户裁定）：v3 把「谁确认」与「结果」拆开，并派生整单结论。
+    cl_v3 = cl_head + (
+        "## 检查清单\n"
+        "| # | 分支 | 做什么 | 怎么检查 | 通过判据 | 确认前 | 确认后 | 结果 | 证据 |\n"
+        "|---|---|---|---|---|---|---|---|---|\n"
+        "| C1 | 搜索命中成功 | 输入标题 | 真栈读列表 | 返回该条 | ☑ | ☐ | OK | t1 |\n"
+        "| C2 | 搜索失败空结果 | 输入不存在词 | 真栈读列表 | 空态可见 | ☐ | ☐ | 未判 | — |\n"
+        "| C3 | 边界：清空回退 | 清空搜索框 | 真栈读列表 | 恢复全量 | ☑ | ☐ | NG | t3 |\n"
+        "## 限制与 NG\n"
+        "- C3 NG → 新 BUG BUG-1347；复测：装回旧实现必红\n"
+        "- 清单结论: NG 退回\n")
+    check("T42 v3 单一结果 + 派生结论通过", validate_body(cl_v3)[0] is True)
+    check("T43 结果写 ☐OK ☐NG 双未判必拒",
+          validate_body(cl_v3.replace("| ☐ | OK |", "| ☐ | ☐OK ☐NG |", 1))[0] is False)
+    check("T44 结论与逐行派生不一致必拒",
+          validate_body(cl_v3.replace("- 清单结论: NG 退回", "- 清单结论: 待确认"))[0] is False)
+    check("T45 确认后自签必拒",
+          validate_body(cl_v3.replace("| ☑ | ☐ | OK |", "| ☑ | ☑ | OK |", 1))[0] is False)
+    check("T46 结果 OK 但确认前未勾必拒",
+          validate_body(cl_v3.replace("| ☑ | ☐ | OK |", "| ☐ | ☐ | OK |", 1))[0] is False)
+    check("T47 缺整单结论行必拒",
+          validate_body(cl_v3.replace("- 清单结论: NG 退回\n", ""))[0] is False)
     print("SELFTEST %d/%d%s" % (checks - len(failed), checks,
                                 "" if not failed else " FAILED=" + str(failed)))
     return 1 if failed else 0

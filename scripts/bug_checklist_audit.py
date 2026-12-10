@@ -35,7 +35,11 @@ import urllib.request
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DEFAULT_CONFIRM = os.path.join(REPO, "docs", "bugs", "CONFIRM.md")
 BOX_RE = re.compile(r"([☐☑])\s*(OK|NG)", re.I)
-JUDGE_HEADS = ("判定", "确认后", "确认前", "结果")
+JUDGE_HEADS = ("结果", "判定", "确认后", "确认前")
+# BUG-1346：v3 的「确认前/确认后」只是 ☐/☑ 复选框，不是判定；
+# 唯一判定列是「结果」，取值 OK / NG / 未判（也兼容旧 ☑OK / ☑NG 写法）。
+RESULT_OK = {"OK", "☑OK", "✓OK"}
+RESULT_NG = {"NG", "☑NG", "✗NG"}
 THRESHOLD = 100
 
 ALL_BUGS = """query($after:String){repository{allBugs(first:100,after:$after){
@@ -53,6 +57,20 @@ def parse_boxes(cell: str) -> str | None:
     if len(checked) > 1:
         return None
     return checked[0] if checked else ""
+
+
+def parse_result(cell: str) -> str | None:
+    """唯一判定值：OK / NG / ''（未判）；兼容旧 `☐OK ☐NG` 与裸 PASS 不算判定。"""
+    s = (cell or "").strip()
+    if s in RESULT_OK:
+        return "OK"
+    if s in RESULT_NG:
+        return "NG"
+    if s == "未判":
+        return ""
+    if re.fullmatch(r"(?:☐OK\s*☐NG|☐\s*OK\s*☐\s*NG)", s):
+        return ""
+    return parse_boxes(s)
 
 
 def scan_text(text: str) -> dict:
@@ -75,8 +93,13 @@ def scan_text(text: str) -> dict:
         if len(block) < 2:
             continue
         head = [c.strip() for c in block[0].strip("|").split("|")]
-        col = next((j for j, h in enumerate(head)
-                    if any(k in h for k in JUDGE_HEADS)), None)
+        # 按判据优先级选列：v3 里「结果」是唯一判定列，
+        # 「确认前/确认后」只是 ☐/☑ 复选框，不能被误当判定。
+        col = None
+        for key in JUDGE_HEADS:
+            col = next((j for j, h in enumerate(head) if key in h), None)
+            if col is not None:
+                break
         if col is None:
             if any("分支" in h for h in head) and any("通过判据" in h for h in head):
                 out["legacy"] += sum(
@@ -90,7 +113,7 @@ def scan_text(text: str) -> dict:
                 continue
             if col >= len(cells):
                 continue
-            state = parse_boxes(cells[col])
+            state = parse_result(cells[col])
             if state is None:
                 continue
             out["rows"] += 1
@@ -178,6 +201,14 @@ def self_test() -> int:
     c = scan_text("| BUG | 判定 |\n|---|---|\n| BUG-1 | PASS |\n")
     checks.append(("T8 裸 PASS 不算判定", c["rows"] == 0))
     checks.append(("T9 无行时给覆盖率 WARN", "覆盖率" in verdict(scan_text(""), 1339)[1]))
+    v3 = ("| # | 分支 | 确认前 | 确认后 | 结果 | 证据 |\n"
+          "|---|---|---|---|---|---|\n"
+          "| C1 | 成功 | ☑ | ☐ | OK | t1 |\n"
+          "| C2 | 失败 | ☑ | ☐ | NG | t2 |\n"
+          "| C3 | 边界 | ☐ | ☐ | 未判 | — |\n")
+    c = scan_text(v3)
+    checks.append(("T10 v3 只认结果列，复选框不重复计数",
+                   c["rows"] == 3 and c["ok"] == 1 and c["ng"] == 1 and c["unchecked"] == 1))
     for name, ok in checks:
         print(("PASS " if ok else "FAIL ") + name)
     bad = [n for n, ok in checks if not ok]
