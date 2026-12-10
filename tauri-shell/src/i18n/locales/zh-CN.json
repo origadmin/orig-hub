@@ -1616,7 +1616,6 @@
   "tg.filterKeywordChipHint": "输入即搜索，回车固化为标签",
   "tg.filterKeywordChipRemove": "移除筛选词",
   "tg.probeAction": "入库前预检",
-  "tg.probeSkip": "跳过入库",
   "tg.probeUnknown": "未知：{reason}",
   "tg.probeFrames": "跨时间抽样 {n} 帧（仅人工目检，不代表无水印）",
   "tg.probeFrameMissing": "该时间点未取到画面",

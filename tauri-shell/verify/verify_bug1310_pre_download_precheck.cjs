@@ -5,6 +5,9 @@
  *
  * 判据源：docs/design/specs/feature-tg-precheck.md §1/§2
  *         用户「BUG-1310 按 M2 推荐」「入口别漏」
+ *         BUG-1329 用户裁定「保留二态，删除跳过入库按钮」；2026-12-11 复报
+ *         「跳过入库异常设计仍然存在」后翻转 entries/i18n 判据为**无跳过入口**。
+ *         探测区只呈现证据，勾选框独占入库决策；按钮复活必红。
  *
  * L1 纯契约函数（自测/牙齿共用）：dims / backend / api / entries / i18n / spec。
  * L2 静态：DTO 带 dims、daemon 端点、有界 Range、五帧抽样、两个入口同一 API。
@@ -60,10 +63,13 @@ function apiContract(src) {
 }
 
 function entriesContract(panelSrc, cacheSrc, apiSrc) {
-  const primary = ['tg-filter-probe-button', 'tg-filter-probe-result', 'tg-filter-probe-skip', 'tg-filter-probe-frame']
-  const secondary = ['tg-filter-cache-probe-button', 'tg-filter-cache-probe-result', 'tg-filter-cache-probe-skip', 'tg-filter-cache-probe-frame']
+  const primary = ['tg-filter-probe-button', 'tg-filter-probe-result', 'tg-filter-probe-frame']
+  const secondary = ['tg-filter-cache-probe-button', 'tg-filter-cache-probe-result', 'tg-filter-cache-probe-frame']
+  // BUG-1329：跳过入库是第三种入库模式的错觉，必须彻底不存在（两个 testid 都不许复活）。
+  const skipIds = ['tg-filter-probe-skip', 'tg-filter-cache-probe-skip']
   return primary.every((s) => panelSrc.includes(s))
     && secondary.every((s) => cacheSrc.includes(s))
+    && skipIds.every((s) => !panelSrc.includes(s) && !cacheSrc.includes(s))
     && /probeTgHit\(/.test(panelSrc) && /probeTgHit\(/.test(cacheSrc)
     && /export async function probeTgHit\(/.test(apiSrc)
     && !/function probeTgHit[\s\S]{0,200}fetch\(/.test(panelSrc)
@@ -72,9 +78,9 @@ function entriesContract(panelSrc, cacheSrc, apiSrc) {
 
 function i18nContract(zh, en) {
   const z = JSON.parse(zh), e = JSON.parse(en)
-  return ['tg.probeAction', 'tg.probeSkip', 'tg.probeUnknown', 'tg.probeFrames'].every(
+  return ['tg.probeAction', 'tg.probeUnknown', 'tg.probeFrames'].every(
     (k) => typeof z[k] === 'string' && typeof e[k] === 'string',
-  )
+  ) && typeof z['tg.probeSkip'] !== 'string' && typeof e['tg.probeSkip'] !== 'string'
 }
 
 function specContract(spec) {
@@ -130,16 +136,16 @@ function teeth() {
   const panelClean = [
     'import { probeTgHit } from "../api/tg"',
     'data-testid="tg-filter-probe-button" data-testid="tg-filter-probe-result"',
-    'data-testid="tg-filter-probe-skip" data-testid="tg-filter-probe-frame"',
+    'data-testid="tg-filter-probe-frame"',
     'probeTgHit(chatId, messageId)',
   ].join('\n')
   const cacheClean = [
     'import { probeTgHit } from "../api/tg"',
     'data-testid="tg-filter-cache-probe-button" data-testid="tg-filter-cache-probe-result"',
-    'data-testid="tg-filter-cache-probe-skip" data-testid="tg-filter-cache-probe-frame"',
+    'data-testid="tg-filter-cache-probe-frame"',
     'probeTgHit(chatId, messageId)',
   ].join('\n')
-  const i18nClean = '{ "tg.probeAction": "a", "tg.probeSkip": "b", "tg.probeUnknown": "c", "tg.probeFrames": "d" }'
+  const i18nClean = '{ "tg.probeAction": "a", "tg.probeUnknown": "c", "tg.probeFrames": "d" }'
   const specClean = [
     '## 1. 三个 tiers 的硬契约',
     '## 2. 两个入口',
@@ -158,6 +164,13 @@ function teeth() {
   ok('T5 副入口另写 fetch 必红', !entriesContract(panelClean,
     cacheClean + '\nfunction probeTgHit(){ return fetch("/api/tg/monitor/probe") }', apiClean))
   ok('T6 取消端点缺失必红', !apiContract(apiClean.replace('"/api/tg/monitor/probe/cancel"', '"/api/tg/monitor/nope"')))
+  ok('T7 主入口跳过按钮复活必红', !entriesContract(
+    panelClean + '\ndata-testid="tg-filter-probe-skip"', cacheClean, apiClean))
+  ok('T8 副入口跳过按钮复活必红', !entriesContract(
+    panelClean, cacheClean + '\ndata-testid="tg-filter-cache-probe-skip"', apiClean))
+  ok('T9 tg.probeSkip 文案复活必红', !i18nContract(
+    '{ "tg.probeAction": "a", "tg.probeSkip": "b", "tg.probeUnknown": "c", "tg.probeFrames": "d" }',
+    '{ "tg.probeAction": "a", "tg.probeSkip": "b", "tg.probeUnknown": "c", "tg.probeFrames": "d" }'))
 }
 
 /* ---------- 判据自身验牙 ---------- */
@@ -223,10 +236,14 @@ async function domGate() {
     })
     ok('R2 探测结果有格式或未知原因', /H\.264|HEVC|MP4|码率|未知|失败|bitrate/i.test(probe.text), probe.text)
     ok('R3 五帧抽样槽位齐备', probe.frames === 5, JSON.stringify(probe))
-    ok('R4 主入口有跳过入库', await page.evaluate(() => {
+    ok('R4 主入口无跳过入库（二态唯一）', await page.evaluate(() => {
       const card = document.querySelector('[data-testid="tg-filter-probe-card"]')
-      return !!card && !!card.querySelector('[data-testid="tg-filter-probe-skip"]')
+      return !!card && !card.querySelector('[data-testid="tg-filter-probe-skip"]')
     }))
+    // 前置：入库按钮按「选中数」守门，未勾选时 disabled（入库选中（0））⇒ 弹窗永不出现。
+    // 先全选再点入库，测的是副入口探测，不是按钮守门本身。
+    await page.evaluate(() => document.querySelector('[data-testid="tg-filter-select-all"]')?.click())
+    await sleep(200)
     await page.evaluate(() => document.querySelector('[data-testid="tg-filter-ingest"]')?.click())
     await page.waitForFunction(() => !!document.querySelector('[data-testid="tg-filter-cache-dialog"]'), { timeout: 10000 })
     await page.evaluate(() => document.querySelector('[data-testid="tg-filter-cache-probe-button"]')?.click())
@@ -243,7 +260,7 @@ async function domGate() {
         text: (result?.textContent || '').trim().slice(0, 200),
       }
     })
-    ok('R5 副入口在缓存入库弹窗', secondary.button && secondary.result && secondary.skip, JSON.stringify(secondary))
+    ok('R5 副入口在缓存入库弹窗（无跳过）', secondary.button && secondary.result && !secondary.skip, JSON.stringify(secondary))
     ok('R6 副入口同样展开五帧', secondary.frames === 5, JSON.stringify(secondary))
     const out = path.join(ROOT, 'verify_shots', 'bug1310-precheck')
     fs.mkdirSync(out, { recursive: true })

@@ -1333,6 +1333,27 @@ impl AppState {
         Some((prog, it.map(|s| s.to_string()).collect()))
     }
 
+    /// 把 `entry` 的 prog 解析成真正可执行的路径。
+    ///
+    /// Windows `CreateProcess` 对**无路径**的 exe 名只在系统 PATH 与 daemon.exe 同目录找，
+    /// **不查 current_dir**。注册表插件的 exe 就在 `<data>/plugins/<id>/` 下
+    /// （如 watermark-detect 的 `entry = "orig-watermark-detect.exe"`），直接 spawn
+    /// 必然 `program not found`，用户双击 app 走自动拉起时插件永远起不来。
+    /// 规则：prog 无路径分隔符（相对名）且插件目录下有同名文件 ⇒ 用绝对路径；
+    /// 否则原样返回（`node server.js` 的 node 在 PATH，`./x` / `C:\x` 已有路径）。
+    fn resolve_plugin_program(prog: &str, plugin_dir: &std::path::Path) -> String {
+        let has_sep = prog.contains(std::path::MAIN_SEPARATOR)
+            || prog.contains('/')
+            || prog.contains('\\');
+        if !has_sep {
+            let candidate = plugin_dir.join(prog);
+            if candidate.is_file() {
+                return candidate.to_string_lossy().into_owned()
+            }
+        }
+        prog.to_string()
+    }
+
     /// 拉起一个注册表 service 插件。已托管且仍存活则直接返回 Ok(true)。
     ///
     /// `id` / `entry` / `base_url` / `proxy_support` 由 handler 从注册表读后传入
@@ -1383,6 +1404,15 @@ impl AppState {
         let data_dir = Self::plugin_data_dir(id);
         std::fs::create_dir_all(&data_dir)?;
 
+        // 无路径相对 exe（如 orig-watermark-detect.exe）在 Windows 上不会从
+        // current_dir 找到，必须解析成插件目录下的绝对路径；node 等 PATH 命令原样。
+        let raw_prog = prog.clone();
+        let prog = Self::resolve_plugin_program(&prog, &plugin_dir);
+        if prog != raw_prog {
+            daemon_log(&format!(
+                "registry plugin {id} program resolved: {raw_prog} -> {prog}"
+            ));
+        }
         let mut cmd = orig_core::proc::hidden_tokio_command(&prog);
         cmd.args(&args);
         cmd.current_dir(&plugin_dir);
@@ -2253,6 +2283,52 @@ mod tests {
             AppState::registry_port_listening(port),
             "live loopback listener must be detected before spawn"
         );
+    }
+
+    /// entry program 解析：无路径相对 exe 且插件目录有同名文件 ⇒ 绝对路径；
+    /// 已有路径分隔符（./x、C:\x）或 PATH 命令（node，目录无同名）⇒ 原样返回。
+    /// 反向：把解析换成恒等函数 / 去掉 is_file 判定必红（P4）。
+    #[test]
+    fn resolve_plugin_program_relative_exe() {
+        let root = std::env::temp_dir().join(format!(
+            "orig-hub-entry-resolve-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let plugin_dir = root.join("watermark-detect");
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&plugin_dir).unwrap();
+        let exe = plugin_dir.join("orig-watermark-detect.exe");
+        std::fs::write(&exe, b"stub").unwrap();
+
+        // 1) 无路径相对名 + 插件目录有同名文件 ⇒ 插件目录下绝对路径。
+        let resolved =
+            AppState::resolve_plugin_program("orig-watermark-detect.exe", &plugin_dir);
+        assert_eq!(
+            std::path::Path::new(&resolved),
+            exe.as_path(),
+            "bare exe must resolve to plugin dir absolute path"
+        );
+
+        // 2) 已有路径分隔符 ⇒ 原样返回，不误伤 ./x / C:\x。
+        let with_sep = "C:\\tools\\orig-watermark-detect.exe";
+        assert_eq!(
+            AppState::resolve_plugin_program(with_sep, &plugin_dir),
+            with_sep,
+            "program with separator must be returned verbatim"
+        );
+
+        // 3) PATH 命令且插件目录无同名文件 ⇒ 原样返回（node 在 PATH）。
+        assert_eq!(
+            AppState::resolve_plugin_program("node", &plugin_dir),
+            "node",
+            "PATH command without local file must be returned verbatim"
+        );
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

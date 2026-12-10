@@ -1616,7 +1616,6 @@
   "tg.filterKeywordChipHint": "Type to search; Enter pins a tag",
   "tg.filterKeywordChipRemove": "Remove keyword",
   "tg.probeAction": "Pre-ingest probe",
-  "tg.probeSkip": "Skip ingest",
   "tg.probeUnknown": "Unknown: {reason}",
   "tg.probeFrames": "{n} samples across time (manual review only, not a clean verdict)",
   "tg.probeFrameMissing": "No frame captured at this position",

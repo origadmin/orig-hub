@@ -57,11 +57,9 @@
 | `tg-filter-probe-card` | 预检摘要容器（非入口） | 命中工作台 · 命中行/组行展开区 | T0 免费元数据 + T1/T2 结果的共同容器；自身不可点 |
 | `tg-filter-probe-button` | 这一条/这一组的入库前预检 | 命中工作台 · 命中行/组行展开区 | BUG-1310 主入口，紧挨缩略图与标题；只探测受体，不放全局工具栏 |
 | `tg-filter-probe-result` | 格式/码流/音轨与跨时间抽样结果 | 命中工作台 · 展开区 | `unknown` 是一等状态；只给人工目检素材，不输出无水印/可播结论 |
-| `tg-filter-probe-skip` | 跳过这一单元入库 | 命中工作台 · 展开区 | 取消该单元勾选，不改其它单元 |
 | `tg-filter-probe-frame` | 一帧抽样预览 | 命中工作台 · 展开区 | 固定五帧槽位；失败帧保持 unknown，不用相邻帧顶替 |
 | `tg-filter-cache-probe-button` | 同一批待入库内容的预检 | 缓存入库弹窗 · `tg-filter-cache-meta` 摘要区 | BUG-1310 副入口；与主入口共用 `probeTgHit()` |
 | `tg-filter-cache-probe-result` | 副入口结果区 | 缓存入库弹窗 · 摘要区 | 与主入口同口径，unknown 不静默变干净 |
-| `tg-filter-cache-probe-skip` | 跳过本批入库 | 缓存入库弹窗 · 摘要区 | 关闭弹窗且不提交 |
 | `tg-filter-cache-probe-frame` | 副入口的一帧抽样 | 缓存入库弹窗 · 摘要区 | 固定五帧槽位，失败不顶替 |
 | `tg-filter-error` | 筛选结果加载失败的原因摘要 | 筛选面板 · 列表区 | 只渲染 `describeUiError` 的有界人类摘要；原始接口串走「复制错误报告」，**不得直出原文**（BUG-974 / BUG-088） |
 | `series-multi-play` | 播放序列（本剧要播哪几集） | 剧集卡 · 标题行（唯一主操作） | 受体是「这一次播放的序列」，不是某一集的字节 ⇒ 属于剧集卡的入口级动作。点它只进多选态，不开始播放 |

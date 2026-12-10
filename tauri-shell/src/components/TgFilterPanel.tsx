@@ -27,12 +27,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { TgMediaProbeResult, TgMonitorFilter, TgMonitorFilterHit } from '../types'
 import type { LandingRow, PhotoTargets } from '../domains/tg/ingestLanding'
-import {
-  enqueueCacheTask,
-  listTgMonitorFilterMessages,
-  probeTgHit,
-  probeTgHitCancel,
-} from '../api/tg'
+import { enqueueCacheTask, listTgMonitorFilterMessages, probeTgHit } from '../api/tg'
 import {
   findMediaItemsByRefs,
   moveItemToSlot,
@@ -593,34 +588,6 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
     },
     [probeTargetOf],
   )
-  const skipUnitProbe = useCallback(
-    (u: HitUnit) => {
-      const target = probeTargetOf(u)
-      if (target) void probeTgHitCancel(target.channelId, target.messageId).catch(() => {})
-      setSelected((prev) => {
-        const next = new Set(prev)
-        next.delete(u.key)
-        return next
-      })
-      setProbes((prev) => ({
-        ...prev,
-        [u.key]: {
-          pending: false,
-          result: {
-            status: 'unknown',
-            reason: '用户跳过入库',
-            format: null,
-            cached: false,
-            cancelled: true,
-            frames: [],
-          },
-          error: null,
-        },
-      }))
-    },
-    [probeTargetOf],
-  )
-
   /**
    * BUG-1194 / M3（§9.5）：筛选词 chip。首片来自规则的 keyword，可删除、可追加；
    * chip 只在**已加载命中**上做本地 AND 收敛，服务端 filter.hits 总数不变。
@@ -1596,15 +1563,6 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
                             data-testid="tg-filter-probe-button"
                           >
                             {p?.pending ? '…' : t('tg.probeAction')}
-                          </Button>
-                          <Button
-                            size="sm"
-                            variant="secondary"
-                            className="h-9 text-[12px]"
-                            onClick={() => skipUnitProbe(u)}
-                            data-testid="tg-filter-probe-skip"
-                          >
-                            {t('tg.probeSkip')}
                           </Button>
                         </div>
                         {res || p?.error ? (

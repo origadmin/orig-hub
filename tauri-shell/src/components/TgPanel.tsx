@@ -69,7 +69,6 @@ import {
   setTgMonitorPaused,
   resetTgMonitorStat,
   probeTgHit,
-  probeTgHitCancel,
 } from '../api/tg'
 import type { TgLinkPreview } from '../api/tg'
 import type {
@@ -6086,14 +6085,6 @@ function FilterCacheDialog(props: {
       }
     }
   }, [canProbe, props.probeChatId, props.probeMessageId])
-  const skipProbe = useCallback(() => {
-    if (canProbe) {
-      void probeTgHitCancel(props.probeChatId as number, props.probeMessageId as number).catch(
-        () => {},
-      )
-    }
-    props.onCancel()
-  }, [canProbe, props.probeChatId, props.probeMessageId, props.onCancel])
   /** 收集规则：默认勾选（延续 BUG-484 标题即筛选）。取消 ⇒ 只入库不建规则。 */
   const [addToRule, setAddToRule] = useState(true)
   /**
@@ -6747,15 +6738,6 @@ function FilterCacheDialog(props: {
                 data-testid="tg-filter-cache-probe-button"
               >
                 {probe.pending ? '…' : t('tg.probeAction')}
-              </Button>
-              <Button
-                size="sm"
-                variant="secondary"
-                className="h-9 text-[12px]"
-                onClick={skipProbe}
-                data-testid="tg-filter-cache-probe-skip"
-              >
-                {t('tg.probeSkip')}
               </Button>
             </div>
             {probe.result || probe.error ? (
