@@ -205,3 +205,28 @@
 | BUG-1340 (`915e2ce`) | `orig-watermark-detect` 插件 OCR 执行段 | `POST /watermark/detect` 实测 502 `watermark-detect-plugin-failed`（插件回 `ok=false`）；雪碧图 370s 视频首生成 66s | 待定位插件 error（宿主未透出）；先让 502 带原文 + 启动自检 tesseract/chi_sim | ☐OK ☐NG | ☐OK ☐NG |
 | BUG-1341 (`f037e2f`) | `TgFilterPanel.tsx` 帧渲染 + `probe_unknown_frame` | 帧仅当 `status==='ok' && dataUrl` 才出图，否则渲染裸 `?`；稀疏探测中段解不出即 `unknown + dataUrl:null` | 待改：透出 reason、`unknown` 给可读占位与「拉取该帧」动作 | ☐OK ☐NG | ☐OK ☐NG |
 | BUG-1342 (`229638b`) | 黑名单配置面 | 后端 `GET/POST/DELETE /api/media/watermark-blacklist` 实测 200 且可写；前端仅 `ItemEditDialog.tsx:546` 内嵌，预检与全局设置零入口，列表为空 | 待加：预检卡片入口 + 全局管理面 + 空态说明 | ☐OK ☐NG | ☐OK ☐NG |
+
+## 十六、2026-12-10 18:07：BUG-1329 二次复报 · 重新评估（状态模型冲突）
+
+> 用户再次指出 BUG-1329 未修、方案不合理、六个问题被忽略或错改。本轮**只评估 + 回填实体，不改产品代码**；
+> 工作树里另一会话的引擎改动（`orig-daemon/src/main.rs`、`orig-watermark-detect/src/main.rs`）不在本轮范围，未触碰。
+
+| # | 用户指出 | 实读结论 | 落点 / 证据 |
+|---|---|---|---|
+| 1 | 单条 / 多条入库与「不入库此条」冲突 | **成立**：`selected: Set` 同时是勾选、跳过、组选、提交四方的状态源 | `TgFilterPanel.tsx:484/600/933/945/1152` |
+| 2 | 水印识别仍有问题 | **成立**：detector 缺失即 503；工作树未提交改动不算修复 | `orig-media/src/routes.rs:8978`；BUG-1340 OPEN |
+| 3 | 版本提示修复完成 | **未找到来源**：无文案/标签称 1329 已修，实体 OPEN + `stage:方案评审` | 需用户提供版本号 + 截图 |
+| 4 | 预检生成内容图片无法查看 | **部分改善未验收**：`cd725ab8` 加了灯箱，但 1341 仍 OPEN，`dataUrl:null` 仍存在 | BUG-1341 OPEN |
+| 5 | 水印标识认证无效 | **成立**：502 不产标识；候选命中只标识不写 verdict，标识不可行动 | `routes.rs:8212`；BUG-1340 OPEN |
+| 6 | 黑名单配置根本没实现 | **部分成立**：后端端点已注册，UI 仅条目弹窗内嵌，预检与全局零入口 | BUG-1342 OPEN；`ItemEditDialog.tsx:546` |
+
+**重新评估结论**：上一轮 A/B/C 与我方上一版「三态」提案均不合格 —— 后者仍双写 `selected` + `probes.status`。
+新方案为**单一 `decision[key] ∈ {待定, 入库, 不入库}`**，删 `tg-filter-probe-skip`，探测只读不写决策，
+组行只由成员聚合，提交集 = `decision === 入库`。依赖顺序改为 **1329 → 1341 → 1340 → 1342**（状态模型不依赖识别能力）。
+
+| BUG | 确认前 | 确认后 | 当前 stage |
+|---|---|---|---|
+| BUG-1329 (`5720e06`) | ☐OK ☐NG（方案已 NG 退回，代码未动） | ☐OK ☐NG | `stage:分析` |
+
+> 待拍板：A（推荐）按单一 decision 字段重做；B 保留二态另建独立表（两处状态仍需同步，不推荐）。
+> 请求：回「按 A」即先改 1329 状态模型，不动识别链；另请补「版本提示修复完成」的版本号与截图。
