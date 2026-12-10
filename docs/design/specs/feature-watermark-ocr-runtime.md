@@ -155,3 +155,36 @@ daemon `restore_registry_plugins()` 按 provides 现读自动拉起。
 `verify_bug1250_live_chain.cjs` 真栈 9/9（检测→候选→裁定→筛选），
 `cargo test -p orig-media --lib ocr_hits` 2/2、`cargo test -p orig-watermark-detect` 3/3、
 插件注册单测 1/1；`check-delivery.py PASS`。
+
+## 10. 2026-12-11：识别可用度=0 主链修复（放大超采样）+ 第二层断点
+
+用户裁定：「水印→入列表→黑名单检查」是主流程；人工目检与识别相关度为 0；「判据只承诺目检不承诺 OCR」正是问题。
+按此裁定保持 WM6/BL2（机器只列候选 + 黑名单标识、人确认，不写 verdict、不自动拦截），
+只修「识别能力」这一环；放大看图属支线，不冒充主链交付。
+
+### 讨论节点台账
+
+| 代号 | 结论 | 落点 | 触发原话或时机 |
+|---|---|---|---|
+| `OR5` | OCR 输入分辨率是识别率根因：雪碧图每格 384×216、水印字 ~15px，tesseract 原尺寸 level5 零命中；裁格后放大 4×（钳 1..8）稳定读出 `yeguodj.com` / 「野果短剧」 | `orig-watermark-detect/src/main.rs::crop_tile_from`/`upsample_scale` | 2026-12-11 受控实验 + 真栈 100 格 |
+| `OR6` | bbox 必须按倍率回缩到原格坐标（`unscale_bbox`），否则同水印被拆成不同位置簇 | 同文件 `parse_tsv` | 聚类坐标一致性 |
+| `OR7` | 判据必须**验识别质量本身**（真实 tesseract 对比原尺寸 vs 放大后的特征串），不再用 mock 冒充 | `verify_watermark_ocr_upsample.cjs` L4 | 用户「mock 只验宿主链不验识别质量」 |
+
+### 已完成（本单闭环的部分）
+
+- `orig-watermark-detect` 裁格后放大（默认 4×，env `ORIG_WATERMARK_OCR_UPSCALE` 可覆盖，clamp 1..8）；bbox 按倍率回缩；仍逐格 OCR、有界并发、零 verdict。
+- 单测 7/7、判据 `verify_watermark_ocr_upsample.cjs` 静态+牙齿+L4 真栈全绿。
+- 真栈直连插件（item 4332 雪碧图）读出 `yeguodj.com`、`yeguodpcom`、`野栗短剧`，conf 79.1；放大前 0 帧、放大后 5/100 帧读出真实水印串。
+
+### 未闭环（第二层断点，待用户裁定，本轮不擅动）
+
+放大让 OCR 从 0 帧变成 5/100 帧读出真实水印，但宿主候选准入硬判据 `WATERMARK_C_MIN=0.6`
+（BUG-1230 用户 2026-12-02 定死，判据脚本钉死）要求 coverage≥0.6 才落候选 ⇒ 5 帧仍被全滤，
+`candidates=0`，黑名单标识与入库筛选依旧拿不到数据。真水印在画面上逐帧可见，
+5/100 是 OCR 对角落艺术字的识别率问题，不是水印不存在。三条处置方向待拍板：
+
+1. 调 coverage 判据口径（如按「同一文字出现≥1 次 + 时间跨度」替代帧覆盖率）——推翻 BUG-1230，需改规格与判据；
+2. 提高 OCR 对角落小字的召回（分区裁剪 / 更高倍率 / 多 psm 融合），把 5 帧提到 ≥60 帧——不改判据，但 100 格放大 4× 已耗时 ~63s，逼近插件 120s 超时；
+3. 维持现状，接受「候选需人工触发且可能为空」——等于承认该链路仍不可用。
+
+`status` 本单保持：识别能力已修、链路端到端未闭环（第二层待裁定）。

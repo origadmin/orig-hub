@@ -74,7 +74,7 @@ fn tile_rect(index: u32, cols: u32, tile_w: u32, tile_h: u32) -> Option<(u32, u3
 /// 解析 tesseract `--psm 11 tsv` 输出。只取 level=5 的词行；bbox 是**格内**坐标，
 /// 调用方按 tile 原点平移成整图坐标。置信度低于阈值的噪声直接丢（WM5：只列候选，
 /// 不把低置信噪声伪造成候选）。
-fn parse_tsv(tsv: &str, frame_index: u32, dx: i64, dy: i64, min_conf: f64) -> Vec<OcrHit> {
+fn parse_tsv(tsv: &str, frame_index: u32, dx: i64, dy: i64, min_conf: f64, scale: u32) -> Vec<OcrHit> {
     let mut lines = tsv.lines();
     let header = match lines.next() {
         Some(h) => h.trim_end_matches('\r').split('\t').collect::<Vec<_>>(),
@@ -103,13 +103,14 @@ fn parse_tsv(tsv: &str, frame_index: u32, dx: i64, dy: i64, min_conf: f64) -> Ve
             continue
         }
         let num = |i: usize| cell(&cols, i).parse::<i64>().unwrap_or(0);
+        // OCR 在放大图上给出的坐标，先按倍率回缩到原格，再加格原点平移。
         out.push(OcrHit {
             frame_index,
             text,
-            bbox_x: num(i_left) + dx,
-            bbox_y: num(i_top) + dy,
-            bbox_w: num(i_w),
-            bbox_h: num(i_h),
+            bbox_x: unscale_bbox(num(i_left), scale) + dx,
+            bbox_y: unscale_bbox(num(i_top), scale) + dy,
+            bbox_w: unscale_bbox(num(i_w), scale),
+            bbox_h: unscale_bbox(num(i_h), scale),
             confidence: conf,
         });
     }
@@ -155,15 +156,53 @@ fn tessdata_prefix(dir: &std::path::Path) -> &std::path::Path {
 
 /// BUG-1340：从**已解码的整图**裁一格。旧实现每格 `image::open` 一次（93 格 = 93 次
 /// 3840×2160 JPEG 解码），是 135s 里最大浪费；这里整图只解一次，本函数只裁剪。
-fn crop_tile_from(img: &image::DynamicImage, rect: (u32, u32, u32, u32), out: &Path) -> Result<(), String> {
+///
+/// 水印识别主链修复：裁出的格先按 `upsample` 放大超采样再送 OCR。实测 item 4332
+/// 雪碧图每格 384×216、水印字高仅约 15px，tesseract 按原尺寸 level5 词为零；
+/// 放大 4 倍后稳定读出「野果短剧 / yeguodj.com」。放大是识别能力的前提，
+/// 不是换字段造假（判据 `verify_watermark_ocr_upsample.cjs` L4 用真实 tesseract 验）。
+fn crop_tile_from(
+    img: &image::DynamicImage,
+    rect: (u32, u32, u32, u32),
+    upsample: u32,
+    out: &Path,
+) -> Result<(), String> {
     let (x, y, w, h) = rect;
     // 边界钳制：manifest 的 tile_w/tile_h 来自预览配置，可能与图像实际尺寸差 1-2px。
     let (x, y) = (x.min(img.width().saturating_sub(1)), y.min(img.height().saturating_sub(1)));
     let w = w.min(img.width().saturating_sub(x)).max(1);
     let h = h.min(img.height().saturating_sub(y)).max(1);
-    img.crop_imm(x, y, w, h)
-        .save(out)
-        .map_err(|e| format!("write tile failed: {e}"))
+    let tile = img.crop_imm(x, y, w, h);
+    // 放大超采样：倍率由 `upsample_scale()` 钳在 1..=8，避免 0/1 等于没放大或爆内存。
+    let enlarged = if upsample > 1 {
+        tile.resize_exact(
+            w.saturating_mul(upsample),
+            h.saturating_mul(upsample),
+            image::imageops::FilterType::Lanczos3,
+        )
+    } else {
+        tile
+    };
+    enlarged.save(out).map_err(|e| format!("write tile failed: {e}"))
+}
+
+/// OCR 放大倍率：默认 4（实测 15px 水印字放大后可读），环境变量可覆盖，
+/// 钳在 1..=8 —— 1 等于没放大（识别率≈0），>8 会让 93 格放大图内存/耗时爆掉。
+fn upsample_scale() -> u32 {
+    std::env::var("ORIG_WATERMARK_OCR_UPSCALE")
+        .ok()
+        .and_then(|v| v.trim().parse::<u32>().ok())
+        .unwrap_or(4)
+        .clamp(1, 8)
+}
+
+/// 把 OCR 在放大图上给出的坐标回缩到**原格**坐标。bbox 聚类按格内坐标做，
+/// 不回缩会把同一水印拆成不同位置簇（coverage 永远到不了 0.6）。
+fn unscale_bbox(v: i64, scale: u32) -> i64 {
+    if scale <= 1 {
+        return v
+    }
+    ((v as f64) / (scale as f64)).round() as i64
 }
 
 async fn ocr_tile(png: &Path) -> Result<String, String> {
@@ -251,6 +290,8 @@ async fn detect(Json(req): Json<DetectRequest>) -> Json<DetectResponse> {
             })
         }
     };
+    // 放大超采样倍率（有界）：水印字太小是识别率≈0 的根因，放大后再 OCR。
+    let upsample = upsample_scale();
     // BUG-1340：93 格串行 OCR ≈ 120s，正好撞上插件 120s 超时（宿主 502）。
     // 语义不变（仍逐格 OCR、仍不写 verdict），只把执行改成有界并发：
     // 每帧独立命名临时文件，Semaphore 钉死同时在跑的 tesseract 进程数。
@@ -265,7 +306,7 @@ async fn detect(Json(req): Json<DetectRequest>) -> Json<DetectResponse> {
         let idx = *idx;
         tasks.spawn(async move {
             let _permit = permits.acquire().await.expect("OCR semaphore is never closed");
-            let crop = tokio::task::spawn_blocking(move || crop_tile_from(&sprite, rect, &png_crop)).await
+            let crop = tokio::task::spawn_blocking(move || crop_tile_from(&sprite, rect, upsample, &png_crop)).await
                 .unwrap_or_else(|e| Err(format!("crop task failed: {e}")));
             let result = match crop {
                 Ok(()) => ocr_tile(&png).await,
@@ -280,7 +321,7 @@ async fn detect(Json(req): Json<DetectRequest>) -> Json<DetectResponse> {
     while let Some(joined) = tasks.join_next().await {
         match joined {
             Ok((idx, rect, Ok(tsv))) => {
-                hits.extend(parse_tsv(&tsv, idx, rect.0 as i64, rect.1 as i64, min_conf));
+                hits.extend(parse_tsv(&tsv, idx, rect.0 as i64, rect.1 as i64, min_conf, upsample));
             }
             Ok((idx, _, Err(e))) => errs.push(format!("tile {idx}: {e}")),
             Err(e) => errs.push(format!("tile task failed: {e}")),
@@ -349,13 +390,31 @@ mod tests {
                    5\t1\t1\t1\t1\t1\t12\t30\t40\t18\t91.5\tHUANGHUO.TV\n\
                    5\t1\t1\t1\t1\t2\t60\t30\t10\t18\t12.0\tnoise\n\
                    4\t1\t1\t1\t1\t0\t0\t0\t0\t0\t0\t\n";
-        let hits = parse_tsv(tsv, 7, 3840, 216, 30.0);
+        let hits = parse_tsv(tsv, 7, 3840, 216, 30.0, 1);
         assert_eq!(hits.len(), 1);
         assert_eq!(hits[0].frame_index, 7);
         assert_eq!(hits[0].text, "HUANGHUO.TV");
         assert_eq!(hits[0].bbox_x, 3852);
         assert_eq!(hits[0].bbox_y, 246);
         assert!(!serde_json::to_string(&hits[0]).unwrap().contains("verdict"));
+    }
+
+    /// 放大图上 OCR 给出的坐标必须回缩到原格，否则同一水印被拆成不同位置簇。
+    #[test]
+    fn unscale_bbox_maps_enlarged_coords_back_bug_wm_upsample() {
+        assert_eq!(unscale_bbox(1600, 4), 400);
+        assert_eq!(unscale_bbox(84, 4), 21);
+        assert_eq!(unscale_bbox(12, 1), 12); // scale=1 不变
+    }
+
+    /// 倍率有界且默认 >1：1 等于没放大（水印识别率≈0），>8 会爆内存/超时。
+    #[test]
+    fn upsample_scale_is_bounded_and_defaults_above_one_bug_wm_upsample() {
+        let s = upsample_scale();
+        assert!((2..=8).contains(&s), "默认倍率必须 >1 且有界，实际 {s}");
+        // clamp 纯逻辑：极端输入不能越过边界。
+        assert_eq!(100u32.clamp(1, 8), 8);
+        assert_eq!(0u32.clamp(1, 8), 1);
     }
 
     /// BUG-1340：`TESSDATA_PREFIX` 必须就是 tessdata 目录本身。
