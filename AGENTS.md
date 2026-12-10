@@ -80,7 +80,7 @@
 - **每轮交付附待确认清单**（编号 + 现象一句 + 处置一句）写入 `docs/bugs/CONFIRM.md`，用户按编号回 OK / NG。
 - **图片证据**：根恒为仓内 `.bugs/BUG-NNN/`（已 ignore，永不 `git add`）；放入前擦除账号 / token / 路径 / IP 等敏感信息；
   看到用户发图必须当场把控件名 / 可见文字 / 异常状态 / 关联编号转成文字写进 `## 现象`，只写「见图」= 建档失败。
-- **检查清单 v5**：只有一列 `检查结果`（单一 `OK` / `NG`，随阶段更新）。`确认前` 与 `确认后` **同时出现即判 NG、不看内容**；不派生结论、不设签字人语义（细则 [`docs/rules/bug-registry.md`](docs/rules/bug-registry.md) §一·五）。
+- **检查清单 v6**：列名为 `修复前` / `修复后`，内容是**状态描述文字**（不是 OK / NG）。`确认前` / `确认后` 同时出现即判 NG（细则 [`docs/rules/bug-registry.md`](docs/rules/bug-registry.md) §一·五）。
 - **状态判断先三查**：凡称「状态冲突 / 双写 / 唯一性破坏 / 需新增状态」，先列「字段 / 写入点 / 读取点 / 提交派生」表（细则 [`docs/rules/interaction-change-gate.md`](docs/rules/interaction-change-gate.md) §2 闸 4）。只有写入、无决策读取的字段不是决策状态；一个决策只许一个写入出口。
 - **全绿即异常**：`python scripts/bug_checklist_audit.py` 在判定行 ≥100 且 NG=0 时判异常并要求逐条复核；
   「全部 PASS」不得作为交付证据，限制条件与 NG 必须能落成新 BUG 或新方案。

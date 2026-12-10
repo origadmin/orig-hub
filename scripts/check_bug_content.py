@@ -774,31 +774,25 @@ def self_test() -> int:
     ck("T36 反向证伪：旧门筛选会放过无清单 BUG",
        gate_failures({**nx, "counts": legacy_counts}) == [])
 
-    # BUG-1348（19:41）：单结果列；两阶段列并列直接拒，不读内容。
-    cl_v5 = ("## 现象\n搜索框无反应。\n"
+    # BUG-1349（20:04）：修复前/修复后是状态描述，不是 OK/NG。
+    cl_v6 = ("## 现象\n搜索框无反应。\n"
              "## 检查清单\n"
-             "| # | 分支 | 做什么 | 怎么检查 | 检查结果 | 证据 |\n"
-             "|---|---|---|---|---|---|\n"
-             "| C1 | 成功：正常路径 | 点搜索 | 真栈 | NG | t1 |\n"
-             "| C2 | 失败：空查询 | 清空后点 | 真栈 | OK | t2 |\n"
-             "| C3 | 边界：超长词 | 粘贴 5k 字 | 真栈 | NG | t3 |\n")
-    v5_ok = bug("n4", "BUG-1348: 单结果列清单", "OPEN", [cl_v5])
-    v5_dual = bug("n5", "BUG-1349: 双阶段列清单", "OPEN", [
-        cl_v5.replace("| 检查结果 |", "| 确认前 | 确认后 |")
-             .replace("| NG | t1 |", "| NG | NG | t1 |")
-             .replace("| OK | t2 |", "| OK | OK | t2 |")
-             .replace("| NG | t3 |", "| NG | NG | t3 |")])
-    v5_ambig = bug("n6", "BUG-1350: 双选项结果", "OPEN", [
-        cl_v5.replace("| NG | t1 |", "| ☐OK ☐NG | t1 |")])
-    ck("T37 单检查结果列清单通过 V9",
-       audit([v5_ok], Path("/nonexistent"))["counts"].get(
-           "V9_CHECKLIST_MISSING", 0) == 0)
-    ck("T38 两阶段列并列被 V9 抓",
-       audit([v5_dual], Path("/nonexistent"))["counts"].get(
-           "V9_CHECKLIST_MISSING", 0) == 1)
-    ck("T39 双选项结果被 V9 抓",
-       audit([v5_ambig], Path("/nonexistent"))["counts"].get(
-           "V9_CHECKLIST_MISSING", 0) == 1)
+             "| # | 分支 | 做什么 | 怎么检查 | 修复前 | 修复后 | 证据 |\n"
+             "|---|---|---|---|---|---|---|\n"
+             "| C1 | 成功：正常路径 | 点搜索 | 真栈 | 无结果返回 | 命中该条 | t1 |\n"
+             "| C2 | 失败：空查询 | 清空后点 | 真栈 | 残留旧结果 | 空态可见 | t2 |\n"
+             "| C3 | 边界：超长词 | 粘贴 5k 字 | 真栈 | 未截断 | 截断不崩 | t3 |\n")
+    v6_ok = bug("n4", "BUG-1349: 修复前后状态描述清单", "OPEN", [cl_v6])
+    v6_dual = bug("n5", "BUG-1350: 确认前后双列", "OPEN", [
+        cl_v6.replace("| 修复前 | 修复后 |", "| 确认前 | 确认后 |")])
+    ck("T37 v6 修复前后状态描述通过 V9",
+       audit([v6_ok], Path("/nonexistent"))["counts"].get("V9_CHECKLIST_MISSING", 0) == 0)
+    ck("T38 确认前/后双列被 V9 抓",
+       audit([v6_dual], Path("/nonexistent"))["counts"].get("V9_CHECKLIST_MISSING", 0) == 1)
+    ck("T39 修复前写 OK 被 V9 抓",
+       audit([bug("n6", "BUG-1351: OK 误用", "OPEN", [
+           cl_v6.replace("| 无结果返回 |", "| OK |")])],
+             Path("/nonexistent"))["counts"].get("V9_CHECKLIST_MISSING", 0) == 1)
     ck("T32 反向证伪：旧门只查 V7 会放过 964 范围词空壳",
        "V8_SCOPE_SHELL" not in
        ("V1_POINTER_OPENER", "V2_EPIC_NO_LIST", "V5_SCOPE_CONFLICT", "V7_DEAD_PHENOMENON")
