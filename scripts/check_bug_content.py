@@ -35,6 +35,11 @@ import urllib.request
 from collections import defaultdict
 from pathlib import Path
 
+# BUG-1337（2026-12-10）：CheckList 判据单一真源在 bug_create.py，审计复用不重写。
+from bug_create import validate_checklist
+
+CHECKLIST_EFFECTIVE_FROM = 1337
+
 ROOT = Path(__file__).resolve().parents[1]
 EVIDENCE = ROOT / "verify_shots" / "bug_content_audit.json"
 QUEUE = ROOT / "docs" / "bugs" / "QUEUE.md"
@@ -250,6 +255,16 @@ def audit(rows: list[dict], root: Path = ROOT) -> dict:
             "OPEN 现象仅范围词、无具体控件状态且无待补资料清单（死BUG）；"
             "须回填现象或写待补清单+可执行索取句")
 
+    # BUG-1337：规则生效编号之后的 OPEN 条目必须有逐分支检查清单。
+    # 正文或任一评论含 `## 检查清单` 且列/分支齐全即通过（清单可后补，故读全文）。
+    for b in rows:
+        n = number_of(b["title"])
+        if b["status"] != "OPEN" or n is None or n < CHECKLIST_EFFECTIVE_FROM:
+            continue
+        ok_cl, why_cl = validate_checklist(all_text(b))
+        if not ok_cl:
+            add("V9_CHECKLIST_MISSING", b, why_cl)
+
     for b in epics:
         # 清单可能在首评（已回填）或历史评论，判据看整个 issue，不绑死某一层。
         if not TABLE_ROW_RE.search(all_text(b)):
@@ -463,7 +478,8 @@ def collapse_history(url: str, rows: list[dict], only: set[int] | None,
 def gate_failures(rep: dict) -> list[str]:
     """只让「未登记的新增违规」和自包含/域冲突判据阻断交付。"""
     bad = [c for c in ("V1_POINTER_OPENER", "V2_EPIC_NO_LIST",
-                       "V5_SCOPE_CONFLICT", "V7_DEAD_PHENOMENON", "V8_SCOPE_SHELL")
+                       "V5_SCOPE_CONFLICT", "V7_DEAD_PHENOMENON", "V8_SCOPE_SHELL",
+                       "V9_CHECKLIST_MISSING")
            if rep["counts"].get(c, 0)]
     u = rep.get("unregistered", {})
     if u.get("dup"):
@@ -731,6 +747,32 @@ def self_test() -> int:
                            Path("/nonexistent"))
     ck("T31 含具体控件状态的范围词不误报 V8",
        concrete_scope["counts"].get("V8_SCOPE_SHELL", 0) == 0)
+
+    # BUG-1337：逐分支检查清单审计 + 反向证伪。
+    cl_body = ("## 现象\n批量入库组下移后集号未重排。\n"
+               "## 检查清单\n"
+               "| # | 分支 | 做什么 | 怎么检查 | 通过判据 | 证据 |\n"
+               "|---|---|---|---|---|---|\n"
+               "| C1 | 成功：组下移 | 点箭头 | 真栈读 EP | 集号重排 | t1 |\n"
+               "| C2 | 失败：歧义标题 | 构造无标题 | 真栈提交 | 阻断三选 | t2 |\n"
+               "| C3 | 边界：跨组区间 | 区间叠加 | 纯函数 | 无撞号 | t3 |\n")
+    new_no_cl = bug("n3", "BUG-1338: 新建无清单", "OPEN", ["## 现象\n搜索框无反应。"])
+    new_has_cl = bug("n1", "BUG-1337: 排序缺清单", "OPEN", [cl_body])
+    legacy_no_cl = bug("n2", "BUG-1336: 存量排序", "OPEN", ["## 现象\n排序不对。"])
+    nx = audit([new_no_cl], Path("/nonexistent"))
+    ck("T32 新编号 OPEN 无清单被 V9 抓",
+       nx["counts"].get("V9_CHECKLIST_MISSING", 0) == 1)
+    ck("T33 V9 阻断交付门禁", "V9_CHECKLIST_MISSING" in gate_failures(nx))
+    ck("T34 生效编号以下存量不报 V9",
+       audit([legacy_no_cl], Path("/nonexistent"))["counts"].get(
+           "V9_CHECKLIST_MISSING", 0) == 0)
+    ck("T35 含逐分支清单的新 BUG 不误报 V9",
+       audit([new_has_cl], Path("/nonexistent"))["counts"].get(
+           "V9_CHECKLIST_MISSING", 0) == 0)
+    legacy_counts = {k: v for k, v in nx["counts"].items()
+                     if k != "V9_CHECKLIST_MISSING"}
+    ck("T36 反向证伪：旧门筛选会放过无清单 BUG",
+       gate_failures({**nx, "counts": legacy_counts}) == [])
     ck("T32 反向证伪：旧门只查 V7 会放过 964 范围词空壳",
        "V8_SCOPE_SHELL" not in
        ("V1_POINTER_OPENER", "V2_EPIC_NO_LIST", "V5_SCOPE_CONFLICT", "V7_DEAD_PHENOMENON")
