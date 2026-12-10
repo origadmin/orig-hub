@@ -395,6 +395,27 @@ def check_c8(g: Gate, root: str) -> None:
 
 
 # ---------------------------------------------------------------- C5
+# ---------------------------------------------------------------- C9
+def check_c9(g: Gate, root: str) -> None:
+    """交付清单自身不得出现两阶段列 / 双选项（BUG-1348 用户终判）。
+
+    判据对**我们自己的交付**生效，不只对 BUG 正文生效：
+    docs/bugs/CONFIRM.md 的表头同时含「确认前」「确认后」即 FAIL；
+    出现 `☐OK ☐NG` 双选项并置即 FAIL（不读内容）。
+    """
+    path = os.path.join(root, "docs", "bugs", "CONFIRM.md")
+    if not os.path.isfile(path):
+        g.skip("C9", "docs/bugs/CONFIRM.md 不存在")
+        return
+    for i, line in enumerate(read_text(path).splitlines(), 1):
+        if line.strip().startswith("|"):
+            cells = [c.strip() for c in line.strip().strip("|").split("|")]
+            if "确认前" in cells and "确认后" in cells:
+                g.fail("C9a", f"CONFIRM.md:{i} 表头同时含两阶段列 ⇒ NG（不看内容）")
+        if "☐OK ☐NG" in line:
+            g.fail("C9b", f"CONFIRM.md:{i} 含 ☐OK ☐NG 双选项并置 ⇒ NG")
+
+
 def check_c5(g: Gate, root: str, docs: list[dict], changed: set[str]) -> None:
     for d in docs:
         path = os.path.join(root, d["rel"].replace("/", os.sep))
@@ -667,6 +688,7 @@ def main() -> int:
     check_c3(g, root, docs)
     check_c4(g, root)
     check_c8(g, root)
+    check_c9(g, root)
     changed = set(filter(None, (args.changed_only or "").split(",")))
     check_c5(g, root, docs, changed)
     check_c7(g, root, docs, changed)

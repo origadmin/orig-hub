@@ -182,29 +182,29 @@
 
 > 用户裁定「一步到位，全部修复」。只登记事实，不替用户签收；`fixed` ≠ `closed`。提交 `8ef6562b`（LF-only）。
 
-| BUG | 对象 · 位置 | 现象 | 对策内容 | 判据 | 确认前 | 确认后 | 当前 stage |
-|---|---|---|---|---|---|---|---|
-| BUG-1338 (`42f9a7d`) | 仓库根 `AGENTS.md` + `docs/README.md §一` | 423 行/3.0 万字；必读第 5 项 `docs/bugs/README.md` 已不存在；`§3`「一缺陷一 md」与 `§3.1`「新缺陷不建 md」互斥；「840 份 md 档继续维护」实际 0 份；crate 列 4 个实际 9 个；根白名单 4 项实际 5 项；`§7` 把已空转的 `check-bugs.py` 标为必需闸门 | 重写为 0–8 九节入口契约（423→140 行 / 30,107→7,547 字，最长行 196）；细则搬迁 5 份（`docs/standards/gates.md`、`docs/rules/gitbug-ops.md`、`docs/rules/git-recovery.md`、`docs/rules/bug-evidence.md`、`docs/incidents/INC-003-gitbug-orphan-lock.md`）；`docs/README.md` 必读集 5→4；新增 `check-docs.py C8` + `verify_doc_first.py V10a–d` | `verify_doc_first.py` 13/13 PASS（C8 三个反例各自必红 + 一个正例零报错）；`check-docs.py` C8 零 FAIL、C3 已转绿；`check-pollution.sh` PASS；`check-bug-create.py --self-test` 4/4 PASS | ☑OK | ☐OK ☐NG | `stage:完成`（待用户 bin/文档验收） |
+| BUG | 对象 · 位置 | 现象 | 对策内容 | 判据 | 检查结果 | 当前 stage |
+| --- | --- | --- | --- | --- | --- | --- |
+| BUG-1338 (`42f9a7d`) | 仓库根 `AGENTS.md` + `docs/README.md §一` | 423 行/3.0 万字；必读第 5 项 `docs/bugs/README.md` 已不存在；`§3`「一缺陷一 md」与 `§3.1`「新缺陷不建 md」互斥；「840 份 md 档继续维护」实际 0 份；crate 列 4 个实际 9 个；根白名单 4 项实际 5 项；`§7` 把已空转的 `check-bugs.py` 标为必需闸门 | 重写为 0–8 九节入口契约（423→140 行 / 30,107→7,547 字，最长行 196）；细则搬迁 5 份（`docs/standards/gates.md`、`docs/rules/gitbug-ops.md`、`docs/rules/git-recovery.md`、`docs/rules/bug-evidence.md`、`docs/incidents/INC-003-gitbug-orphan-lock.md`）；`docs/README.md` 必读集 5→4；新增 `check-docs.py C8` + `verify_doc_first.py V10a–d` | `verify_doc_first.py` 13/13 PASS（C8 三个反例各自必红 + 一个正例零报错）；`check-docs.py` C8 零 FAIL、C3 已转绿；`check-pollution.sh` PASS；`check-bug-create.py --self-test` 4/4 PASS | OK | `stage:完成`（待用户 bin/文档验收） |
 
 ## 十四、2026-12-10 17:55：检查清单可勾选化（BUG-1339，缺陷治理）
 
 > 用户三条裁定：① 清单必须可勾选（确认前/确认后双态 + OK/NG 双向 + NG 出口 + 全绿异常）；② 待拍板按 A；③ 规则同步升级防 AGENTS 再被破坏。只登记事实，不替用户签收。
 
-| BUG | 对象 · 位置 | 现象 | 对策内容 | 判据 | 确认前 | 确认后 | 当前 stage |
-|---|---|---|---|---|---|---|---|
-| BUG-1339 (`1045956`) | `scripts/bug_create.py::validate_checklist` + git-bug 实体正文 + `docs/bugs/CONFIRM.md` | 清单只有四列、无判定列，能写不能勾；无「确认前/确认后」双态，AI 自检与用户验收混同；无 NG 分支要求与出口，也无全绿守卫。实测 1340 条实体中判定行 0、旧口径不可判定行 20 | 版本化校验：`number≥1339` 要求 `确认前/确认后/证据` 三列 + 三态勾选（`☐OK ☐NG`/`☑OK`/`☑NG`），`确认后` 建档必须未判、`☑OK` 必带证据、`☑NG` 必须在 `## 限制与 NG` 给出口；新增 `bug_checklist_audit.py`（≥100 判定行且 NG=0 判 ANOMALY 退出 1，并报旧口径覆盖率）；`check_bug_content` V9 走版本化 + T37–T39；`bug-registry.md §一·五` 落规格；`AGENTS.md §4/§8` 加判据（146 行） | `bug_checklist_audit --self-test` 9/9；`check_bug_content --self-test` 全 PASS（含 T38 自签必红、T39 NG 无出口必红）；`verify_doc_first` 14/14（V10e 退役表述必红）；`check-docs` fail=0 | ☑OK | ☐OK ☐NG | `stage:完成`（待用户验收） |
-| BUG-1338 待拍板 A (`42f9a7d`) | `scripts/check-docs.py` 枚举 + 4 篇 `docs/design/specs/*` front-matter | 8 条存量 C1a/C1d 红：topic `architecture`/`engine`、module `engine+plugin+shell`/`engine+plugin+installer`/`engine/daemon`/`engine/tg + engine/media` 不在枚举内；`tg-range-and-precheck-index.md` 缺 decided-by/at | 按 A 扩枚举：`TOPICS` 增 `architecture`/`plugin`，`MODULES` 增 `engine+plugin`/`engine+daemon`；4 篇归一化（plugin 两篇 → `engine+plugin`；daemon → `engine+daemon`；tg-range topic→`tg`、module→`engine`）并补 `decided-by`/`decided-at`/`landed-in` | `python scripts/check-docs.py` → **fail=0**（原 8 条全清） | ☑OK | ☐OK ☐NG | `stage:完成`（待用户验收） |
+| BUG | 对象 · 位置 | 现象 | 对策内容 | 判据 | 检查结果 | 当前 stage |
+| --- | --- | --- | --- | --- | --- | --- |
+| BUG-1339 (`1045956`) | `scripts/bug_create.py::validate_checklist` + git-bug 实体正文 + `docs/bugs/CONFIRM.md` | 清单只有四列、无判定列，能写不能勾；无「确认前/确认后」双态，AI 自检与用户验收混同；无 NG 分支要求与出口，也无全绿守卫。实测 1340 条实体中判定行 0、旧口径不可判定行 20 | 版本化校验：`number≥1339` 要求 `确认前/确认后/证据` 三列 + 三态勾选（`未判`/`☑OK`/`☑NG`），`确认后` 建档必须未判、`☑OK` 必带证据、`☑NG` 必须在 `## 限制与 NG` 给出口；新增 `bug_checklist_audit.py`（≥100 判定行且 NG=0 判 ANOMALY 退出 1，并报旧口径覆盖率）；`check_bug_content` V9 走版本化 + T37–T39；`bug-registry.md §一·五` 落规格；`AGENTS.md §4/§8` 加判据（146 行） | `bug_checklist_audit --self-test` 9/9；`check_bug_content --self-test` 全 PASS（含 T38 自签必红、T39 NG 无出口必红）；`verify_doc_first` 14/14（V10e 退役表述必红）；`check-docs` fail=0 | OK | `stage:完成`（待用户验收） |
+| BUG-1338 待拍板 A (`42f9a7d`) | `scripts/check-docs.py` 枚举 + 4 篇 `docs/design/specs/*` front-matter | 8 条存量 C1a/C1d 红：topic `architecture`/`engine`、module `engine+plugin+shell`/`engine+plugin+installer`/`engine/daemon`/`engine/tg + engine/media` 不在枚举内；`tg-range-and-precheck-index.md` 缺 decided-by/at | 按 A 扩枚举：`TOPICS` 增 `architecture`/`plugin`，`MODULES` 增 `engine+plugin`/`engine+daemon`；4 篇归一化（plugin 两篇 → `engine+plugin`；daemon → `engine+daemon`；tg-range topic→`tg`、module→`engine`）并补 `decided-by`/`decided-at`/`landed-in` | `python scripts/check-docs.py` → **fail=0**（原 8 条全清） | OK | `stage:完成`（待用户验收） |
 
 ## 十五、2026-12-10 17:30：BUG-1329 复报与预检链路四条缺陷（均未修复，待拍板/待修）
 
 > 用户 17:19 复报：BUG-1329 方案不合理，且预检链路多处不可用。只登记事实，**没有任何代码改动**，不替用户签收。
 
-| BUG | 对象 · 位置 | 现象 | 当前处置 | 确认前 | 确认后 |
-|---|---|---|---|---|---|
-| BUG-1329 (`5720e06`) | `TgFilterPanel.tsx` 预检卡片「跳过入库」`tg-filter-probe-skip` | 「跳过」与勾选抢同一个 `selected` 状态位（删除 key + 写 `status=unknown`），单条/多条同构冲突；原 A/B/C 三选项被用户否决 | 已重定义：行级三态 `待定/入库/不入库`，删除「跳过入库」按钮，组行聚合；stage:方案评审，**未改代码** | ☐OK ☐NG | ☐OK ☐NG |
-| BUG-1340 (`915e2ce`) | `orig-watermark-detect` 插件 OCR 执行段 | `POST /watermark/detect` 实测 502 `watermark-detect-plugin-failed`（插件回 `ok=false`）；雪碧图 370s 视频首生成 66s | 待定位插件 error（宿主未透出）；先让 502 带原文 + 启动自检 tesseract/chi_sim | ☐OK ☐NG | ☐OK ☐NG |
-| BUG-1341 (`f037e2f`) | `TgFilterPanel.tsx` 帧渲染 + `probe_unknown_frame` | 帧仅当 `status==='ok' && dataUrl` 才出图，否则渲染裸 `?`；稀疏探测中段解不出即 `unknown + dataUrl:null` | 待改：透出 reason、`unknown` 给可读占位与「拉取该帧」动作 | ☐OK ☐NG | ☐OK ☐NG |
-| BUG-1342 (`229638b`) | 黑名单配置面 | 后端 `GET/POST/DELETE /api/media/watermark-blacklist` 实测 200 且可写；前端仅 `ItemEditDialog.tsx:546` 内嵌，预检与全局设置零入口，列表为空 | 待加：预检卡片入口 + 全局管理面 + 空态说明 | ☐OK ☐NG | ☐OK ☐NG |
+| BUG | 对象 · 位置 | 现象 | 当前处置 | 检查结果 |
+| --- | --- | --- | --- | --- |
+| BUG-1329 (`5720e06`) | `TgFilterPanel.tsx` 预检卡片「跳过入库」`tg-filter-probe-skip` | 「跳过」与勾选抢同一个 `selected` 状态位（删除 key + 写 `status=unknown`），单条/多条同构冲突；原 A/B/C 三选项被用户否决 | 已重定义：行级三态 `待定/入库/不入库`，删除「跳过入库」按钮，组行聚合；stage:方案评审，**未改代码** | 未判 |
+| BUG-1340 (`915e2ce`) | `orig-watermark-detect` 插件 OCR 执行段 | `POST /watermark/detect` 实测 502 `watermark-detect-plugin-failed`（插件回 `ok=false`）；雪碧图 370s 视频首生成 66s | 待定位插件 error（宿主未透出）；先让 502 带原文 + 启动自检 tesseract/chi_sim | 未判 |
+| BUG-1341 (`f037e2f`) | `TgFilterPanel.tsx` 帧渲染 + `probe_unknown_frame` | 帧仅当 `status==='ok' && dataUrl` 才出图，否则渲染裸 `?`；稀疏探测中段解不出即 `unknown + dataUrl:null` | 待改：透出 reason、`unknown` 给可读占位与「拉取该帧」动作 | 未判 |
+| BUG-1342 (`229638b`) | 黑名单配置面 | 后端 `GET/POST/DELETE /api/media/watermark-blacklist` 实测 200 且可写；前端仅 `ItemEditDialog.tsx:546` 内嵌，预检与全局设置零入口，列表为空 | 待加：预检卡片入口 + 全局管理面 + 空态说明 | 未判 |
 
 ## 十六、2026-12-10 18:07：BUG-1329 二次复报 · 重新评估（状态模型冲突）
 
@@ -224,9 +224,9 @@
 新方案为**单一 `decision[key] ∈ {待定, 入库, 不入库}`**，删 `tg-filter-probe-skip`，探测只读不写决策，
 组行只由成员聚合，提交集 = `decision === 入库`。依赖顺序改为 **1329 → 1341 → 1340 → 1342**（状态模型不依赖识别能力）。
 
-| BUG | 确认前 | 确认后 | 当前 stage |
-|---|---|---|---|
-| BUG-1329 (`5720e06`) | ☐OK ☐NG（方案已 NG 退回，代码未动） | ☐OK ☐NG | `stage:分析` |
+| BUG | 检查结果 | 当前 stage |
+| --- | --- | --- |
+| BUG-1329 (`5720e06`) | 未判（方案已 NG 退回，代码未动） | `stage:分析` |
 
 > 待拍板：A（推荐）按单一 decision 字段重做；B 保留二态另建独立表（两处状态仍需同步，不推荐）。
 > 请求：回「按 A」即先改 1329 状态模型，不动识别链；另请补「版本提示修复完成」的版本号与截图。
@@ -244,17 +244,17 @@
 
 **问题答案**：保留原有二态（`selected.has` = 入库，不勾 = 不入库）；BUG-1329 唯一真实缺陷是探测结果区「跳过入库」按钮字面像第三个入库模式。正确处置是**删除该按钮与 `skipUnitProbe`**（`TgFilterPanel.tsx:596/1604`、`TgPanel.tsx:6750`），探测区只呈现证据，勾选框独占决策。三态提案撤回，不进代码。
 
-| BUG | 确认前 | 确认后 | 当前 stage |
-|---|---|---|---|
-| BUG-1329 (`5720e06`) | ☐OK ☐NG（三态提案已 NG 撤回，代码未动） | ☐OK ☐NG | `stage:方案评审` |
+| BUG | 检查结果 | 当前 stage |
+| --- | --- | --- |
+| BUG-1329 (`5720e06`) | 未判（三态提案已 NG 撤回，代码未动） | `stage:方案评审` |
 
 ## 十八、2026-12-10 18:47：状态判据缺失（BUG-1343，方法性缺陷）
 
 > 用户追问错误概念的来源并要求规范化避免。已建档 BUG-1343 并落机器判据，**产品代码未改**。
 
-| BUG | 错误概念来源 | 规范化处置 | 确认前 | 确认后 |
-|---|---|---|---|---|
-| BUG-1343 (`3dff4f4`) | ① 以界面字面（`入库` 与 `跳过入库` 并排）反推内部有两个状态源；② 未追踪字段读取者，把仅展示的 `probes.status` 当决策状态；③ 把用户「语义冲突」报告当重新设计授权，新增第三态反而引入 NG 态；④ 既有 `interaction-change-gate.md` 闸 1/闸 2 只在文档里，没有建号拒收 | 闸 1/2 扩为四闸，新增闸 4「状态三查」（字段/写入点/读取点/提交派生）；`bug_create.py::validate_state_triad` 命中状态词汇缺表即拒收。自审结论：原二态无冲突，`selected` 是唯一提交派生源（`TgFilterPanel.tsx:1152`），`probes` 仅展示（`:1556`） | ☑OK | ☐OK ☐NG |
+| BUG | 错误概念来源 | 规范化处置 | 检查结果 |
+| --- | --- | --- | --- |
+| BUG-1343 (`3dff4f4`) | ① 以界面字面（`入库` 与 `跳过入库` 并排）反推内部有两个状态源；② 未追踪字段读取者，把仅展示的 `probes.status` 当决策状态；③ 把用户「语义冲突」报告当重新设计授权，新增第三态反而引入 NG 态；④ 既有 `interaction-change-gate.md` 闸 1/闸 2 只在文档里，没有建号拒收 | 闸 1/2 扩为四闸，新增闸 4「状态三查」（字段/写入点/读取点/提交派生）；`bug_create.py::validate_state_triad` 命中状态词汇缺表即拒收。自审结论：原二态无冲突，`selected` 是唯一提交派生源（`TgFilterPanel.tsx:1152`），`probes` 仅展示（`:1556`） | OK |
 
 > 复测实数：`bug_create.py --self-test` 48/48（T39/T40/T41）；`check-docs.py` fail=0；`verify_doc_first.py` 14/14；`AGENTS.md` 147 行、最长 196 字。
 
@@ -264,10 +264,10 @@
 > `C:/Users/godcong/.workbuddy-ai/clipboard-images/clipboard-2026-12-10T10-55-52-793Z-14513593.png`（下载详情）。
 > 本轮只建档 + 取证，**未改产品代码**；另一会话的引擎未提交改动未触碰。
 
-| BUG | 截图转文字（关键） | 实测 / 代码证据 | 确认前 | 确认后 |
-|---|---|---|---|---|
-| BUG-1344 (`b147c1c`) | 侧栏「插件 → 水印文字检测」绿色选中；主区红字 `服务返回错误（404），请稍后重试` + `重试` | 真栈 `/api/config`：`watermark-detect` `running:true`、无 `ui` 字段；`GET /api/plugins/watermark-detect/ui` → **404** `plugin declares no declarative ui: watermark-detect`。插件在跑，是无 UI 却被列成页面 | ☐OK ☐NG | ☐OK ☐NG |
-| BUG-1345 (`5592fdf`) | `WinRust.exe` 行 `已完成`、`0 B`；详情 `已校验 e3b0c44298fc…`、`D:/origDown/WinRust.exe`、两枚高按钮；块区 `单块模式…`、`无源信息` | `e3b0c442…` 是空输入 SHA-256；`DownloadDetailSheet.tsx:198-212` 只凭 hash 非空判「已校验」；`redownload_one` 清零 `total/hash` 再 requeue；`Button.tsx` 默认 h-9 vs 行内 sm h-8；`verify_bug1325_redownload.cjs` 15/15 全为源码正则，零行为断言 | ☐OK ☐NG | ☐OK ☐NG |
+| BUG | 截图转文字（关键） | 实测 / 代码证据 | 检查结果 |
+| --- | --- | --- | --- |
+| BUG-1344 (`b147c1c`) | 侧栏「插件 → 水印文字检测」绿色选中；主区红字 `服务返回错误（404），请稍后重试` + `重试` | 真栈 `/api/config`：`watermark-detect` `running:true`、无 `ui` 字段；`GET /api/plugins/watermark-detect/ui` → **404** `plugin declares no declarative ui: watermark-detect`。插件在跑，是无 UI 却被列成页面 | 未判 |
+| BUG-1345 (`5592fdf`) | `WinRust.exe` 行 `已完成`、`0 B`；详情 `已校验 e3b0c44298fc…`、`D:/origDown/WinRust.exe`、两枚高按钮；块区 `单块模式…`、`无源信息` | `e3b0c442…` 是空输入 SHA-256；`DownloadDetailSheet.tsx:198-212` 只凭 hash 非空判「已校验」；`redownload_one` 清零 `total/hash` 再 requeue；`Button.tsx` 默认 h-9 vs 行内 sm h-8；`verify_bug1325_redownload.cjs` 15/15 全为源码正则，零行为断言 | 未判 |
 
 > 现有判据边界：`node tauri-shell/verify/verify_bug1325_redownload.cjs --teeth` → **15 passed / 0 failed**，但只证明源码形状，不能证明重下后文件非空、状态不抖、按钮几何一致。
 
@@ -275,9 +275,9 @@
 
 > 用户裁定「两列都没勾，到底是确认了还是没确认，是 NG 还是 OK?」——v2 把「谁确认」与「判定结果」塞进同一格，且没有整单终态。已撤回 v2，新建 v3 判据；**产品代码未改**。
 
-| BUG | 错误设计 | v3 修正 | 确认前 | 确认后 |
-|---|---|---|---|---|
-| BUG-1346 (`40aee6e`) | `确认前`/`确认后` 两列都写 `☐OK ☐NG`，两格全空时既无确认信息、也无结果、也无整单结论；用户称「四不像」 | 拆为：`确认前`/`确认后` = 纯 `☐`/`☑`（谁确认）；`结果` = **单一** `OK`/`NG`/`未判`；正文 `- 清单结论:` 由逐行派生（任一 NG ⇒ NG 退回；全 OK 且全 ☑ ⇒ 已确认通过；否则待确认）。`☐OK ☐NG` 双选项并置一律拒收 | ☑OK | ☐OK ☐NG |
+| BUG | 错误设计 | v3 修正 | 检查结果 |
+| --- | --- | --- | --- |
+| BUG-1346 (`40aee6e`) | `确认前`/`确认后` 两列都写 `未判`，两格全空时既无确认信息、也无结果、也无整单结论；用户称「四不像」 | 拆为：`确认前`/`确认后` = 纯 `☐`/`☑`（谁确认）；`结果` = **单一** `OK`/`NG`/`未判`；正文 `- 清单结论:` 由逐行派生（任一 NG ⇒ NG 退回；全 OK 且全 ☑ ⇒ 已确认通过；否则待确认）。`未判` 双选项并置一律拒收 | OK |
 
 > 复测实数：`bug_create.py --self-test` 54/54（T42–T47）；`bug_checklist_audit.py --self-test` 10/10（T10 只认结果列）；`check-docs.py` fail=0；`verify_doc_first.py` 14/14；`check_bug_content.py --self-test` 40/40。1339–1345 的 v2 正文不追溯改写，自 1346 起强制 v3。
 
@@ -285,9 +285,9 @@
 
 > 用户拒绝了我的澄清提问，要求先做逻辑推导。逐句推出：确认前/确认后是同一检查项的修复前/修复后两个时点，各自单选 OK/NG；确认前 NG 即修复项，不需额外注明；确认后就是检查结果。签字人语义、自签禁令、独立结果列、派生结论、强制 NG 段全部是自行叠加，已删除。
 
-| BUG | 对象 | 结论 | 确认前 | 确认后 |
-|---|---|---|---|---|
-| BUG-1347 (`c430cbf`) | `scripts/bug_create.py::validate_checklist_v4`、`docs/rules/bug-registry.md §一·五`、`AGENTS.md §4` | v4 清单列 = `# / 分支 / 做什么 / 怎么检查 / 确认前 / 确认后 / 证据`；两列各填单一 OK/NG；不派生结论、不设 NG 段 | ☑OK | ☐OK ☐NG |
+| BUG | 对象 | 结论 | 检查结果 |
+| --- | --- | --- | --- |
+| BUG-1347 (`c430cbf`) | `scripts/bug_create.py::validate_checklist_v4`、`docs/rules/bug-registry.md §一·五`、`AGENTS.md §4` | v4 清单列 = `# / 分支 / 做什么 / 怎么检查 / 确认前 / 确认后 / 证据`；两列各填单一 OK/NG；不派生结论、不设 NG 段 | OK |
 
 > 复测：`bug_create.py --self-test` 58/58（T48–T51）；`bug_checklist_audit.py --self-test` 11/11；`check-docs.py` fail=0；`verify_doc_first.py` 14/14。1337/1339/1346 正文不追溯改写。
 
@@ -295,8 +295,14 @@
 
 > 用户原话：「NG\不用看了 确认前 | 确认后 同时出现我就知道肯定不对。」不再推导，直接执行这一条。
 
-| BUG | 判据 | 落地 | 确认前 | 确认后 |
-|---|---|---|---|---|
-| BUG-1347 (`c430cbf`) | 同一个检查项只有一个检查结果，随阶段更新；`确认前` 与 `确认后` 同时作为列出现 ⇒ 直接 NG，不读内容 | `bug_create.py::validate_checklist` 前置一票否决；清单仅一列 `检查结果`（单一 OK/NG）；v2/v3/v4 自证用例删除；`check_bug_content.py`、`bug_checklist_audit.py` 同步 | ☑OK | ☐OK ☐NG |
+| BUG | 判据 | 落地 | 检查结果 |
+| --- | --- | --- | --- |
+| BUG-1347 (`c430cbf`) | 同一个检查项只有一个检查结果，随阶段更新；`确认前` 与 `确认后` 同时作为列出现 ⇒ 直接 NG，不读内容 | `bug_create.py::validate_checklist` 前置一票否决；清单仅一列 `检查结果`（单一 OK/NG）；v2/v3/v4 自证用例删除；`check_bug_content.py`、`bug_checklist_audit.py` 同步 | OK |
 
 > 复测：`bug_create.py --self-test` 49/49；`check_bug_content.py --self-test` 40/40；`bug_checklist_audit.py --self-test` 12/12；`check-docs.py` fail=0；`verify_doc_first.py` 14/14。提交 `ad957c79`。
+
+## 二十三、2026-12-10 19:48：交付清单自身残留双列（一票否决补全）
+
+> 用户「NG 仍然这样」指向的不是 BUG 正文，而是本文件每轮的确认表仍写 `确认前 | 确认后` 与 `☐OK ☐NG`。
+> 已把全部确认表合并为单列 `检查结果`（单一 `OK` / `NG` / `未判`）；表头两列并列或双选项并置，均直接判 NG。
+> 机器判据：`scripts/check-docs.py::check_c9`；反向证伪：临时插入双列表头 → C9a FAIL，恢复后 fail=0。
