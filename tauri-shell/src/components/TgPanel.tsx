@@ -125,6 +125,7 @@ import {
   swapLandingRows,
   landingRowAnomalies,
   landingOverrides,
+  orderBatchSeeds,
 } from '../domains/tg/ingestLanding'
 import type { LandingRow, LandingSeed, LandingOptions, EpisodeParseRules, AutoNumberingRule, IngestNumberingMode } from '../domains/tg/ingestLanding'
 import { resolveAutoRule } from '../domains/tg/ingestLanding'
@@ -6476,8 +6477,20 @@ function FilterCacheDialog(props: {
     const photoSeeds: LandingSeed[] = (ingestPhotos ?? [])
       .filter((m) => !seen.has(m))
       .map((m) => ({ messageId: m, kind: 'photo' as const, hint: null, hintEnd: null }))
-    return [...fromItems, ...photoSeeds]
-  }, [items, ingestPhotos])
+    const base = [...fromItems, ...photoSeeds]
+    /**
+     * BUG-1332：批量模式下必须按 groupOrder / groupVideoOrder 展开 seeds，
+     * 使「组/组内排序」直接驱动落位集号（显示=入队=落位同一真源）。
+     * 单条 / 相册路径不传 ingestGroups ⇒ 原样返回，零行为变化。
+     */
+    if (ingestGroups && ingestGroups.length > 0) {
+      const groupOf: Record<number, string> = {}
+      for (const g of ingestGroups) for (const v of g.videos) groupOf[v.messageId] = g.key
+      return orderBatchSeeds(base, groupOrder, groupVideoOrder, groupOf)
+    }
+    return base
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [items, ingestPhotos, ingestGroups, groupOrder, groupVideoOrder, episodeRules])
   const seedsKey = JSON.stringify(rowSeeds)
   const landingOpts: LandingOptions = useMemo(
     () => ({
@@ -6516,6 +6529,16 @@ function FilterCacheDialog(props: {
   }, [seedsKey, effectiveNumbering, effStartNoNum, epMaxInSeason, chosenId])
 
   const videoRows = landingRows.filter((r) => r.kind === 'video')
+  /**
+   * BUG-1332：批量视图的 EP 读数必须来自 landingRows 唯一真源，
+   * 不再读 IngestGroupDesc.videos[].ep（TgFilterPanel 一次性算的静态号，
+   * 不随组/组内排序或编号模式变化 ⇒「显示一套、入库另一套」）。
+   */
+  const epOf = useMemo(() => {
+    const m = new Map<number, number>()
+    for (const r of videoRows) if (r.episodeNo > 0) m.set(r.messageId, r.episodeNo)
+    return m
+  }, [landingRows])
   const feedById = useMemo(
     () => new Map((items ?? []).map((it) => [it.messageId, it])),
     [items],
@@ -7053,11 +7076,12 @@ function FilterCacheDialog(props: {
               <div className="mt-1 max-h-40 overflow-y-auto">
                 {batchGroups.map((g, i) => {
                   const seq = groupVideoOrder[g.key] ?? g.videos.map((v) => v.messageId)
-                  const vid = (k: number) => g.videos.find((v) => v.messageId === k)
                   const preview = seq
                     .map((k) => {
-                      const v = vid(k)
-                      return v?.ep != null ? `EP${v.ep}` : 'EP?'
+                      // BUG-1332：读数取 landingRows 唯一真源（随组/组内排序重排），
+                      // 不再用静态 v.ep（不随排序变的旧号）。
+                      const ep = epOf.get(k)
+                      return ep != null ? `EP${ep}` : 'EP?'
                     })
                     .join(' ')
                   return (
@@ -7131,7 +7155,8 @@ function FilterCacheDialog(props: {
                       >
                         <span className="w-5 shrink-0 text-center font-mono text-[11px] text-muted">{i + 1}</span>
                         <span className="min-w-0 flex-1 truncate text-[12px] text-fg-mid" title={v?.title}>
-                          {v?.ep != null ? `EP${v.ep} ` : ''}{v?.title ?? `#${mid}`}
+                          {/* BUG-1332：同上，组内 EP 也读 landingRows 唯一真源 */}
+                          {epOf.get(mid) != null ? `EP${epOf.get(mid)} ` : ''}{v?.title ?? `#${mid}`}
                         </span>
                         <span className="flex shrink-0 gap-0.5">
                           <button

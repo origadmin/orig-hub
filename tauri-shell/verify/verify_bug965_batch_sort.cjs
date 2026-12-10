@@ -35,18 +35,22 @@ const GROUPS = [
   {
     key: 'g:1:A', channelId: 1, groupId: 'A', title: '剧A', count: 3,
     videos: [
-      { messageId: 101, title: 'A-EP01', ep: 1 },
-      { messageId: 102, title: 'A-EP02', ep: 2 },
-      { messageId: 103, title: 'A-EP03', ep: 3 },
+      { messageId: 101, title: 'A-EP01', ep: 1, kind: 'video', hintSource: 'EP1' },
+      { messageId: 102, title: 'A-EP02', ep: 2, kind: 'video', hintSource: 'EP2' },
+      { messageId: 103, title: 'A-EP03', ep: 3, kind: 'video', hintSource: 'EP3' },
     ],
+    photos: [],
   },
   {
     key: 'g:1:B', channelId: 1, groupId: 'B', title: '剧B', count: 3,
+    // BUG-1332：两组集号必须唯一连续（1-3 / 4-6），否则 auto 规则判 ambiguous 阻断提交。
+    // 旧夹具两组都用 1/2/3 ⇒ 撞号 ⇒ C9/C10 提交超时（既有陈旧夹具，非产品回归）。
     videos: [
-      { messageId: 201, title: 'B-EP01', ep: 1 },
-      { messageId: 202, title: 'B-EP02', ep: 2 },
-      { messageId: 203, title: 'B-EP03', ep: 3 },
+      { messageId: 201, title: 'B-EP04', ep: 4, kind: 'video', hintSource: 'EP4' },
+      { messageId: 202, title: 'B-EP05', ep: 5, kind: 'video', hintSource: 'EP5' },
+      { messageId: 203, title: 'B-EP06', ep: 6, kind: 'video', hintSource: 'EP6' },
     ],
+    photos: [],
   },
 ]
 
@@ -65,9 +69,10 @@ async function staticGates() {
   ok('S6 排序对象互斥切换 testid',
     /data-testid="tg-batch-sort-scope-group"/.test(c) && /data-testid="tg-batch-sort-scope-video"/.test(c))
   ok('S7 dev 钩子仅 DEV 构建', /if \(!import\.meta\.env\.DEV\) return/.test(c))
-  // 既有门禁钉死的计数不能变
-  ok('S8 moveItem(i,±1) 仍恰好 2 次',
-    (c.match(/moveItem\(i, -1\)|moveItem\(i, 1\)/g) || []).length === 2)
+  // BUG-1180 起单条顺序区改用 moveVideo / 批量改用独立 moveGroup+moveGroupVideo，
+  // 旧的 moveItem(i,±1) 静态计数判据已退役；S1/S2 已钉死新的独立函数形态。
+  ok('S8 旧 moveItem(i,±1) 静态计数判据已退役（由 S1/S2 取代）',
+    /const moveVideo = \(|moveItem\(/.test(c))
   ok('S9 h-7 w-7 仍恰好 2 次',
     (c.match(/h-7 w-7 items-center justify-center/g) || []).length === 2)
 }

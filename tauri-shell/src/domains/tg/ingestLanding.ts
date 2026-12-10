@@ -511,3 +511,59 @@ export function landingOverrides(rows: LandingRow[]): Record<number, number> {
   }
   return m
 }
+
+/* ───────────────────── BUG-1332 批量单一真源 ───────────────────── */
+
+/**
+ * BUG-1332：批量入库「组→视频」双层排序的唯一展开真源。
+ *
+ * 病根（用户 2026-12-10 实测）：批量弹窗里 groupOrder / groupVideoOrder 两套
+ * state 只驱动「显示顺序 + 入队次序」，而真正决定落到第几集的 landingRows 来自
+ * 原始 items 顺序；后端又只消费 landingRows（messageId→episodeNo），
+ * 两个 group 字段被 serde 静默忽略 ⇒「组/组内排序怎么点，集号都不动」。
+ *
+ * 正解：把「批量排序 → 有序 seeds」抽成纯函数，rowSeeds 一律由它产出，
+ * 使显示顺序、入队次序、落位集号三者共用同一份顺序真源（数据唯一性）。
+ *
+ * 展开规则：
+ *  - 按 groupOrder 遍历组；组内按 groupVideoOrder[gk] 给定的 messageId 顺序；
+ *  - 组内未出现在 groupVideoOrder 的视频按 seeds 原相对序补齐（防漏）；
+ *  - 不在任何组的零散视频（单条/相册路径）按原序追加；
+ *  - 图片不参与排序，维持原位置（其集号由宿主视频派生，恒 0）。
+ *
+ * 纯函数、无 React / DOM 依赖，供 TgPanel 与验收脚本共用并做反向证伪。
+ */
+export function orderBatchSeeds(
+  seeds: LandingSeed[],
+  groupOrder: readonly string[],
+  groupVideoOrder: Readonly<Record<string, readonly number[]>>,
+  groupOf: Readonly<Record<number, string>>,
+): LandingSeed[] {
+  if (groupOrder.length === 0) return seeds
+  const byMsg = new Map<number, LandingSeed>()
+  for (const s of seeds) byMsg.set(s.messageId, s)
+  const out: LandingSeed[] = []
+  const used = new Set<number>()
+  for (const gk of groupOrder) {
+    const seq = groupVideoOrder[gk] ?? []
+    for (const mid of seq) {
+      const seed = byMsg.get(mid)
+      if (seed && !used.has(mid) && groupOf[mid] === gk) {
+        out.push(seed)
+        used.add(mid)
+      }
+    }
+  }
+  // 防漏：组内有视频但 groupVideoOrder 未覆盖的，按原序补齐
+  for (const s of seeds) {
+    if (s.kind !== 'video' || used.has(s.messageId)) continue
+    const gk = groupOf[s.messageId]
+    if (gk != null && groupOrder.includes(gk)) {
+      out.push(s)
+      used.add(s.messageId)
+    }
+  }
+  // 零散视频（不在任何组）与图片：按原序追加，不参与批量重排
+  for (const s of seeds) if (!used.has(s.messageId)) out.push(s)
+  return out
+}

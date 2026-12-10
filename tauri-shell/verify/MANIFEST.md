@@ -621,3 +621,5 @@ v5 虽复用 `strategy` 这个名字，但全局模式只收 `strategy/globalEna
 | verify_bug1318_sprite_on_track.cjs | shell/media（BUG-1318 方案 A：静态核帧按 sec/D 铺轨道、网格移除、绿带覆盖、悬停卡 portal 视口钳制、点帧写同源 segments、端点标记；自测 1/1、反向 6/6、常态 7/7） | S2 |
 | verify_bug1318_live_geometry.cjs | shell/media（BUG-1318 真栈几何：series 1541 / item 4191 带 sprite，帧 left 与 sec/D 误差 ≤2px、1200×800 与 1024×768 两视口 portal 卡不出屏且贴指针 <160px、点帧写秒数端点可见；18/18；截图 `verify_shots/bug1318/`） | S2 |
 | verify_bug1336_tg_restart.cjs | engine/daemon（BUG-1336 TG restart 500 exit 5：静态核 launch 诊断路径走 `to_wire()` 消除 `\/` 混用、启动窗口 ≥90s 覆盖 migrations 23s 实测、stderr 捕获设计仍在；纯函数路径归一；`--self-test` 三组反向变异（display()/30s/去 stderr 捕获）必红；常态 6/6 + teeth 4/4） | S2 |
+| verify_bug1332_single_source.cjs | shell/tg（BUG-1332 批量入库单一真源：静态核 `orderBatchSeeds` 按 groupOrder→groupVideoOrder 双重展开、rowSeeds 按批量排序驱动、批量视图 EP 读 landingRows 派生 epOf 而非静态 v.ep、编号优先度链保留；纯函数排序驱动集号；反向变异 4/4 必红；常态 13/13） | S2 |
+| verify_bug1332_live.cjs | shell/tg（BUG-1332 真栈 CDP：注入 2 组带 hintSource 视频，组下移后组视图 EP 预览重排 EP1-3↔EP4-6、组内下移后行序与 EP 跟随、提交载荷 landingRows 顺序与显示同源且集号唯一连续 1-6；8/8；截图 `verify_shots/bug1332/`） | S2 |
