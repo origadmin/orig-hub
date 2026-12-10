@@ -22,6 +22,7 @@ import {
   X,
 } from 'lucide-react'
 import { Button } from './ui/button'
+import { Lightbox, type LightboxItem } from './media/Lightbox'
 import { TgAvatar } from './TgAvatar'
 import { TgCredentialPanel, normalizeCredentialSource, type TgCredentialSource } from './tg/TgCredentialPanel'
 import { Input, INLINE_CONTROL_GEOMETRY } from './ui/input'
@@ -6056,6 +6057,13 @@ function FilterCacheDialog(props: {
     result: TgMediaProbeResult | null
     error: string | null
   }>({ pending: false, result: null, error: null })
+  /**
+   * BUG-1341：副入口五帧同样必须可放大看水印。64×48 缩略图看不清画面小字，
+   * 与主入口共用统一灯箱；unknown 帧不占灯箱位，避免翻到空白页被读成「无水印」。
+   */
+  const [frameViewer, setFrameViewer] = useState<{ items: LightboxItem[]; index: number } | null>(
+    null,
+  )
   const probeSeq = useRef(0)
   const canProbe =
     typeof props.probeChatId === 'number' && typeof props.probeMessageId === 'number'
@@ -6773,24 +6781,48 @@ function FilterCacheDialog(props: {
                         })}
                 </p>
                 <div className="flex gap-1">
-                  {[10, 30, 50, 70, 90].map((pct, index) => {
-                    const f = probe.result?.frames?.[index]
-                    return (
-                      <div
-                        key={pct}
-                        data-testid="tg-filter-cache-probe-frame"
-                        data-pct={pct}
-                        data-status={f?.status ?? 'unknown'}
-                        className="flex h-12 w-16 shrink-0 items-center justify-center overflow-hidden rounded border border-border-subtle/60 bg-surface/40 text-[11px] text-muted"
-                      >
-                        {f?.status === 'ok' && f.dataUrl ? (
-                          <img src={f.dataUrl} alt={`${pct}%`} className="h-full w-full object-cover" />
-                        ) : (
-                          '?'
-                        )}
-                      </div>
-                    )
-                  })}
+                  {(() => {
+                    const PCTS = [10, 30, 50, 70, 90]
+                    const viewable = PCTS.map((pct, index) => ({ pct, f: probe.result?.frames?.[index] }))
+                      .filter((v) => v.f?.status === 'ok' && !!v.f.dataUrl)
+                    const viewItems: LightboxItem[] = viewable.map((v) => ({
+                      src: String(v.f?.dataUrl),
+                      alt: `${v.pct}%`,
+                      itemId: v.pct,
+                    }))
+                    return PCTS.map((pct, index) => {
+                      const f = probe.result?.frames?.[index]
+                      const canSee = f?.status === 'ok' && !!f.dataUrl
+                      const why = f?.reason?.trim() || t('tg.probeFrameMissing')
+                      const at = viewable.findIndex((v) => v.pct === pct)
+                      return (
+                        <button
+                          key={pct}
+                          type="button"
+                          data-testid="tg-filter-cache-probe-frame"
+                          data-pct={pct}
+                          data-status={f?.status ?? 'unknown'}
+                          title={canSee ? t('tg.probeFrameZoom', { pct }) : why}
+                          disabled={!canSee}
+                          onClick={() => {
+                            if (at >= 0) setFrameViewer({ items: viewItems, index: at })
+                          }}
+                          className={cn(
+                            'flex h-12 w-16 shrink-0 items-center justify-center overflow-hidden rounded border border-border-subtle/60 bg-surface/40 text-[11px] text-muted',
+                            canSee && 'cursor-zoom-in hover:ring-1 hover:ring-accent/60',
+                          )}
+                        >
+                          {canSee ? (
+                            <img src={String(f?.dataUrl)} alt={`${pct}%`} className="h-full w-full object-cover" />
+                          ) : (
+                            <span className="px-1 text-center leading-tight">
+                              {t('tg.probeFrameMissing')}
+                            </span>
+                          )}
+                        </button>
+                      )
+                    })
+                  })()}
                 </div>
                 <p className="text-[12px] text-muted">{t('tg.probeFrames', { n: 5 })}</p>
               </div>
@@ -7755,6 +7787,17 @@ function FilterCacheDialog(props: {
           </Button>
         </div>
       </div>
+
+      {/* BUG-1341 副入口：预检帧按原尺寸查看；与主入口同一灯箱，零第二套实现。 */}
+      {frameViewer ? (
+        <Lightbox
+          items={frameViewer.items}
+          index={frameViewer.index}
+          isPhotoOnly
+          onIndexChange={(i) => setFrameViewer((v) => (v ? { ...v, index: i } : v))}
+          onClose={() => setFrameViewer(null)}
+        />
+      ) : null}
     </div>
   )
 }

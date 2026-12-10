@@ -41,6 +41,12 @@ pub const ST_INTERRUPTED: &str = "interrupted";
 /// 与 `interrupted` 一样必须被启动恢复捞起（见 `unfinished` 的 SQL）。
 pub const ST_RESOLVING: &str = "resolving";
 
+/// 查询列顺序必须与 [`record_from_row`] 的读取下标逐项对齐。
+/// 老库经 `ensure_column` 补齐后同样按这个顺序读，不靠 `SELECT *` 猜。
+const TASK_COLUMNS: &str = "id, url, filename, output, added_at, updated_at, max_concurrency, \
+                            category, status, downloaded, total, error, content_hash, \
+                            source_url, direct_url, accel, accel_sources";
+
 /// 一条引擎下载任务的持久化记录（`engine_task` 行）。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EngineTaskRecord {
@@ -63,6 +69,16 @@ pub struct EngineTaskRecord {
     /// 事件过去就丢了，用户事后完全无法确认「这个文件是不是当初那个」。
     /// `None` = 未校验（还在下 / 老任务 / 校验失败）。
     pub content_hash: Option<String>,
+    /// 用户提交的原始 URL（yt-dlp 解析前）。CDN 加速必须拿它派生候选：
+    /// yt-dlp 会把 GitHub release 换成带签名的 `release-assets` 直链，CDN
+    /// 前缀代理不了那条长 URL，重试时再从 `url` 派生只会静默回退直连。
+    pub source_url: Option<String>,
+    /// yt-dlp 解析后的直连（CDN 改写前）；resolver 探测失败时的稳定回退。
+    pub direct_url: Option<String>,
+    /// 建任务时的单任务加速覆盖（`None`=跟随全局）。
+    pub accel: Option<bool>,
+    /// 建任务时选中的加速源 id（JSON 数组字符串；`None`=不限定）。
+    pub accel_sources: Option<String>,
 }
 
 /// 引擎任务库（`<数据目录>/engine_tasks.db`）。
@@ -122,28 +138,39 @@ impl TaskStore {
             eprintln!("[engine-store] migrate failed: {e}");
             return None;
         }
-        // BUG-711：老库补 `content_hash`（`CREATE TABLE IF NOT EXISTS` 不会改已有表）。
-        // 与 `media_series.cover_item_id` 同一手法：先查 pragma，缺了才 ALTER。
-        let mut has_hash = false;
-        if let Ok(stmt) = conn
-            .prepare("SELECT 1 FROM pragma_table_info('engine_task') WHERE name = 'content_hash'")
-            .await
-        {
-            if let Ok(mut rows) = stmt.query(()).await {
-                if let Ok(Some(_)) = rows.next().await {
-                    has_hash = true;
-                }
-            }
-        }
-        if !has_hash {
-            if let Err(e) = conn
-                .execute("ALTER TABLE engine_task ADD COLUMN content_hash TEXT", ())
-                .await
-            {
-                eprintln!("[engine-store] add content_hash failed: {e}");
-            }
+        // 老库补列（`CREATE TABLE IF NOT EXISTS` 不会改已有表）。新库的建表语句
+        // 仍只含旧列，补列由这里统一负责 ⇒ 旧库→新代码与新库→新代码同构。
+        for (name, decl) in [
+            ("content_hash", "TEXT"),
+            ("source_url", "TEXT"),
+            ("direct_url", "TEXT"),
+            ("accel", "INTEGER"),
+            ("accel_sources", "TEXT"),
+        ] {
+            Self::ensure_column(&conn, name, decl).await;
         }
         Some(Self { conn })
+    }
+
+    /// 缺列才 ALTER；ALTER 失败只留日志，不让持久化把 daemon 启动拖垮。
+    async fn ensure_column(conn: &Connection, name: &str, decl: &str) {
+        let sql = format!(
+            "SELECT 1 FROM pragma_table_info('engine_task') WHERE name = '{name}'"
+        );
+        let present = match conn.prepare(&sql).await {
+            Ok(stmt) => match stmt.query(()).await {
+                Ok(mut rows) => matches!(rows.next().await, Ok(Some(_))),
+                Err(_) => false,
+            },
+            Err(_) => false,
+        };
+        if present {
+            return;
+        }
+        let sql = format!("ALTER TABLE engine_task ADD COLUMN {name} {decl}");
+        if let Err(e) = conn.execute(&sql, ()).await {
+            eprintln!("[engine-store] add {name} failed: {e}");
+        }
     }
 
     /// 写入 / 更新一条记录（按 id 幂等）。
@@ -153,8 +180,10 @@ impl TaskStore {
             .execute(
                 "INSERT INTO engine_task
                  (id, url, filename, output, added_at, updated_at, max_concurrency,
-                  category, status, downloaded, total, error, content_hash)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
+                  category, status, downloaded, total, error, content_hash,
+                  source_url, direct_url, accel, accel_sources)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13,
+                         ?14, ?15, ?16, ?17)
                  ON CONFLICT(id) DO UPDATE SET
                    url = excluded.url,
                    filename = excluded.filename,
@@ -166,7 +195,11 @@ impl TaskStore {
                    downloaded = excluded.downloaded,
                    total = excluded.total,
                    error = excluded.error,
-                   content_hash = excluded.content_hash",
+                   content_hash = excluded.content_hash,
+                   source_url = excluded.source_url,
+                   direct_url = excluded.direct_url,
+                   accel = excluded.accel,
+                   accel_sources = excluded.accel_sources",
                 params![
                     r.id.clone(),
                     r.url.clone(),
@@ -181,6 +214,10 @@ impl TaskStore {
                     r.total as i64,
                     r.error.clone(),
                     r.content_hash.clone(),
+                    r.source_url.clone(),
+                    r.direct_url.clone(),
+                    r.accel.map(|v| if v { 1_i64 } else { 0_i64 }),
+                    r.accel_sources.clone(),
                 ],
             )
             .await;
@@ -220,10 +257,8 @@ impl TaskStore {
 
     /// 全部记录（按入队时间正序）。
     pub async fn all(&self) -> Vec<EngineTaskRecord> {
-        self.query_all("SELECT id, url, filename, output, added_at, updated_at, max_concurrency, \
-                        category, status, downloaded, total, error, content_hash \
-                        FROM engine_task ORDER BY added_at")
-            .await
+        let sql = format!("SELECT {TASK_COLUMNS} FROM engine_task ORDER BY added_at");
+        self.query_all(&sql).await
     }
 
     /// 按 id 取一条记录（`None` = 库里没有）。
@@ -233,11 +268,7 @@ impl TaskStore {
     pub async fn get(&self, id: &str) -> Option<EngineTaskRecord> {
         let stmt = match self
             .conn
-            .prepare(
-                "SELECT id, url, filename, output, added_at, updated_at, max_concurrency, \
-                 category, status, downloaded, total, error, content_hash \
-                 FROM engine_task WHERE id = ?1",
-            )
+            .prepare(&format!("SELECT {TASK_COLUMNS} FROM engine_task WHERE id = ?1"))
             .await
         {
             Ok(s) => s,
@@ -269,12 +300,11 @@ impl TaskStore {
         // 的窗口时，这条占位行 otherwise 会永远卡在 resolving（既不在下载也不在
         // 任何终态）。捞起后 `take_over_unfinished` 改写为 interrupted，
         // `requeue` 会重新 probe_url ⇒ 天然闭环，零额外代码。
-        self.query_all(
-            "SELECT id, url, filename, output, added_at, updated_at, max_concurrency, \
-             category, status, downloaded, total, error, content_hash \
-             FROM engine_task WHERE status IN ('downloading', 'paused', 'resolving') ORDER BY added_at",
-        )
-        .await
+        let sql = format!(
+            "SELECT {TASK_COLUMNS} FROM engine_task \
+             WHERE status IN ('downloading', 'paused', 'resolving') ORDER BY added_at"
+        );
+        self.query_all(&sql).await
     }
 
     /// 启动恢复的第一步：把上次进程留下的「还在跑」全部改写成 `interrupted`，
@@ -373,6 +403,10 @@ fn record_from_row(r: &Row) -> Option<EngineTaskRecord> {
         total: r.get::<i64>(10).ok()?.max(0) as u64,
         error: r.get(11).ok(),
         content_hash: r.get(12).ok().flatten(),
+        source_url: r.get(13).ok().flatten(),
+        direct_url: r.get(14).ok().flatten(),
+        accel: r.get::<i64>(15).ok().map(|v| v != 0),
+        accel_sources: r.get(16).ok().flatten(),
     })
 }
 
@@ -400,6 +434,10 @@ mod tests {
             error: None,
             // BUG-711：完成时 sha256，测试夹具缺省 None（= 未校验）。
             content_hash: None,
+            source_url: Some(format!("https://example.invalid/{id}.bin")),
+            direct_url: None,
+            accel: None,
+            accel_sources: None,
         }
     }
 
@@ -483,6 +521,56 @@ mod tests {
         store.upsert(&rec("t1", ST_COMPLETED)).await;
         store.remove("t1").await;
         assert!(store.all().await.is_empty(), "显式删除后行必须消失");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// 旧库只有 content_hash 之前的列；新代码必须能补列并保留原行。
+    #[tokio::test]
+    async fn legacy_rows_survive_accel_column_migration() {
+        let dir = tmp_dir("legacy-accel");
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = libsql::Builder::new_local(db_path(&dir))
+            .build()
+            .await
+            .expect("legacy db");
+        let conn = db.connect().unwrap();
+        conn.execute_batch(
+            "CREATE TABLE engine_task (
+                id TEXT PRIMARY KEY, url TEXT NOT NULL, filename TEXT NOT NULL,
+                output TEXT NOT NULL, added_at INTEGER NOT NULL, updated_at INTEGER NOT NULL,
+                max_concurrency INTEGER NOT NULL DEFAULT 1, category TEXT, status TEXT NOT NULL,
+                downloaded INTEGER NOT NULL DEFAULT 0, total INTEGER NOT NULL DEFAULT 0,
+                error TEXT);
+             INSERT INTO engine_task
+                (id, url, filename, output, added_at, updated_at, max_concurrency, status, total)
+             VALUES ('legacy', 'https://github.com/o/r/x.zip', 'x.zip', 'C:/tmp/x.zip',
+                     1700000000, 1700000001, 4, 'error', 99);",
+        )
+        .await
+        .expect("legacy schema");
+
+        let store = TaskStore::open(&dir).await.expect("migration must not fail");
+        let got = store.get("legacy").await.expect("legacy row must survive");
+        assert_eq!(got.url, "https://github.com/o/r/x.zip");
+        assert_eq!(got.status, ST_ERROR);
+        assert_eq!(got.total, 99);
+        assert_eq!(got.source_url, None);
+        assert_eq!(got.direct_url, None);
+        assert_eq!(got.accel, None);
+        assert_eq!(got.accel_sources, None);
+
+        let mut upgraded = got.clone();
+        upgraded.source_url = Some("https://github.com/o/r/x.zip".into());
+        upgraded.direct_url = Some("https://release-assets.githubusercontent.com/signed".into());
+        upgraded.accel = Some(true);
+        upgraded.accel_sources = Some("[\"https://ghfast.top\"]".into());
+        store.upsert(&upgraded).await;
+        let back = store.get("legacy").await.expect("row must survive upsert");
+        assert_eq!(back.source_url, upgraded.source_url);
+        assert_eq!(back.direct_url, upgraded.direct_url);
+        assert_eq!(back.accel, Some(true));
+        assert_eq!(back.accel_sources, upgraded.accel_sources);
+
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

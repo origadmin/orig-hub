@@ -14,6 +14,12 @@ superseded-by: —
 判据源：`docs/design/decisions/tg-pre-download-media-inspection-2026-12-08.md` M2 与 D1=C / D2=A / D3=B。
 用户确认原话：「BUG-1310 按 M2 推荐」「入口别漏」。
 
+## 讨论节点台账
+
+| 代号 | 结论 | 落点 | 触发原话或时机 |
+|---|---|---|---|
+| `W1` | BUG-1341 首轮只修了主入口；副入口 `TgPanel.tsx` 五帧仍各 64×48、`cursor:auto`、点击无反应 ⇒ 用户再次判 NG。判据改为**两个 surface 同口径**：有画面的帧可点开统一 `media/Lightbox` 按原尺寸目检，unknown 帧给帧级原因且不伪造画面 | 本文 §2 硬规则 6、§4 V7；`TgFilterPanel.tsx`/`TgPanel.tsx`；判据 `verify_bug1341_precheck_frames_viewable.cjs` 扩展至主/副两入口 | 2026-12-10「跨时间抽样 5 帧（仅人工目检，不代表无水印）水印仍然无效。NG无数次了。」 |
+
 ## 1. 三个 tiers 的硬契约
 
 ### T0 免费元数据
@@ -47,6 +53,7 @@ superseded-by: —
 3. 两处都有「跳过入库」：主入口 `tg-filter-probe-skip` 取消该单元勾选；副入口 `tg-filter-cache-probe-skip` 关闭弹窗且不提交。
 4. 禁止位置：全局工具栏、底栏、播放页、设置页（受体是内容，入口只能在承载它的行或入库弹窗，P8/P9）。
 5. 标题栏与 chip 副条不新增按钮，避免再次撑高（M15 / BUG-1194 教训）。
+6. 两处五帧都必须能**按原尺寸目检**：有画面的帧可点开统一 `media/Lightbox`，unknown 帧显示帧级原因且不得渲染 `<img>`。禁止「能出 JPEG 但 64×48 看不清水印」的假可见（W1）。
 
 ## 3. 前端状态机
 
@@ -62,3 +69,4 @@ superseded-by: —
 - V4 **两个入口都存在且共用同一 API 函数**；删任一入口、或任一入口另写请求函数，必红。
 - V5 跳过入库：主入口取消勾选、副入口关闭弹窗且零提交； wired body 无新增 cache task。
 - V6 反向证伪：每个契约至少一组变异必 FAIL + exit 1；判据不随代码改写。
+- V7 **两个入口的五帧都必须可放大目检**：静态核 onClick / cursor / title / 帧级 reason；点可看帧开统一灯箱且任一方向 ≥ 视口 50%、≥ 原帧位 4 倍宽；只修一个入口必红（W1 / BUG-1341 NG 复报）。判据 `verify_bug1341_precheck_frames_viewable.cjs`。

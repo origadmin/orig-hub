@@ -101,6 +101,67 @@ pub struct ActionReq {
     pub action: String,
 }
 
+/// 把弹窗选中的加速源 id 存成 JSON 串（SQLite 列无数组类型，保持单值）。
+fn accel_sources_json(sources: Option<&[String]>) -> Option<String> {
+    sources.map(|v| serde_json::to_string(v).unwrap_or_else(|_| "[]".to_string()))
+}
+
+/// 读回加速源 id；坏 JSON 当「未限定」，不让一条脏记录把重试整个堵死。
+fn accel_sources_from_json(raw: Option<&str>) -> Option<Vec<String>> {
+    raw.and_then(|s| serde_json::from_str::<Vec<String>>(s).ok())
+}
+
+/// 通用能力消费 + CDN 改写：候选源由 `capabilities("resolver")` 收集，
+/// 执行路径仍是纯 Rust；任何探测失败返回 `base` 原串（BUG-806 回退牙齿）。
+async fn resolve_task_url(
+    st: &Arc<AppState>,
+    base: &str,
+    accel: Option<bool>,
+    accel_sources: Option<&[String]>,
+) -> String {
+    let resolver_root = crate::state::tg_data_dir().join("plugins");
+    let registry = crate::plugins::PluginRegistry::open(&resolver_root);
+    let contributions = registry.capabilities("resolver");
+    let plugin_sources: Vec<serde_json::Value> = contributions
+        .iter()
+        .map(|c| c.data.clone())
+        .collect();
+    let plugin_prefixes: Vec<String> = plugin_sources
+        .iter()
+        .flat_map(|c| {
+            c.get("sources")
+                .and_then(|v| v.as_array())
+                .into_iter()
+                .flatten()
+                .filter_map(|s| s.get("prefix").and_then(|v| v.as_str()).map(str::to_string))
+        })
+        .collect();
+    let cfg_resolver = st.cfg().resolver.clone();
+    let selected_prefixes = resolve_accel_prefixes(
+        accel_sources,
+        &cfg_resolver.mirror_prefixes,
+        &plugin_sources,
+    );
+    let effective = crate::resolver::effective_mirror_source(
+        &cfg_resolver,
+        accel,
+        selected_prefixes.as_deref(),
+        &plugin_prefixes,
+    );
+    crate::resolver::resolve_url(st, base, &effective)
+        .await
+        .unwrap_or_else(|| base.to_string())
+}
+
+/// 重试时的 URL 语义：从**用户原始 URL**派生 CDN 候选；探测失败落到
+/// yt-dlp 直连（不是上次那条可能已过期的 CDN URL）。老记录没有 source_url，
+/// 保持原 `url` 不动，避免给存量任务凭空造一个镜像套镜像的候选。
+fn retry_url_candidates(rec: &EngineTaskRecord) -> Option<(String, String)> {
+    let source = rec.source_url.as_deref()?;
+    let fallback = rec.direct_url.as_deref().unwrap_or(&rec.url);
+    Some((source.to_string(), fallback.to_string()))
+}
+
 // ---- 鉴权中间件（对齐 Go 的 ServeHTTP：Bearer token；配置后所有路由含 /health 均须鉴权） ----
 
 async fn auth_middleware(
@@ -673,21 +734,36 @@ async fn requeue(
     }
     // BUG-935：折叠「跟随全局」后的实际下载代理（url 为空 = 用全局地址）。
     let proxy = Some(st.cfg().effective_proxy());
+    // CDN 语义必须随记录复活：用原始 URL 重新派生候选（不复用上次写回的 CDN
+    // 直链），探测失败落 yt-dlp 直连。老记录无 source_url ⇒ 原样用 rec.url。
+    let execution_url = match retry_url_candidates(rec) {
+        Some((source, fallback)) => {
+            let chosen = resolve_task_url(
+                st,
+                &source,
+                rec.accel,
+                accel_sources_from_json(rec.accel_sources.as_deref()).as_deref(),
+            )
+            .await;
+            if chosen == source { fallback } else { chosen }
+        }
+        None => rec.url.clone(),
+    };
     // BUG-1221：探测失败**不阻断重试**。记录里已有 URL / 落盘路径 / 并发数，
     // `probe` 只贡献 total_size 与 supports_range 两个元数据；源站暂时不通
     // （GitHub release 20s 读超时）不该把「重试」变成一次必失败的 502。
     // 与 BUG-806/992 的口径一致：任何探测失败回退原直连，绝不阻断下载。
     // 只有 scheme 本身不支持才是真错——那不是网络抖动，重来多少次都不会变。
-    let (proto, parsed, meta) = match probe_url(st, &rec.url, proxy.as_ref()).await {
+    let (proto, parsed, meta) = match probe_url(st, &execution_url, proxy.as_ref()).await {
         Ok(ok) => ok,
         Err(e) => {
-            let scheme = rec.url.split("://").next().unwrap_or("").to_string();
+            let scheme = execution_url.split("://").next().unwrap_or("").to_string();
             let proto = st
                 .registry
                 .find_by_scheme(&scheme)
                 .ok_or_else(|| format!("unsupported scheme: {scheme}"))?;
             let parsed = proto
-                .parse_url(&rec.url)
+                .parse_url(&execution_url)
                 .await
                 .map_err(|pe| format!("parse url: {pe}"))?;
             let meta = Metadata {
@@ -727,7 +803,11 @@ async fn requeue(
     }
     let dt = DownloadTask {
         task: task.clone(),
-        url: rec.url.clone(),
+        url: execution_url.clone(),
+        source_url: rec.source_url.clone(),
+        direct_url: rec.direct_url.clone(),
+        accel: rec.accel,
+        accel_sources: rec.accel_sources.clone(),
         filename: rec.filename.clone(),
         output,
         added_at: rec.added_at,
@@ -742,6 +822,7 @@ async fn requeue(
     // BUG-1221：状态与 error 一次落库，且必须在 spawn 之前 ——
     // 否则任务跑完（尤其秒级失败）时终态写入与这里的状态回写会互相覆盖。
     let mut persisted = rec.clone();
+    persisted.url = execution_url;
     persisted.status = target_status.to_string();
     if clear_error {
         persisted.error = None;
@@ -952,6 +1033,10 @@ async fn add(
         total: 0,
         error: None,
         content_hash: None,
+        source_url: Some(req.url.clone()),
+        direct_url: None,
+        accel: req.accel,
+        accel_sources: accel_sources_json(req.accel_sources.as_deref()),
     };
     // BUG-319 登记与传输分离：登记先落库（行可见），传输等阶段 B。
     st.persist(&placeholder).await;
@@ -992,44 +1077,26 @@ async fn add(
                 return;
             }
         }
-        // BUG-806 / BUG-992：下载前 resolver 改写直链。先按全局 + 弹窗覆盖折叠出
-        // 真正生效的加速源（强制开/关 + 候选集限定），任何失败（探测全败/超时）一律
-        // 回退原直连，**绝不阻断下载**。改写结果写回记录，使 requeue/retry 复用同一源
-        // （断点续传不换源）。
-        // BUG-1134 S2b：合并已启用插件的 resolver 前缀，使弹窗选中的插件源能解析成真实 prefix。
-        let resolver_root = crate::state::tg_data_dir().join("plugins");
-        let resolver_reg = crate::plugins::PluginRegistry::open(&resolver_root);
-        let resolver_caps = resolver_reg.capabilities("resolver");
-        let plugin_sources: Vec<serde_json::Value> = resolver_caps
-            .iter()
-            .map(|c| c.data.clone())
-            .collect();
-        // 收集所有插件贡献的 prefix（不遗漏同一插件的多条源）
-        let plugin_prefixes: Vec<String> = plugin_sources
-            .iter()
-            .flat_map(|c| {
-                c.get("sources")
-                    .and_then(|v| v.as_array())
-                    .into_iter()
-                    .flatten()
-                    .filter_map(|s| s.get("prefix").and_then(|v| v.as_str()).map(str::to_string))
-            })
-            .collect();
-        let builtin_prefixes = st_b.cfg().resolver.mirror_prefixes.clone();
-        let selected_prefixes = resolve_accel_prefixes(
-            req.accel_sources.as_deref(),
-            &builtin_prefixes,
-            &plugin_sources,
-        );
-        let eff_resolver = crate::resolver::effective_mirror_source(
-            &st_b.cfg().resolver,
+        // CDN 候选必须从**用户原始 URL**派生：yt-dlp 会把 GitHub release 换成
+        // 带签名的 release-assets 直链，CDN 前缀代理不了那条长 URL。先试原 URL，
+        // 没命中再试解析后的直链（覆盖「页面 URL → GitHub 直链」的场景）。
+        // 任何探测失败回退 `source_url`，绝不阻断下载（BUG-806）。
+        let mut download_url = resolve_task_url(
+            &st_b,
+            &req.url,
             req.accel,
-            selected_prefixes.as_deref(),
-            &plugin_prefixes,
-        );
-        let download_url = crate::resolver::resolve_url(&st_b, &source_url, &eff_resolver)
-            .await
-            .unwrap_or_else(|| source_url.clone());
+            req.accel_sources.as_deref(),
+        )
+        .await;
+        if download_url == req.url && source_url != req.url {
+            download_url = resolve_task_url(
+                &st_b,
+                &source_url,
+                req.accel,
+                req.accel_sources.as_deref(),
+            )
+            .await;
+        }
         let (proto, parsed, meta) = match probe_url(&st_b, &download_url, proxy.as_ref()).await {
             Ok(v) => v,
             Err(e) => {
@@ -1164,19 +1231,15 @@ async fn add(
             return;
         }
 
-        // BUG-806：把改写后的直链写回记录，使 requeue/retry 复用同一源（断点续传不换源）。
-        if download_url != req.url {
-            if let Some(store) = &st_b.task_store {
-                if let Some(mut r) = store.get(&id_b).await {
-                    r.url = download_url.clone();
-                    st_b.persist(&r).await;
-                }
-            }
-        }
-
+        // 改写后的直链由下面整条 upsert 一次写入；原始 URL / 直连 / 加速选择
+        // 随 dt 一起持久化，供 retry 重新派生 CDN（单一写点，无旁路覆盖）。
         let dt = DownloadTask {
             task: task.clone(),
             url: download_url.clone(),
+            source_url: Some(req.url.clone()),
+            direct_url: Some(source_url.clone()),
+            accel: req.accel,
+            accel_sources: accel_sources_json(req.accel_sources.as_deref()),
             filename: if renamed { output.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| filename.clone()) } else { filename.clone() },
             output: output.clone(),
             added_at,
@@ -4961,6 +5024,47 @@ installed_at = 1
         assert_eq!(p.parent(), Some(Path::new(dir.to_str().unwrap())));
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// 加速源选择必须能原样进出库，不能因为重试变成「跟随全局」。
+    #[test]
+    fn accel_sources_json_roundtrip_keeps_selection() {
+        let selected = vec!["https://ghfast.top".to_string()];
+        let encoded = accel_sources_json(Some(&selected)).expect("must encode");
+        assert_eq!(accel_sources_from_json(Some(&encoded)), Some(selected));
+        assert_eq!(accel_sources_from_json(Some("not json")), None);
+        assert_eq!(accel_sources_from_json(None), None);
+    }
+
+    /// 重试必须从原始 URL 派生 CDN，失败回 yt-dlp 直连而不是上次写回的 CDN 直链。
+    #[test]
+    fn retry_url_candidates_use_source_and_direct_fallback() {
+        let mut rec = crate::task_store::EngineTaskRecord {
+            id: "r1".into(),
+            url: "https://ghfast.top/https://github.com/o/r/x.zip".into(),
+            filename: "x.zip".into(),
+            output: "C:/tmp/x.zip".into(),
+            added_at: 1,
+            updated_at: 2,
+            max_concurrency: 4,
+            category: None,
+            status: crate::task_store::ST_ERROR.into(),
+            downloaded: 0,
+            total: 10,
+            error: None,
+            content_hash: None,
+            source_url: Some("https://github.com/o/r/x.zip".into()),
+            direct_url: Some("https://release-assets.githubusercontent.com/signed".into()),
+            accel: Some(true),
+            accel_sources: accel_sources_json(Some(&["https://ghfast.top".into()])),
+        };
+        let (source, fallback) = retry_url_candidates(&rec).expect("new row has source");
+        assert_eq!(source, "https://github.com/o/r/x.zip");
+        assert_eq!(fallback, "https://release-assets.githubusercontent.com/signed");
+
+        // 老记录没有 source_url：保持原 URL，禁止凭空再造镜像套镜像。
+        rec.source_url = None;
+        assert!(retry_url_candidates(&rec).is_none());
     }
 }
 

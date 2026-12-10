@@ -32,6 +32,9 @@ const cdp = require(path.join(__dirname, 'lib', 'cdp.cjs'))
 
 const ROOT = path.resolve(__dirname, '../..')
 const SRC = path.join(ROOT, 'tauri-shell', 'src', 'components', 'TgFilterPanel.tsx')
+/* BUG-1341 NG 复报：主入口修好了，副入口（TgPanel 里的入库弹窗）仍是 64×48 死图。
+   判据必须同时覆盖两个 surface，不能只测修过的那一个。 */
+const SRC_SECONDARY = path.join(ROOT, 'tauri-shell', 'src', 'components', 'TgPanel.tsx')
 const APP = process.env.VERIFY_APP_URL || 'http://127.0.0.1:5180/'
 const OUT = path.resolve(ROOT, 'verify_shots', 'bug1341-precheck-frames')
 const STATIC_ONLY = process.argv.includes('--static-only')
@@ -58,16 +61,16 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 /* ---------- L2 静态契约：帧位必须自带放大入口与原因出口 ---------- */
 
 /** 取出帧位那段 JSX（以 testid 为锚，向后取一个足够覆盖该格子的窗口）。 */
-function frameTileBlock(src) {
-  const anchor = src.indexOf('data-testid="tg-filter-probe-frame"')
+function frameTileBlock(src, testid) {
+  const anchor = src.indexOf(`data-testid="${testid}"`)
   if (anchor < 0) return ''
   const from = Math.max(0, anchor - 900)
   const to = Math.min(src.length, anchor + 1400)
   return src.slice(from, to)
 }
 
-function frameTileContract(src) {
-  const b = frameTileBlock(src)
+function frameTileContract(src, testid) {
+  const b = frameTileBlock(src, testid)
   return {
     present: b.length > 0,
     zoomEntry: /onClick\s*=/.test(b),
@@ -83,35 +86,44 @@ function frameTileContract(src) {
 
 async function main() {
   const src = fs.readFileSync(SRC, 'utf8')
-  const c = frameTileContract(src)
+  const srcSecondary = fs.readFileSync(SRC_SECONDARY, 'utf8')
+  const surfaces = [
+    { name: '主入口', src, testid: 'tg-filter-probe-frame' },
+    { name: '副入口', src: srcSecondary, testid: 'tg-filter-cache-probe-frame' },
+  ]
 
-  ok('L2a 帧位代码块存在（锚点未漂移）', c.present)
-  ok('L2b 帧位有放大入口（onClick）', c.zoomEntry)
-  ok('L2c 帧位有可点提示（cursor-zoom-in|pointer）', c.cursorAffordance)
-  ok('L2d 帧位 title 承载原因/提示', c.titleCarriesReason)
-  ok('L2e 帧位引用后端 reason（取不到要说原因）', c.reasonReferenced)
+  for (const surface of surfaces) {
+    const c = frameTileContract(surface.src, surface.testid)
+    ok(`L2a ${surface.name} 帧位代码块存在（锚点未漂移）`, c.present)
+    ok(`L2b ${surface.name} 帧位有放大入口（onClick）`, c.zoomEntry)
+    ok(`L2c ${surface.name} 帧位有可点提示（cursor-zoom-in|pointer）`, c.cursorAffordance)
+    ok(`L2d ${surface.name} 帧位 title 承载原因/提示`, c.titleCarriesReason)
+    ok(`L2e ${surface.name} 帧位引用后端 reason（取不到要说原因）`, c.reasonReferenced)
+  }
 
   if (TEETH) {
     /* 反向证伪：只在该帧位代码块内做替换（全文件替换会误伤别处同名属性，
-       导致「变异生效了但改的不是被测点」这种假绿）。 */
-    const anchor = src.indexOf('data-testid="tg-filter-probe-frame"')
-    const from = Math.max(0, anchor - 900)
-    const to = Math.min(src.length, anchor + 1400)
-    const block = src.slice(from, to)
-    const mutate = (fn) => {
-      const mutatedBlock = fn(block)
-      return src.slice(0, from) + mutatedBlock + src.slice(to)
-    }
-    const mutations = [
-      ['M1 摘掉 onClick', mutate((b) => b.replace(/onClick=/g, 'data-noop=')), 'zoomEntry'],
-      ['M2 摘掉 cursor 提示', mutate((b) => b.replace(/cursor-zoom-in/g, 'cursor-auto')), 'cursorAffordance'],
-      ['M3 摘掉 title', mutate((b) => b.replace(/title=/g, 'data-tip=')), 'titleCarriesReason'],
-      ['M4 把帧级 reason 换成总原因', mutate((b) => b.replace(/f\?\.reason/g, 'res?.reason')), 'reasonReferenced'],
-    ]
-    for (const [name, mutated, key] of mutations) {
-      const changed = mutated !== src
-      const got = frameTileContract(mutated)[key]
-      ok(`L3 ${name} ⇒ 判据必须变红`, changed && got === false, changed ? `判据仍为 ${got}` : '变异未生效（锚点漂移）')
+       导致「变异生效了但改的不是被测点」这种假绿）。两个 surface 各自变异。 */
+    for (const surface of surfaces) {
+      const anchor = surface.src.indexOf(`data-testid="${surface.testid}"`)
+      const from = Math.max(0, anchor - 900)
+      const to = Math.min(surface.src.length, anchor + 1400)
+      const block = surface.src.slice(from, to)
+      const mutate = (fn) => {
+        const mutatedBlock = fn(block)
+        return surface.src.slice(0, from) + mutatedBlock + surface.src.slice(to)
+      }
+      const mutations = [
+        ['M1 摘掉 onClick', mutate((b) => b.replace(/onClick=/g, 'data-noop=')), 'zoomEntry'],
+        ['M2 摘掉 cursor 提示', mutate((b) => b.replace(/cursor-zoom-in/g, 'cursor-auto')), 'cursorAffordance'],
+        ['M3 摘掉 title', mutate((b) => b.replace(/title=/g, 'data-tip=')), 'titleCarriesReason'],
+        ['M4 把帧级 reason 换成总原因', mutate((b) => b.replace(/f\?\.reason/g, 'probe.result?.reason')), 'reasonReferenced'],
+      ]
+      for (const [name, mutated, key] of mutations) {
+        const changed = mutated !== surface.src
+        const got = frameTileContract(mutated, surface.testid)[key]
+        ok(`L3 ${surface.name} ${name} ⇒ 判据必须变红`, changed && got === false, changed ? `判据仍为 ${got}` : '变异未生效（锚点漂移）')
+      }
     }
   }
 

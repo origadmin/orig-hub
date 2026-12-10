@@ -624,3 +624,5 @@ v5 虽复用 `strategy` 这个名字，但全局模式只收 `strategy/globalEna
 | verify_bug1332_single_source.cjs | shell/tg（BUG-1332 批量入库单一真源：静态核 `orderBatchSeeds` 按 groupOrder→groupVideoOrder 双重展开、rowSeeds 按批量排序驱动、批量视图 EP 读 landingRows 派生 epOf 而非静态 v.ep、编号优先度链保留；纯函数排序驱动集号；反向变异 4/4 必红；常态 13/13） | S2 |
 | verify_bug1332_live.cjs | shell/tg（BUG-1332 真栈 CDP：注入 2 组带 hintSource 视频，组下移后组视图 EP 预览重排 EP1-3↔EP4-6、组内下移后行序与 EP 跟随、提交载荷 landingRows 顺序与显示同源且集号唯一连续 1-6；8/8；截图 `verify_shots/bug1332/`） | S2 |
 | verify_bug1332_branches.cjs | shell/tg（BUG-1337 CheckList 规则实例：BUG-1332 排序逐分支清单 C1-C11 对应 11 条断言，覆盖成功/歧义失败/断开集号/顺序连贯/区间分割/跨组传递/手改级联/manual 交换/单条零回归；静态锚 6 + 常态 17/17 + 反向 11/11 + 自检 5/5；支持 `--branch C<n>` 单分支复验） | S2 |
+| verify_cdn_retry_semantics.cjs | engine/download（2026-12-10 CDN 解析/重试语义 NG 复报：任务记录保留 source_url/direct_url/accel/accel_sources 并补老库列；新建先按用户原始 URL 派生 CDN 再试 yt-dlp 直链；retry/redownload 从 source_url 重解析、失败回 direct_url；插件仍走通用 capabilities("resolver")，探测失败回 base；反向 5/5 必红；真栈验单层 CDN 前缀与重下语义） | S2 |
+| verify_bug1341_precheck_frames_viewable.cjs | shell/tg（BUG-1341 NG 复报：判据扩展到主/副两个预检 surface，静态核 onClick / cursor / title / 帧级 reason 各 2 组，反向两组各 4 项必红；常态 18/18） | S2 |

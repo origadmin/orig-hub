@@ -283,6 +283,13 @@ fn build_probe_client() -> reqwest::Client {
 pub struct DownloadTask {
     pub task: Arc<Task>,
     pub url: String,
+    /// 用户提交的原始 URL；CDN 候选必须从它派生（yt-dlp 后的签名直链代理不了）。
+    pub source_url: Option<String>,
+    /// yt-dlp 后的直连；resolver 探测失败时的稳定回退。
+    pub direct_url: Option<String>,
+    /// 建任务时的加速覆盖与选中源；重试必须沿用同一语义。
+    pub accel: Option<bool>,
+    pub accel_sources: Option<String>,
     pub filename: String,
     pub output: PathBuf,
     pub added_at: i64,
@@ -626,6 +633,10 @@ impl AppState {
         EngineTaskRecord {
             id: dt.task.id.clone(),
             url: dt.url.clone(),
+            source_url: dt.source_url.clone(),
+            direct_url: dt.direct_url.clone(),
+            accel: dt.accel,
+            accel_sources: dt.accel_sources.clone(),
             filename: dt.filename.clone(),
             // 同 activity.rs：出参形态统一 `/`。
             output: orig_core::paths::to_wire(&dt.output),
