@@ -114,19 +114,28 @@ PATCH / DELETE 响应带 `itemVerdictWritten`（分别 true / false），供前�
 firstT = min(frame_indices) * interval
 lastT  = max(frame_indices) * interval
 spanSec = lastT - firstT
-coverage = |frame_indices| / count
-候选入选 = spanSec >= T_min && coverage >= C_min
+coverage = |frame_indices| / count        # DB 证据列，保留不再作准入
+frameCount = |frame_indices|              # 归并后命中帧数
+候选入选 = text_len >= MIN_TEXT_LEN && frameCount >= MIN_HITS && spanSec >= T_min
 ```
 
-字幕/片尾滚动字：span 短、coverage 低 ⇒ 自动排除。
+字幕/片尾滚动字：单帧出现（frameCount<MIN_HITS）、span 短 ⇒ 自动排除。
+
+> 2026-12-11 A 裁定：`coverage >= C_min` 已**退役为 DB 证据**，不再参与准入。
+> 真实水印在画面逐帧可见，但 OCR 对角落艺术字逐帧命中率天然低（实测 5/100），
+> 用覆盖率会把真水印全滤掉。改以「归并后命中帧数 + 首末跨度」代理「长时间存在」。
+> 同时聚类把同一水印的 OCR 文字变体（`yeguodj.com`/`yeguodpcom`/`野栗短剧`/`野栗天茸剧`）
+> 按归一化 LCS 比例 ≥0.5 归为一簇，否则各变体单帧永远准不进。见 §9。
 
 ### 6.2 常量（规格单一真源）
 
 | 常量 | 初值 | 含义 |
 |---|---|---|
-| `T_min` | 30 秒 | 持续多少秒算「长时间存在」 |
-| `C_min` | 0.6 | 覆盖率阈值 |
+| `T_min` | 30 秒 | 持续多少秒算「长时间存在」（保留） |
+| `C_min` | 0.6 | 覆盖率阈值——**仅 DB 证据列兼容，不作准入**（A 裁定退役） |
+| `MIN_HITS` | 2 | 归并后命中帧数下限（A 裁定，替代 C_min 准入） |
 | `MIN_TEXT_LEN` | 2 | OCR 最小文字长度（滤噪点） |
+| `LCS_SIM_MIN` | 0.5 | OCR 文字变体归并相似度阈值（A 裁定） |
 
 ### 6.3 不变量
 
@@ -149,7 +158,26 @@ coverage = |frame_indices| / count
 ## 8. 验收判据
 
 - 静态：表 DDL 在 `CORE_DDL` 且登记进 `MEDIA_RUNTIME_TABLES`（**不在 `MEDIA_TABLES`**）、四个端点注册、忽略态 3 与三态正交、I1–I4 断言。
-- 单测：时间判据——给 `frame_indices=[0,1,2,9]` + `interval=10` + `count=10` ⇒ span=90s、coverage=0.4（不达 C_min ⇒ 排除）；`[0..9]` ⇒ span=90s、coverage=1.0（入选）。短期字幕 `[5]` ⇒ span=0 ⇒ 排除。
-- 反向证伪（teeth，12 组）：改 `T_min` / 去覆盖率 / 错登记表 / 删 DDL / 机器写 verdict / 摘裁定端点 / 静默空候选 / 检测触发生成 / 放过非法 verdict / 忽略写回 item / 候选表接进筛选 / 忽略态混同 0 ⇒ 各自 FAIL + exit 1。
-- 实跑：`verify_bug1230_watermark_candidate_backend.cjs --teeth` 29/29 PASS；`cargo check -p orig-media -p orig-daemon` PASS（存量 warning 非本轮）。
+- 单测（A 口径）：`[0,1,2,9]`+interval=10 ⇒ span=90s、frameCount=4 ⇒ 准入（coverage 0.4 不再滤）；真实 5 帧 `[0,26,29,90,92]` ⇒ span=920s ⇒ 准入；单帧字幕 `[5]` ⇒ frameCount=1 ⇒ 排除；OCR 变体 `yeguodj.com`/`yeguodpcom`、`野栗短剧`/`野栗天茸剧` 归并，`HUANGHUO.TV` 不误并。
+- 反向证伪（teeth，12 组）：改 `T_min` / 去命中帧判据 / 错登记表 / 删 DDL / 机器写 verdict / 摘裁定端点 / 静默空候选 / 检测触发生成 / 放过非法 verdict / 忽略写回 item / 候选表接进筛选 / 忽略态混同 0 ⇒ 各自 FAIL + exit 1。
+- 实跑：`verify_bug1230_watermark_candidate_backend.cjs --teeth` 29/29 PASS；`verify_watermark_variant_merge.cjs --teeth` 12/12 PASS；`cargo test -p orig-media --lib watermark` 13/13 PASS。
 - 登记 `tauri-shell/verify/MANIFEST.md`。
+
+## 9. 2026-12-11 准入口径变更台账（A 裁定）
+
+| 代号 | 结论 | 触发原话或时机 |
+|---|---|---|
+| `A` | 水印「长时间存在」改用「归并后命中≥2 帧 + 首末跨度≥30s」判定，coverage 退役为 DB 证据 | 用户 2026-12-11 选 A：放大后仅 5/100 帧读出真水印，coverage=0.05 仍被 0.6 全滤、链路不可用 |
+| `A-merge` | 同一水印的 OCR 文字变体按归一化 LCS≥0.5 归为一簇（否则 5 变体各成单帧簇仍全滤）；不同水印不误并 | 用户 2026-12-11 选「按文字相似度归并簇」 |
+| `A-scope` | 保持 WM6/BL2：机器只列候选+黑名单标识、人确认；归并只改候选形成，不写 verdict、不自动拦截 | 用户 2026-12-11 选「保持规格：识别+标识、人确认」 |
+
+**闭环实证（真栈 daemon 19786 + 插件 19832，item 4332）**：新口径前 `candidates=0`；
+变更后 `POST /api/media/items/4332/watermark/detect` ⇒ `candidates=52, hits=474`，
+其中「野栗短剧」span=208s、3 帧落候选；加入黑名单「野栗短剧」后重读候选 ⇒
+`blacklisted=true`、`matchedText="野栗短剧"`（实时派生、无需重跑 OCR）；删黑名单项后恢复。
+验证产生的黑名单项与 52 条候选已清理，媒体库回到验证前状态。
+
+**协同变更**：`orig-media` 是 daemon/tg 共用 crate，代码改动后须重编 `bin/orig-daemon.exe`
+与 `bin/orig-tg.exe` 并同步 `tauri-shell/src-tauri/target/release/`，否则真栈仍跑旧口径。
+本轮曾因只更新 `bin/`、从 `tauri-shell/src-tauri/target/release/` 启动旧 daemon 而复现
+「源码改了没送到运行物」的假红，已纠正。

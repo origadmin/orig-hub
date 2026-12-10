@@ -58,10 +58,13 @@ function staticGate() {
   ok('A7 spanSec = (max-min)*interval，coverage = 命中数/count',
     /span_sec:\s*last_t\s*-\s*first_t/.test(ROUTES)
     && /coverage:\s*frame_indices\.len\(\)\s+as\s+f64\s*\/\s*count\s+as\s+f64/.test(ROUTES))
-  ok('A8 入选需 span>=T_min 且 coverage>=C_min 且文字长度达标',
+  // 2026-12-11 A 裁定：coverage 不再是准入条件，改为命中帧数>=MIN_HITS + 首末跨度>=T_min。
+  ok('A8 入选需 span>=T_min 且命中帧>=MIN_HITS 且文字长度达标（A 口径）',
     /text_len\s*>=\s*WATERMARK_MIN_TEXT_LEN/.test(ROUTES)
     && /span\.span_sec\s*>=\s*WATERMARK_T_MIN_SEC/.test(ROUTES)
-    && /span\.coverage\s*>=\s*WATERMARK_C_MIN/.test(ROUTES))
+    && /span\.frame_count\s*>=\s*WATERMARK_MIN_HITS/.test(ROUTES)
+    && !/span\.coverage\s*>=\s*WATERMARK_C_MIN/.test(
+      slice(ROUTES, 'pub fn watermark_candidate_admits', '/// OCR 文字归一化')))
 
   // I1 机器不写 verdict
   const admitFn = slice(ROUTES, 'pub fn watermark_candidate_admits', '/// 每条目雪碧图')
@@ -115,9 +118,11 @@ function staticGate() {
     && !/ensure_sprite_manifest|Command::new|\.spawn\(/.test(detectFn)
     && !/update_media_item|watermark_verdict:\s*Some/.test(detectFn))
 
-  ok('A9 判据单测覆盖短期字幕与稀疏长文字反例',
-    /short_subtitle_is_excluded/.test(ROUTES)
-    && /sparse_long_text_is_excluded/.test(ROUTES))
+  // A 口径：单帧字幕排除、稀疏但跨时长准入、OCR 变体归并、真实 5 帧跨度。
+  ok('A9 判据单测覆盖单帧字幕排除 / 稀疏跨时准入 / 变体归并（A 口径）',
+    /single_frame_subtitle_is_excluded_by_hits_a/.test(ROUTES)
+    && /sparse_long_text_is_admitted_by_span_and_hits_a/.test(ROUTES)
+    && /ocr_text_variants_merge_into_one_cluster_a/.test(ROUTES))
 }
 
 function teeth() {
@@ -125,9 +130,11 @@ function teeth() {
   // T1 改 T_min=0 ⇒ A5 必 FAIL
   const zeroT = ROUTES.replace('pub const WATERMARK_T_MIN_SEC: i64 = 30', 'pub const WATERMARK_T_MIN_SEC: i64 = 0')
   ok('T1 放宽 T_min 被抓', !/pub const WATERMARK_T_MIN_SEC:\s*i64\s*=\s*30/.test(zeroT))
-  // T2 去掉 coverage 判据 ⇒ A8 必 FAIL
-  const noCov = ROUTES.replace('&& span.coverage >= WATERMARK_C_MIN', '')
-  ok('T2 去掉覆盖率判据被抓', !/span\.coverage\s*>=\s*WATERMARK_C_MIN/.test(noCov))
+  // T2 去掉命中帧数判据（回退成 coverage 口径）⇒ A8 必 FAIL
+  const noHits = ROUTES.replace('&& span.frame_count >= WATERMARK_MIN_HITS', '')
+  ok('T2 去掉命中帧数判据被抓',
+    !/span\.frame_count\s*>=\s*WATERMARK_MIN_HITS/.test(
+      slice(noHits, 'pub fn watermark_candidate_admits', '/// OCR 文字归一化')))
   // T3 把表登记进 MEDIA_TABLES ⇒ A4 必 FAIL
   const wrongList = SCHEMA.replace(
     'pub const MEDIA_RUNTIME_TABLES: &[&str] = &[\n    "app_setting",',
@@ -150,11 +157,14 @@ function teeth() {
   ok('T6 摘掉人工裁定端点被抓',
     !/patch\(orig_media::routes::decide_media_watermark_candidate\)/.test(noPatchRoute))
   // T7 无引擎静默空候选 ⇒ I4 必 FAIL
+  // 503 是 `detector.as_ref().ok_or_else(|| ApiError::with_code(...))?`；
+  // 变异成静默空候选 = 把 ok_or_else 整段换成直接构造空 candidates 返回。
   const silentEmpty = ROUTES.replace(
-    '    Err(ApiError::with_code(\n        StatusCode::SERVICE_UNAVAILABLE,\n        "watermark-ocr-engine-unavailable",',
-    '    return Ok(Json(json!({"ok": true, "candidates": []})));\n    Err(ApiError::with_code(\n        StatusCode::SERVICE_UNAVAILABLE,\n        "watermark-ocr-engine-unavailable",')
+    'let detector = st.watermark_detector.as_ref().ok_or_else(|| {',
+    'return Ok(Json(json!({"ok": true, "candidates": []})));\n    let detector = st.watermark_detector.as_ref().ok_or_else(|| {')
   ok('T7 无引擎静默空候选被抓',
-    /"candidates":\s*\[\]/.test(slice(silentEmpty, DETECT_START, DETECT_END)))
+    silentEmpty !== ROUTES
+    && /"candidates":\s*\[\]/.test(slice(silentEmpty, DETECT_START, DETECT_END)))
   // T8 检测端点调生成 ⇒ I4 必 FAIL
   const callGenerate = ROUTES.replace(
     'let manifest = read_sprite_manifest_pure(&st, id).await?;',

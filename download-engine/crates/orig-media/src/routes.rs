@@ -7193,10 +7193,14 @@ pub struct SpriteManifest {
 // 判据由用户 2026-12-02 定死：水印=长时间存在、字幕=短期出现；
 // 原厂/第三方 100% 人工判，机器不写 verdict（规格 §6.1）。
 
-/// 持续秒阈值：一簇文字至少要跨多少秒才算「长时间存在」。
+/// 持续秒阈值：一簇文字首末命中至少跨多少秒才算「长时间存在」（A 裁定保留）。
 pub const WATERMARK_T_MIN_SEC: i64 = 30;
-/// 覆盖率阈值：命中格数 / manifest.count 至少多少才算稳定出现。
+/// 覆盖率阈值：仅作 DB 证据列兼容保留，**不再是准入条件**。
+/// 2026-12-11 A 裁定：OCR 对角落艺术字的逐帧命中率天然低（实测 5/100），
+/// 用 coverage>=0.6 会把真水印全滤掉 ⇒ 链路不可用。改用「命中帧数 + 时间跨度」。
 pub const WATERMARK_C_MIN: f64 = 0.6;
+/// 归并后一簇至少命中多少帧才准入（替代 coverage>=0.6）。
+pub const WATERMARK_MIN_HITS: usize = 2;
 /// OCR 最小文字长度：滤掉噪点单字。
 pub const WATERMARK_MIN_TEXT_LEN: usize = 2;
 
@@ -7206,7 +7210,10 @@ pub struct WatermarkSpan {
     pub first_t: i64,
     pub last_t: i64,
     pub span_sec: i64,
+    /// DB 证据列兼容保留；不参与准入。
     pub coverage: f64,
+    /// 归并后命中帧数，参与准入（A 裁定）。
+    pub frame_count: usize,
 }
 
 /// 时间判据（规格 §6.1）：`firstT=min(index)*interval`、`lastT=max(index)*interval`、
@@ -7227,15 +7234,53 @@ pub fn watermark_span(frame_indices: &[u32], interval: i64, count: u32) -> Optio
         last_t,
         span_sec: last_t - first_t,
         coverage: frame_indices.len() as f64 / count as f64,
+        frame_count: frame_indices.len(),
     })
 }
 
-/// 候选是否入选：时间判据 + 最小文字长度（规格 §6.2）。机器到此为止，不判原厂/第三方。
+/// 候选是否入选：最小文字长度 + 归并后命中帧数 + 首末跨度（A 裁定，2026-12-11）。
+/// coverage 不再参与准入：OCR 对角落艺术字逐帧命中率低，但水印在画面上持续存在，
+/// 「命中≥2 帧且跨≥30s」才是「长时间存在」的正确代理。机器到此为止，不判原厂/第三方。
 pub fn watermark_candidate_admits(span: &WatermarkSpan, text: &str) -> bool {
     let text_len = text.trim().chars().count();
     text_len >= WATERMARK_MIN_TEXT_LEN
+        && span.frame_count >= WATERMARK_MIN_HITS
         && span.span_sec >= WATERMARK_T_MIN_SEC
-        && span.coverage >= WATERMARK_C_MIN
+}
+
+/// OCR 文字归一化：ASCII 大小写折叠 + 去标点/空白，只留字母数字与 CJK。
+/// 纯函数，供变体归并使用（判据可脱离 OCR 单测）。
+pub fn watermark_text_key(text: &str) -> Vec<char> {
+    text.chars()
+        .filter(|c| c.is_ascii_alphanumeric() || ('\u{4e00}'..='\u{9fff}').contains(c))
+        .map(|c| if c.is_ascii_uppercase() { c.to_ascii_lowercase() } else { c })
+        .collect()
+}
+
+/// 最长公共子序列长度（纯函数）。两串变体判断的核心度量。
+fn lcs_len(a: &[char], b: &[char]) -> usize {
+    let mut prev = vec![0usize; b.len() + 1];
+    for ca in a {
+        let mut cur = vec![0usize; b.len() + 1];
+        for (j, cb) in b.iter().enumerate() {
+            cur[j + 1] = if ca == cb { prev[j] + 1 } else { prev[j + 1].max(cur[j]) };
+        }
+        prev = cur;
+    }
+    prev[b.len()]
+}
+
+/// 同一水印的 OCR 变体判定：归一化后 LCS / 较长串 >= 0.5 视为同一文字。
+/// 实测可归并 yeguodj.com↔yeguodpcom↔yeguodj.、野栗短剧↔野栗天茸剧；
+/// 不同水印（HUANGHUO.TV vs yeguodj.com）LCS 比例远低于阈值，不会误并。
+pub fn watermark_text_similar(a: &str, b: &str) -> bool {
+    let ka = watermark_text_key(a);
+    let kb = watermark_text_key(b);
+    if ka.is_empty() || kb.is_empty() {
+        return false
+    }
+    let longest = ka.len().max(kb.len());
+    lcs_len(&ka, &kb) as f64 / longest as f64 >= 0.5
 }
 
 /// 每条目雪碧图的进程内生成锁（悬停首请求可能同时到达，避免并发起 ffmpeg 风暴）。
@@ -9092,9 +9137,10 @@ fn cluster_watermark_hits(
             quantize_bbox(hit.bbox_w),
             quantize_bbox(hit.bbox_h),
         );
-        if let Some(cluster) = out.iter_mut().find(|c| {
-            c.text == text && c.bbox_x == x && c.bbox_y == y && c.bbox_w == w && c.bbox_h == h
-        }) {
+        // 归并同一水印的 OCR 变体：文字相似即同簇，不再要求 bbox 精确相等
+        // （实测 yeguodj.com/yeguodpcom/野栗短剧 的格内 bbox 各不相同）。
+        // 这样归并后簇才有多帧证据，span_sec 与 frame_count 才够准入。
+        if let Some(cluster) = out.iter_mut().find(|c| watermark_text_similar(&c.text, &text)) {
             if !cluster.frame_indices.contains(&hit.frame_index) {
                 cluster.frame_indices.push(hit.frame_index);
             }
@@ -24451,10 +24497,41 @@ mod watermark_candidate_tests {
     }
 
     #[test]
-    fn sparse_long_text_is_excluded_by_coverage() {
-        // 跨 90s 但只 4/10 格命中 ⇒ coverage 0.4 < C_min 0.6 ⇒ 排除。
+    fn sparse_long_text_is_admitted_by_span_and_hits_a() {
+        // A 裁定：跨 90s 且命中 4 帧（>=2）⇒ 准入，不再看 coverage 0.4。
         let span = watermark_span(&[0, 1, 2, 9], 10, 10).unwrap();
-        assert!(!watermark_candidate_admits(&span, "稀疏文字"));
+        assert!(watermark_candidate_admits(&span, "稀疏文字"));
+    }
+
+    #[test]
+    fn two_hits_over_span_admit_a() {
+        // 真实样本：5 帧命中跨 920s ⇒ 准入；两帧跨 30s 是边界。
+        let span = watermark_span(&[0, 26, 29, 90, 92], 10, 100).unwrap();
+        assert_eq!(span.frame_count, 5);
+        assert_eq!(span.span_sec, 920);
+        assert!(watermark_candidate_admits(&span, "yeguodj.com"));
+        let edge = watermark_span(&[0, 3], 10, 100).unwrap();
+        assert_eq!(edge.span_sec, 30);
+        assert!(watermark_candidate_admits(&edge, "水印"));
+    }
+
+    #[test]
+    fn single_frame_subtitle_is_excluded_by_hits_a() {
+        // 单帧字幕：命中 1 帧 < MIN_HITS ⇒ 排除（即使文字很长）。
+        let span = watermark_span(&[5], 10, 10).unwrap();
+        assert_eq!(span.frame_count, 1);
+        assert!(!watermark_candidate_admits(&span, "字幕文字"));
+    }
+
+    #[test]
+    fn ocr_text_variants_merge_into_one_cluster_a() {
+        // 同一水印的 OCR 变体必须归并，否则各自成单帧簇永远准不进。
+        assert!(watermark_text_similar("yeguodj.com", "yeguodpcom"));
+        assert!(watermark_text_similar("yeguodj.com", "yeguodj."));
+        assert!(watermark_text_similar("野栗短剧", "野栗天茸剧"));
+        // 不同水印不得误并。
+        assert!(!watermark_text_similar("HUANGHUO.TV", "yeguodj.com"));
+        assert!(!watermark_text_similar("野栗短剧", "HUANGHUO.TV"));
     }
 
     #[test]
