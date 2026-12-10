@@ -4529,7 +4529,8 @@ fn media_router(state: Arc<orig_media::state::AppState>) -> axum::Router {
         )
         .route(
             "/api/media/watermark-blacklist/:id",
-            axum::routing::delete(orig_media::routes::delete_watermark_blacklist),
+            axum::routing::delete(orig_media::routes::delete_watermark_blacklist)
+                .patch(orig_media::routes::patch_watermark_blacklist),
         )
         .route("/api/media/scan", axum::routing::post(orig_media::routes::scan_media_dir))
         // BUG-420：内容 hash 覆盖率体检 + 存量回填（`hash_file` 的生产入口）。

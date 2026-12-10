@@ -12,6 +12,7 @@ import {
   listBlacklist,
   listWatermarkCandidates,
   patchMediaItem,
+  patchWatermarkListState,
   setItemTags,
 } from '../../api/media'
 import type {
@@ -20,6 +21,7 @@ import type {
   MediaTag,
   WatermarkBlacklistItem,
   WatermarkCandidate,
+  WatermarkListRuleState,
   WatermarkVerdict,
 } from '../../api/media'
 import {
@@ -173,6 +175,17 @@ export function ItemEditDialog(props: {
     setBlacklistErr('')
     try {
       await deleteBlacklist(id)
+      setBlacklist(await listBlacklist())
+      await loadCandidates()
+    } catch (e) {
+      setBlacklistErr(e instanceof Error ? e.message : String(e))
+    }
+  }
+  /** 名单三态原位切换；候选标识实时派生，改态后重读即变（不重跑 OCR）。 */
+  const doSetListState = async (id: number, state: WatermarkListRuleState) => {
+    setBlacklistErr('')
+    try {
+      await patchWatermarkListState(id, state)
       setBlacklist(await listBlacklist())
       await loadCandidates()
     } catch (e) {
@@ -452,6 +465,17 @@ export function ItemEditDialog(props: {
               <span className="text-[11px] font-medium text-fg-strong">
                 {t('media.watermark.candidatesTitle')}
               </span>
+              {candidates.some((c) => c.listState === 'new') ? (
+                <span
+                  className="shrink-0 rounded bg-warning/15 px-1.5 py-0.5 text-[10px] text-warning"
+                  data-testid="watermark-new-count"
+                  title={t('media.watermark.newCountTitle')}
+                >
+                  {t('media.watermark.newCount', {
+                    n: candidates.filter((c) => c.listState === 'new').length,
+                  })}
+                </span>
+              ) : null}
               <Button
                 type="button"
                 variant="ghost"
@@ -484,6 +508,35 @@ export function ItemEditDialog(props: {
                     <span className="min-w-0 truncate text-[11px] text-fg-strong" title={c.text}>
                       {c.text}
                     </span>
+                    {c.listState === 'new' ? (
+                      <span
+                        className="shrink-0 rounded bg-warning/15 px-1.5 py-0.5 text-[10px] text-warning"
+                        title={t('media.watermark.newTitle')}
+                        data-testid="watermark-candidate-new"
+                      >
+                        {t('media.watermark.newBadge')}
+                      </span>
+                    ) : null}
+                    {c.listState === 'white' ? (
+                      <span
+                        className="shrink-0 rounded bg-success/15 px-1.5 py-0.5 text-[10px] text-success"
+                        title={t('media.watermark.whiteTitle')}
+                        data-testid="watermark-candidate-list-state"
+                        data-state="white"
+                      >
+                        {t('media.watermark.whiteBadge')}
+                      </span>
+                    ) : null}
+                    {c.listState === 'middle' ? (
+                      <span
+                        className="shrink-0 rounded bg-surface-2 px-1.5 py-0.5 text-[10px] text-muted"
+                        title={t('media.watermark.middleTitle')}
+                        data-testid="watermark-candidate-list-state"
+                        data-state="middle"
+                      >
+                        {t('media.watermark.middleBadge')}
+                      </span>
+                    ) : null}
                     {c.blacklisted ? (
                       <span
                         className="shrink-0 rounded bg-danger/15 px-1.5 py-0.5 text-[10px] text-danger"
@@ -572,6 +625,19 @@ export function ItemEditDialog(props: {
                   <div key={b.id} className="flex items-center gap-2 rounded bg-surface px-2 py-0.5"
                     data-testid="watermark-blacklist-row">
                     <span className="min-w-0 flex-1 truncate font-mono text-[10px] text-fg-mid" title={b.text}>{b.text}</span>
+                    <select
+                      value={b.state}
+                      onChange={(e) => void doSetListState(b.id, e.target.value as WatermarkListRuleState)}
+                      className="h-6 shrink-0 rounded border border-border-subtle bg-surface-2 px-1 text-[10px] text-fg-mid"
+                      aria-label={t('media.watermark.listStateLabel')}
+                      title={t('media.watermark.listStateLabel')}
+                      data-testid="watermark-list-state"
+                      data-state={b.state}
+                    >
+                      <option value="black">{t('media.watermark.stateBlack')}</option>
+                      <option value="white">{t('media.watermark.stateWhite')}</option>
+                      <option value="middle">{t('media.watermark.stateMiddle')}</option>
+                    </select>
                     <button type="button" className="shrink-0 rounded px-1 text-[10px] text-muted hover:text-danger"
                       onClick={() => void doDeleteBlacklist(b.id)} data-testid="watermark-blacklist-delete"
                       title={t('media.watermark.blacklistDelete')}>✕</button>

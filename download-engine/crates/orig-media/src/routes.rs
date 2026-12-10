@@ -6565,6 +6565,9 @@ pub struct ByRefQuery {
 pub struct ByRefsQuery {
     source: String,
     refs: String,
+    /// 2026-12-11：附带水印标识摘要（new/black/white/middle），供 TG 行显示徽标。
+    #[serde(default, rename = "withWatermark")]
+    with_watermark: bool,
 }
 
 /// `GET /api/media/items/by-ref?source=tg&ref=<chat>:<msg>` — 按 (source,ref) 查条目。
@@ -6608,11 +6611,75 @@ pub async fn media_item_by_refs(
         .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()))?;
     let mut ids = serde_json::Map::new();
     let mut kinds = serde_json::Map::new();
-    for (r, (id, kind)) in rows {
+    for (r, (id, kind)) in &rows {
         ids.insert(r.clone(), json!(id));
-        kinds.insert(r, json!(kind));
+        kinds.insert(r.clone(), json!(kind));
     }
-    Ok(Json(json!({ "ids": ids, "kinds": kinds })))
+    // 2026-12-11：TG 入库行徽标摘要。一个请求带出全部 refs 的水印态，
+    // 避免前端 N+1；与候选面板共用 blacklist_fold + 名单 state 口径。
+    let mut watermarks = serde_json::Map::new();
+    if q.with_watermark && !rows.is_empty() {
+        let list: Vec<(i64, String, String)> = st
+            .store
+            .list_watermark_blacklist()
+            .await
+            .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()))?
+            .into_iter()
+            .map(|b| (b.id, b.text, b.state))
+            .collect();
+        for (r, (id, _kind)) in &rows {
+            let mut cr = st
+                .store
+                .conn
+                .query(
+                    "SELECT text FROM media_watermark_candidate \
+                     WHERE item_id = ?1 AND verdict <> ?2",
+                    params![id, WATERMARK_CANDIDATE_IGNORED],
+                )
+                .await
+                .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()))?;
+            let mut new_count = 0usize;
+            let mut total = 0usize;
+            let mut has_black = false;
+            let mut has_middle = false;
+            while let Some(row) = cr
+                .next()
+                .await
+                .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()))?
+            {
+                total += 1;
+                let text: String = row.get(0).unwrap_or_default();
+                let folded = blacklist_fold(&text);
+                let state = list.iter().find(|(_, b, _)| {
+                    let bf = blacklist_fold(b);
+                    !bf.is_empty() && folded.contains(&bf)
+                }).map(|(_, _, s)| crate::media::watermark_list_state_or_black(s));
+                match state {
+                    Some("black") => has_black = true,
+                    Some("middle") => has_middle = true,
+                    Some(_) => {}
+                    None => new_count += 1,
+                }
+            }
+            // 新水印优先提示；纯已登记项按黑 > 中间 > 白 取代表态。
+            let state = if new_count > 0 {
+                "new"
+            } else if has_black {
+                "black"
+            } else if has_middle {
+                "middle"
+            } else if total == 0 {
+                "none" // 未检测/无候选，不误报成白
+            } else {
+                "white"
+            };
+            watermarks.insert(
+                r.clone(),
+                json!({ "state": state, "newCount": new_count }),
+            );
+        }
+    }
+    Ok(Json(json!({ "ids": ids, "kinds": kinds, "watermarks": watermarks })))
 }
 
 /// `GET /api/media/items/:id`
@@ -8200,9 +8267,13 @@ pub struct WatermarkCandidateView {
     pub decided_at: Option<i64>,
     pub created_at: i64,
     /// BUG-1250：候选文字是否命中黑名单（查询时实时派生，不落库）。
+    /// 2026-12-11 兼容字段：等价于 `list_state == "black"`。
     pub blacklisted: bool,
-    /// 命中的黑名单项原文（未命中为 null）。
+    /// 命中的名单项原文（未命中为 null）。
     pub matched_text: Option<String>,
+    /// 2026-12-11 三态派生：`new`=未登记（新水印需提示）/ black / white / middle。
+    /// 只标识，不写 verdict（BL2 不变）。
+    pub list_state: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -8242,7 +8313,7 @@ async fn read_sprite_manifest_pure(st: &Arc<AppState>, id: i64) -> Result<Sprite
 
 fn watermark_candidate_from_row(
     row: &libsql::Row,
-    blacklist: &[(i64, String)],
+    list: &[(i64, String, String)],
 ) -> Result<WatermarkCandidateView, ApiError> {
     let raw = row
         .get::<String>(11)
@@ -8253,21 +8324,24 @@ fn watermark_candidate_from_row(
             &format!("candidate frame_indices invalid: {e}"),
         )
     })?;
-    // BUG-1250：候选文字归一化后包含任一黑名单项即命中（候选 ⊇ 黑名单项）。
-    // 命中只是标识，绝不写 verdict（裁定权在人，BL2）。
+    // BUG-1250 / 2026-12-11：候选文字归一化后包含任一名单项即命中（候选 ⊇ 名单项）。
+    // 命中态取名单项的 state（black/white/middle）；无命中 = new（新水印，需提示）。
+    // 只派生标识，绝不写 verdict（裁定权在人，BL2）。
     let text: String = row.get(2).map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()))?;
     let folded_text = blacklist_fold(&text);
-    let hit = blacklist.iter().find(|(_, b)| {
+    let hit = list.iter().find(|(_, b, _)| {
         let bf = blacklist_fold(b);
         !bf.is_empty() && folded_text.contains(&bf)
     });
-    let (blacklisted, matched_text) = match hit {
-        Some((_, original)) => (true, Some(original.clone())),
-        None => (false, None),
+    let (list_state, matched_text) = match hit {
+        Some((_, original, state)) => (crate::media::watermark_list_state_or_black(state).to_string(), Some(original.clone())),
+        None => ("new".to_string(), None),
     };
+    let blacklisted = list_state == "black";
     Ok(WatermarkCandidateView {
         blacklisted,
         matched_text,
+        list_state,
         id: row.get(0).map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()))?,
         item_id: row.get(1).map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()))?,
         text: row.get(2).map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()))?,
@@ -8313,14 +8387,15 @@ pub async fn media_watermark_candidates(
         )
         .await
         .map_err(|e| media_write_error(&st, "watermark-candidates-read", &e))?;
-    // BUG-1250：黑名单实时派生标识——查询时读一次，历史候选立即反映增删，不落候选表。
-    let blacklist: Vec<(i64, String)> = st
+    // BUG-1250 / 2026-12-11：名单实时派生标识——查询时读一次，历史候选立即反映
+    // 增/删/改态，不落候选表。三元组含 state，决定 new/black/white/middle。
+    let blacklist: Vec<(i64, String, String)> = st
         .store
         .list_watermark_blacklist()
         .await
         .map_err(|e| media_write_error(&st, "watermark-blacklist-read", &e))?
         .into_iter()
-        .map(|b| (b.id, b.text))
+        .map(|b| (b.id, b.text, b.state))
         .collect();
     let mut candidates = Vec::new();
     while let Some(row) = rows
@@ -16863,9 +16938,16 @@ pub async fn list_watermark_blacklist(
 #[derive(Deserialize)]
 pub struct CreateBlacklistReq {
     text: String,
+    /// 三态：black / white / middle；缺省按 black（兼容旧调用方）。
+    #[serde(default = "default_list_state")]
+    state: String,
 }
 
-/// `POST /api/media/watermark-blacklist` — 重名幂等；空白/纯标点拒绝 422。
+fn default_list_state() -> String {
+    "black".to_string()
+}
+
+/// `POST /api/media/watermark-blacklist` — 重名幂等并更新态；空白/纯标点拒绝 422。
 pub async fn create_watermark_blacklist(
     State(st): State<Arc<AppState>>,
     Json(body): Json<CreateBlacklistReq>,
@@ -16875,15 +16957,34 @@ pub async fn create_watermark_blacklist(
         return Err(ApiError::with_code(
             StatusCode::UNPROCESSABLE_ENTITY,
             "empty-blacklist",
-            "watermark blacklist text must contain a letter or digit",
+            "watermark list text must contain a letter or digit",
         ));
     }
     let id = st
         .store
-        .create_watermark_blacklist(cleaned)
+        .create_watermark_blacklist(cleaned, &body.state)
         .await
         .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()))?;
     Ok(Json(json!({"id": id})))
+}
+
+#[derive(Deserialize)]
+pub struct PatchBlacklistReq {
+    state: String,
+}
+
+/// `PATCH /api/media/watermark-blacklist/:id` — 只改三态，不识别、不写 verdict。
+pub async fn patch_watermark_blacklist(
+    State(st): State<Arc<AppState>>,
+    Path(id): Path<i64>,
+    Json(body): Json<PatchBlacklistReq>,
+) -> Result<impl IntoResponse, ApiError> {
+    let changed = st
+        .store
+        .set_watermark_list_state(id, &body.state)
+        .await
+        .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()))?;
+    Ok(Json(json!({"ok": changed, "state": crate::media::watermark_list_state_or_black(&body.state)})))
 }
 
 /// `DELETE /api/media/watermark-blacklist/:id`

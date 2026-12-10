@@ -168,6 +168,9 @@ pub const CORE_DDL: &str = r#"
         CREATE TABLE IF NOT EXISTS watermark_blacklist (
             id         INTEGER PRIMARY KEY AUTOINCREMENT,
             text       TEXT NOT NULL UNIQUE,
+            -- 2026-12-11 三态名单：black=标注黑 / white=白名单 / middle=中间态。
+            -- 不是识别前提，只给已识别候选派生标识（BL1/BL2 不变）。
+            state      TEXT NOT NULL DEFAULT 'black',
             created_at INTEGER NOT NULL
         );
         CREATE INDEX IF NOT EXISTS idx_media_item_kind ON media_item(kind);
@@ -267,7 +270,21 @@ pub const CORE_DDL: &str = r#"
 /// 替换内联建表批时零适配层；`orig-media` 内部仍靠 `From<libsql::Error>` 提升。
 pub async fn migrate(conn: &Connection) -> libsql::Result<()> {
     // libsql 0.9 的 execute_batch 返回 Result<BatchRows, _>；建表批不需要结果集。
-    conn.execute_batch(CORE_DDL).await.map(|_| ())
+    conn.execute_batch(CORE_DDL).await.map(|_| ())?;
+    // 2026-12-11 三态名单：旧库补 state 列（BUG-032 纪律——单独 pragma 探测 +
+    // ALTER，绝不塞进 CORE_DDL 批，否则旧库首启整批失败回落空库）。
+    let probe = conn
+        .prepare("SELECT 1 FROM pragma_table_info('watermark_blacklist') WHERE name = 'state'")
+        .await?;
+    let exists = probe.query(()).await?.next().await?.is_some();
+    if !exists {
+        conn.execute(
+            "ALTER TABLE watermark_blacklist ADD COLUMN state TEXT NOT NULL DEFAULT 'black'",
+            (),
+        )
+        .await?;
+    }
+    Ok(())
 }
 
 /// 反证伪用：白名单不得把 TG 域表收进来，也不得有重复项。
@@ -301,6 +318,39 @@ pub fn assert_table_lists_sane() -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 2026-12-11：旧库（只有 text/created_at）升级后必须补出 state='black'，
+    /// 且重复 migrate 幂等 —— 否则升级首启会整批失败回落空库（BUG-032 纪律）。
+    #[tokio::test]
+    async fn migrate_adds_watermark_state_to_old_table() {
+        let db = libsql::Builder::new_local(":memory:").build().await.unwrap();
+        let conn = db.connect().unwrap();
+        conn.execute(
+            "CREATE TABLE watermark_blacklist (\
+             id INTEGER PRIMARY KEY AUTOINCREMENT, \
+             text TEXT NOT NULL UNIQUE, created_at INTEGER NOT NULL)",
+            (),
+        )
+        .await
+        .unwrap();
+        migrate(&conn).await.unwrap();
+        conn.execute(
+            "INSERT INTO watermark_blacklist (text, created_at) VALUES ('old-row', 0)",
+            (),
+        )
+        .await
+        .unwrap();
+        let mut rows = conn
+            .query(
+                "SELECT state FROM watermark_blacklist WHERE text = 'old-row'",
+                (),
+            )
+            .await
+            .unwrap();
+        let row = rows.next().await.unwrap().unwrap();
+        assert_eq!(row.get::<String>(0).unwrap(), "black");
+        migrate(&conn).await.unwrap(); // 幂等
+    }
 
     #[test]
     fn media_message_is_not_a_media_table() {

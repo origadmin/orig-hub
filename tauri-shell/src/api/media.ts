@@ -1510,17 +1510,30 @@ export async function findMediaItemIdByRef(source: string, ref: string): Promise
 
 /** BUG-1165：by-refs 一次返回 id + 落库 kind。
  *  重归分流必须按 `media_item.kind`（真源），不能拿 TG 消息 type 冒充。 */
+/** TG 入库行水印摘要：state=new/black/white/middle/none；newCount=未登记条数。 */
+export interface WatermarkRefBadge {
+  state: 'new' | 'black' | 'white' | 'middle' | 'none'
+  newCount: number
+}
+
 export async function findMediaItemsByRefs(
   source: string,
   refs: string[],
-): Promise<{ ids: Record<string, number>; kinds: Record<string, string> }> {
-  if (refs.length === 0) return { ids: {}, kinds: {} }
+  withWatermark = false,
+): Promise<{
+  ids: Record<string, number>
+  kinds: Record<string, string>
+  watermarks: Record<string, WatermarkRefBadge>
+}> {
+  if (refs.length === 0) return { ids: {}, kinds: {}, watermarks: {} }
   const sp = new URLSearchParams({ source, refs: refs.join(',') })
+  if (withWatermark) sp.set('withWatermark', 'true')
   const d = await request<{
     ids?: Record<string, number>
     kinds?: Record<string, string>
+    watermarks?: Record<string, WatermarkRefBadge>
   }>(`/api/media/items/by-refs?${sp}`)
-  return { ids: d.ids ?? {}, kinds: d.kinds ?? {} }
+  return { ids: d.ids ?? {}, kinds: d.kinds ?? {}, watermarks: d.watermarks ?? {} }
 }
 
 /** 批量按 (source, ref) 查条目 id（BUG-241 Priority 2）。返回一个 ref→id 映射
@@ -1624,7 +1637,13 @@ export interface WatermarkCandidate {
   /** BUG-1250：候选文字是否命中黑名单（后端实时派生，不落库）。 */
   blacklisted: boolean
   matchedText?: string | null
+  /** 2026-12-11：new=未登记的新水印（需提示）；black/white/middle=名单态。 */
+  listState: WatermarkListState
 }
+
+/** 水印名单三态 + 未登记的新态。机器只标识，裁定权在人（BL2）。 */
+export type WatermarkListState = 'new' | 'black' | 'white' | 'middle'
+export type WatermarkListRuleState = Exclude<WatermarkListState, 'new'>
 
 /** 纯读候选；未裁定与已裁定可见，忽略态需显式 includeIgnored。 */
 export async function listWatermarkCandidates(
@@ -2739,10 +2758,11 @@ export async function deleteMark(id: number): Promise<{ ok: boolean }> {
 
 // ---- BUG-1250 水印黑名单标识（与标记/标签零共享）----
 
-/** 黑名单项（全局水印文字规则）。 */
+/** 水印名单项（全局文字规则，三态：black/white/middle）。 */
 export interface WatermarkBlacklistItem {
   id: number
   text: string
+  state: WatermarkListRuleState
   createdAt: number
 }
 
@@ -2751,11 +2771,25 @@ export async function listBlacklist(): Promise<WatermarkBlacklistItem[]> {
   return r.items ?? []
 }
 
-/** 重名幂等（后端 ASCII 大小写折叠查重）；空白/纯标点 422。 */
-export async function addBlacklist(text: string): Promise<{ id: number }> {
+/** 重名幂等（后端 ASCII 大小写折叠查重并更新态）；空白/纯标点 422。 */
+export async function addBlacklist(
+  text: string,
+  state: WatermarkListRuleState = 'black',
+): Promise<{ id: number }> {
   return request('/api/media/watermark-blacklist', {
     method: 'POST',
-    body: JSON.stringify({ text }),
+    body: JSON.stringify({ text, state }),
+  })
+}
+
+/** 只改名单条目的三态；不识别、不写 verdict（BL2）。 */
+export async function patchWatermarkListState(
+  id: number,
+  state: WatermarkListRuleState,
+): Promise<{ ok: boolean; state: WatermarkListRuleState }> {
+  return request(`/api/media/watermark-blacklist/${id}`, {
+    method: 'PATCH',
+    body: JSON.stringify({ state }),
   })
 }
 

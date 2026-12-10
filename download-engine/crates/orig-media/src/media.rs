@@ -2751,13 +2751,24 @@ pub struct MarkView {
     pub item_count: i64,
 }
 
-/// BUG-1250 黑名单项视图（`watermark_blacklist` 表）。
+/// 水印名单项视图（`watermark_blacklist` 表）。
+/// 2026-12-11 从纯黑名单扩为三态：black=标黑 / white=白 / middle=中间态。
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BlacklistView {
     pub id: i64,
     pub text: String,
+    pub state: String,
     pub created_at: i64,
+}
+
+/// 名单条目的合法状态；非法值一律按 black 处理（不静默建第四态）。
+pub fn watermark_list_state_or_black(raw: &str) -> &'static str {
+    match raw.trim() {
+        "white" => "white",
+        "middle" => "middle",
+        _ => "black",
+    }
 }
 
 /// 一条「已落盘字节」的引用：清理链的最小工作单元（条目 id + 归属 + 路径）。
@@ -12313,11 +12324,11 @@ impl Store {
 
     // ---- BUG-1250 黑名单标识：全局水印文字规则（与标记/标签零共享）----
 
-    /// 列出全部黑名单项（按创建时间正序）。
+    /// 列出全部名单项（按创建时间正序），带三态 state。
     pub async fn list_watermark_blacklist(&self) -> libsql::Result<Vec<BlacklistView>> {
         let stmt = self
             .conn
-            .prepare("SELECT id, text, created_at FROM watermark_blacklist ORDER BY id")
+            .prepare("SELECT id, text, state, created_at FROM watermark_blacklist ORDER BY id")
             .await?;
         let mut rows = stmt.query(()).await?;
         let mut out = Vec::new();
@@ -12325,18 +12336,24 @@ impl Store {
             out.push(BlacklistView {
                 id: r.get(0)?,
                 text: r.get(1)?,
-                created_at: r.get(2)?,
+                state: r.get(2)?,
+                created_at: r.get(3)?,
             });
         }
         Ok(out)
     }
 
-    /// 新增黑名单项；重名（ASCII 大小写折叠）幂等返回既有 id。
+    /// 新增名单项并指定三态；重名（ASCII 大小写折叠）幂等，同时把 state 更新到该项。
     ///
     /// 存原文（trim 后的输入），折叠只用于查重；界面与 `matchedText` 不能把
     /// 用户输入的 `HUANGHUO.TV` 静默改写成 `huanghuo.tv`（BUG-1250）。
-    pub async fn create_watermark_blacklist(&self, text: &str) -> libsql::Result<i64> {
+    pub async fn create_watermark_blacklist(
+        &self,
+        text: &str,
+        state: &str,
+    ) -> libsql::Result<i64> {
         let cleaned = text.trim();
+        let state = watermark_list_state_or_black(state).to_string();
         let folded: String = cleaned
             .chars()
             .map(|c| if c.is_ascii_uppercase() { c.to_ascii_lowercase() } else { c })
@@ -12355,21 +12372,39 @@ impl Store {
                     .map(|c| if c.is_ascii_uppercase() { c.to_ascii_lowercase() } else { c })
                     .collect();
                 if existing_folded == folded {
+                    self.conn
+                        .execute(
+                            "UPDATE watermark_blacklist SET state = ?2 WHERE id = ?1",
+                            params![id, state],
+                        )
+                        .await?;
                     return Ok(id);
                 }
             }
         }
         let row = self
             .row_opt(
-                "INSERT INTO watermark_blacklist (text, created_at) \
-                 VALUES (?1, unixepoch()) RETURNING id",
-                params![cleaned],
+                "INSERT INTO watermark_blacklist (text, state, created_at) \
+                 VALUES (?1, ?2, unixepoch()) RETURNING id",
+                params![cleaned, state],
             )
             .await?;
         match row {
             Some(r) => r.get(0),
             None => Ok(0),
         }
+    }
+
+    /// 改名单项三态（PATCH 端点用）；非法 state 归 black，绝不建第四态。
+    pub async fn set_watermark_list_state(&self, id: i64, state: &str) -> libsql::Result<bool> {
+        let state = watermark_list_state_or_black(state);
+        self.conn
+            .execute(
+                "UPDATE watermark_blacklist SET state = ?2 WHERE id = ?1",
+                params![id, state],
+            )
+            .await?;
+        Ok(true)
     }
 
     /// 删除黑名单项。
@@ -13427,6 +13462,16 @@ pub fn top_level_dirs(root: &Path) -> Vec<(PathBuf, String)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 2026-12-11：名单只有黑/白/中间三态，非法值归 black，绝不建第四态。
+    #[test]
+    fn watermark_list_state_is_exactly_three_states() {
+        assert_eq!(watermark_list_state_or_black("black"), "black");
+        assert_eq!(watermark_list_state_or_black("white"), "white");
+        assert_eq!(watermark_list_state_or_black("middle"), "middle");
+        assert_eq!(watermark_list_state_or_black("BOGUS"), "black");
+        assert_eq!(watermark_list_state_or_black(""), "black");
+    }
 
     /// BUG-1276 / ING-4：真缺口 = 非 slotted 且非挂图，去重排序。
     /// 「1 视频编入 + 51 挂图 + 4 未编入」只能得到 4 条，不能是 55 条。

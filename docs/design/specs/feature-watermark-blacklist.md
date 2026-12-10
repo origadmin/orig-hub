@@ -3,11 +3,11 @@ status: decided
 topic: media-library
 module: engine+shell
 date: 2026-12-09
-decided-by: 用户裁定（2026-12-09「检查出的视频帧水印带上标识,是否是黑名单列表中的. 入库筛选看标识快速确认」）
-decided-at: 2026-12-09
-landed-in: 2026-12-09（BUG-1250 黑名单标识实现；OCR 运行时仍独立未闭环）
+decided-by: 用户裁定（2026-12-09「检查出的视频帧水印带上标识,是否是黑名单列表中的. 入库筛选看标识快速确认」；2026-12-11「识别->登记列表->配置黑/白/中间态名单，新->标识提示，旧->标注黑」）
+decided-at: 2026-12-09 / 2026-12-11
+landed-in: 2026-12-09（BUG-1250 黑名单标识）；2026-12-11 扩为三态名单 + 新水印标识
 superseded-by: —
-scope: 水印候选文字黑名单：可编辑文字列表、候选命中标识、筛选快速确认；不把判定权交给机器
+scope: 水印候选文字三态名单（黑/白/中间）：可编辑文字列表、新水印标识提示、候选与 TG 入库行标注；不把判定权交给机器
 enforced-by: 规格先行于代码；命中只是标识不写 verdict；原厂/第三方裁定权 100% 在人（WM6 不推翻）
 ref: BUG-1250；docs/design/specs/feature-watermark-candidate-backend.md；docs/design/decisions/watermark-detection-plugin-assessment-2026-12-02.md §4.3/WM5/WM6
 ---
@@ -32,10 +32,11 @@ ref: BUG-1250；docs/design/specs/feature-watermark-candidate-backend.md；docs/
 | `BL1` | 黑名单是**识别之后**的过滤/标识工具，不是识别前提——不推翻 WM5：没有黑名单也能出候选，黑名单只给已有候选加「是否命中」标识 | 本文件 §1 | 2026-12-09「检查出的视频帧水印带上标识,是否是黑名单列表中的」 |
 | `BL2` | 命中标识**不写 verdict、不自动标脏**：机器给标识辅助人快速确认，原厂/第三方裁定权仍在人（WM6 不变） | 本文件 §1/§4.2 | 同上「入库筛选看标识快速确认」 |
 | `BL3` | 黑名单与 `media_mark`（自定义标记）、`media_tag`（媒体标签）三者正交、零共享：黑名单匹配候选**文字**，标记挂 item，标签挂 item | 本文件 §3 | 设计裁定（避免重演 WM9/WM10 的混用 NG） |
+| `BL4` | 2026-12-11 用户 NG：名单从纯黑扩为**黑/白/中间三态**（一张表 + state 列）；识别→新（未登记）必须打「新」提示，识别→旧（已登记）按该条 state 标注（黑优先）。重点是**新的处理**；标识只提示、不拦截入库，BL2/WM6 不变 | 本文件 §1–§6；`verify_watermark_three_state_list.cjs` | 「水印标识仍然NG…主要是新的处理。不是错误，不是功能不行」 |
 
 ## 1. 模块定位与边界
 
-- **职责**：① 维护一份可编辑的**水印文字黑名单**；② 候选列表读出时，逐条把候选文字与黑名单比对，给出`命中/未命中`标识；③ 让用户在候选面板与筛选里看到该标识，快速确认脏水印视频。
+- **职责**：① 维护一份可编辑的**水印文字名单**（每条 black/white/middle 三态）；② 候选读出时把文字与名单比对——命中取该条 state，未命中即 `new`（新水印，重点提示）；③ 在候选面板与 TG 入库行呈现标识，辅助人快速确认。
 - **不做什么**：
   - **不推翻 WM5**：黑名单不是识别前提。无黑名单时候选照常产出，只是无标识。
   - **不写 verdict / 不自动标脏、不自动忽略**：命中只是标识（BL2）。标原厂/标脏/忽略仍由人在候选面板显式点选，走既有 `PATCH` 端点。
@@ -50,9 +51,10 @@ ref: BUG-1250；docs/design/specs/feature-watermark-candidate-backend.md；docs/
 
 1. 归一化：去首尾空白 + ASCII 大小写折叠（沿用 `ascii_fold()` 既有口径）；**不做 Unicode NFKC**，避免引入新规范化依赖和跨语言口径漂移。
 2. 命中 = 候选 `text` 归一化后**包含**某条黑名单项（归一化后），或与之相等。包含方向为「候选 ⊇ 黑名单项」（黑名单项是水印特征片段，如站点名/频道名）。
-3. 空黑名单 ⇒ 所有候选 `blacklisted=false`（不误报）。
-4. 空白/纯标点黑名单项拒绝写入（避免全命中）。
-5. 派生结果字段 `blacklisted: bool` + `matchedText: string|null`（命中的那条黑名单原文），随候选 view 下发。
+3. 空名单 ⇒ 所有候选 `listState='new'`（不误报为黑/白）；`blacklisted=false`。
+4. 空白/纯标点名单项拒绝写入（避免全命中）。
+5. 派生结果字段 `listState: 'new'|'black'|'white'|'middle'` + `matchedText: string|null`（命中的那条名单原文），随候选 view 下发；`blacklisted: bool` 保留为 `listState==='black'` 的兼容字段。
+6. 未登记（无命中）= `new`，是**重点提示对象**；已登记按该条 state 标注，多条命中时按 black > middle > white 取代表态。
 
 ## 3. 数据模型
 
@@ -60,28 +62,33 @@ ref: BUG-1250；docs/design/specs/feature-watermark-candidate-backend.md；docs/
 CREATE TABLE IF NOT EXISTS watermark_blacklist (
     id         INTEGER PRIMARY KEY AUTOINCREMENT,
     text       TEXT NOT NULL UNIQUE,
+    state      TEXT NOT NULL DEFAULT 'black',  -- black/white/middle，旧库 migrate 补列
     created_at INTEGER NOT NULL
 );
 ```
-- 与 `media_watermark_candidate`（候选）一对多无外键：黑名单是全局规则，不挂 item。
+- 与 `media_watermark_candidate`（候选）一对多无外键：名单是全局规则，不挂 item。
+- 三态只有 black/white/middle；非法值归 black，绝不建第四态。旧库通过 `schema::migrate` 单独 pragma 探测 + ALTER 补列（BUG-032 纪律）。
 - 与 `media_mark` / `media_item_mark` / `media_tag` 零共享（BL3）。
 
 ## 4. 端点契约
 
 | 方法 | 路径 | 用途 |
 |---|---|---|
-| `GET` | `/api/media/watermark-blacklist` | 列出全部黑名单项（按 created_at） |
-| `POST` | `/api/media/watermark-blacklist` | 新增一项；重名幂等；空白拒绝 422 |
+| `GET` | `/api/media/watermark-blacklist` | 列出全部名单项（带 state，按 created_at） |
+| `POST` | `/api/media/watermark-blacklist` | 新增一项并给 state（缺省 black）；重名幂等并更新态；空白拒绝 422 |
+| `PATCH` | `/api/media/watermark-blacklist/:id` | 只改该项 state；不识别、不写 verdict |
 | `DELETE` | `/api/media/watermark-blacklist/:id` | 删除一项 |
 
-- 候选端点 `GET /api/media/items/:id/watermark/candidates` 的每条候选**新增** `blacklisted` / `matchedText` 两个字段（实时派生）。
-- 黑名单端点与候选读端点都是纯读/轻写，**不触发** ffprobe / 缩略图生成（M5 纪律）。
+- 候选端点 `GET /api/media/items/:id/watermark/candidates` 的每条候选带 `listState` / `blacklisted`（兼容） / `matchedText`（实时派生）。
+- `GET /api/media/items/by-refs?...&withWatermark=true` 附带 `watermarks: { ref: {state,newCount} }`，一次请求给 TG 入库行徽标，禁止逐行 N+1；无候选返回 `none`，不误报成白。后端 bool 只认 `true/false`，传 `1` 会 400。
+- 名单端点与候选读端点都是纯读/轻写，**不触发** ffprobe / 缩略图生成。
 
 ## 5. 前端落点
 
-- 候选面板 `ItemEditDialog.tsx`：候选行加命中标识徽标（`data-testid="watermark-candidate-blacklist-hit"`），附命中的黑名单原文；命中项可一眼分辨。
-- 黑名单列表编辑（输入→列表→删除）与候选区**同屏内联**，入口与 `media_mark` 自定义标记**分开**，不混在一个浮层（BL3）；不新增设置分区（减少导航膨胀，也呼应用户「按钮越来越多」的整理诉求）。
-- 筛选：`MediaLibraryPanel` 的 `watermarkVerdict` 筛选保持不动；黑名单标识用于候选面板内快速确认，不新造一套跨 item 筛选谓词（避免污染 `GET /api/media/items?watermarkVerdict=` 真源）。
+- 候选面板 `ItemEditDialog.tsx`：候选行加 **`watermark-candidate-new`「新」徽标**（未登记重点提示）+ 面板头 `watermark-new-count` 待处理计数；已登记按三态着色（黑红/白绿/中间灰），黑态保留 `watermark-candidate-blacklist-hit` 兼容标识。
+- 名单编辑器（输入→列表→三态下拉→删除）与候选区**同屏内联**，每行 `watermark-list-state` 原位切态；入口与 `media_mark` 自定义标记**分开**（BL3）；不新增设置分区。
+- TG 命中/组行：由 `by-refs?withWatermark=true` 摘要渲染 `tg-filter-watermark-badge`（新=琥珀高亮，黑/白/中间同口径）；**只标识不拦截入库**，勾选框仍是唯一决策（BUG-1329 用户裁定不变）。
+- 筛选：`MediaLibraryPanel` 的 `watermarkVerdict` 筛选保持不动；水印标识不新造跨 item 筛选谓词（避免污染 `GET /api/media/items?watermarkVerdict=` 真源）。
 
 ## 6. 判据（verifier-first）
 
@@ -89,7 +96,8 @@ CREATE TABLE IF NOT EXISTS watermark_blacklist (
 - L2 结构：静态核新表、三端点注册、候选 view 新增两字段、前端标识徽标与编辑入口。
 - L3 反向（改坏必 FAIL + exit 1）：删表/删字段/让命中写 verdict/让黑名单成为识别前提/复用 media_mark 表 ⇒ 各自必红。
 - L4 真栈：隔离 daemon 起库 → 建黑名单项 → 造候选 → 读候选断 `blacklisted=true` + `matchedText` → 删项 → 重读变 false（证明实时派生不落库）。
-- L5 真浏览器 DOM：候选面板同屏显示命中徽标；其内联黑名单编辑区增/删后候选徽标即时反映（不新增设置分区）。
+- L5 真浏览器 DOM：候选面板同屏显示命中徽标；其内联名单编辑区增/删/改态后候选徽标即时反映（不新增设置分区）。
+- 2026-12-11 三态判据 `verify_watermark_three_state_list.cjs`：T1 三态列+旧库补列 / T2 视图读写与 PATCH / T3 候选 new/black/white/middle 派生 / T4 前端类型与改态 / T5 新徽标+待处理计数+三态编辑器 / T6 TG 行徽标；反向四组必红，常态+teeth 10/10。
 
 ## 7. 防止决策
 

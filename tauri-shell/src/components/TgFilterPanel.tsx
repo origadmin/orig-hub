@@ -35,6 +35,7 @@ import {
   getSeries,
   attachEpisodeImages,
   type ContentType,
+  type WatermarkRefBadge,
 } from '../api/media'
 import { TgHitDetail, TgHitRow } from './tg/TgHitUnit'
 import { contentTitleOf } from './tg/contentTitle'
@@ -663,6 +664,19 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
         .sort((a, b) => a.messageId - b.messageId),
     [],
   )
+
+  /** 2026-12-11：TG 行水印徽标——一次请求拿全页摘要，禁止逐行 N+1。
+   *  只标识不拦截：新水印优先提示，已登记按黑/白/中间态着色。 */
+  const [watermarkBadges, setWatermarkBadges] = useState<Record<string, WatermarkRefBadge>>({})
+  useEffect(() => {
+    let alive = true
+    const refs = [...new Set(visibleUnits.flatMap((u) => unitRefs(u).map((x) => x.ref)))]
+    if (refs.length === 0) { setWatermarkBadges({}); return }
+    void findMediaItemsByRefs('tg', refs, true)
+      .then((d) => { if (alive) setWatermarkBadges(d.watermarks) })
+      .catch(() => {})
+    return () => { alive = false }
+  }, [visibleUnits, unitRefs])
 
   /**
    * BUG-1168 / BUG-1263：dev-only 只读探针只暴露单元清单，不再暴露「登记态」。
@@ -1426,6 +1440,15 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
             // BUG-563：视频/音频时长。单条 = 该消息时长；相册 = 成员时长之和
             // （相册口径下「这组视频一共多长」是用户决策要看的信息）。
             const totalDuration = u.members.reduce((sum, m) => sum + (m.duration ?? 0), 0)
+            // 水印徽标：组内任一成员有新水印就提示「新」；否则按黑>中间>白取代表态。
+            const badges = unitRefs(u)
+              .map((x) => watermarkBadges[x.ref])
+              .filter((b): b is WatermarkRefBadge => b != null && b.state !== 'none')
+            const watermarkBadge =
+              badges.find((b) => b.state === 'new')
+              ?? badges.find((b) => b.state === 'black')
+              ?? badges.find((b) => b.state === 'middle')
+              ?? badges.find((b) => b.state === 'white')
             return (
               <div
                 key={k}
@@ -1468,6 +1491,31 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
                   onOpenContent={onOpenContent}
                   albumN={isAlbum ? u.members.length : undefined}
                   status={
+                    <>
+                    {watermarkBadge ? (
+                      <span
+                        className={
+                          watermarkBadge.state === 'new'
+                            ? 'text-warning'
+                            : watermarkBadge.state === 'black'
+                              ? 'text-danger'
+                              : watermarkBadge.state === 'white'
+                                ? 'text-success'
+                                : 'text-muted'
+                        }
+                        title={t('tg.watermarkBadgeTitle', {
+                          state: watermarkBadge.state,
+                          n: watermarkBadge.newCount,
+                        })}
+                        data-testid="tg-filter-watermark-badge"
+                        data-state={watermarkBadge.state}
+                        data-listState={watermarkBadge.state}
+                      >
+                        {watermarkBadge.state === 'new'
+                          ? t('tg.watermarkBadgeNew', { n: watermarkBadge.newCount })
+                          : t('tg.watermarkBadge', { state: watermarkBadge.state })}
+                      </span>
+                    ) : null}
                     /* BUG-485：不可勾有两种语义，不混成一个「已下载」——
                        本会话提交过 = 「已提交」（等后台落盘），整组已有字节 = 「已下载」。 */
                     submitted.has(k) ? (
@@ -1479,6 +1527,7 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
                          此前按钮混在 status 里，长标题时随 flex-wrap 掉到第二行。 */
                       <span className="text-success">{t('tg.downloaded')}</span>
                     ) : null
+                    </>
                   }
                   lead={
                     /* 勾选区是独立热区：点行 = 展开预览，不再整行劫持勾选。
