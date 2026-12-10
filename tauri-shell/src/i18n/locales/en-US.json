@@ -2223,5 +2223,5 @@
   "tg.probeRecognized": "Watermark text recognized by OCR",
   "tg.probeRegister": "Add to list",
   "tg.probeRegisterDone": "Added to list",
-  "tg.probeNoText": "No watermark text recognized in these frames"
+  "tg.probeNoText": "OCR did not read any text (this does not mean there is no watermark; check the sampled frames above)"
 }

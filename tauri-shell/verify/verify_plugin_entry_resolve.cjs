@@ -17,7 +17,8 @@
  *   P1 存在纯函数解析 entry program：无路径相对名 + 插件目录下有同名文件 ⇒ 绝对路径。
  *   P2 有路径分隔符的 prog（./x、<drive>:\x、node 这类 PATH 命令）不动，避免误伤。
  *   P3 拉起路径调用该解析函数（prog 在 hidden_tokio_command 前已解析）。
- *   P4 纯函数单测覆盖三种情况；反向证伪必红。
+ *   P4 纯函数单测覆盖三种情况；P5 发布同步脚本必须覆盖水印插件 bin/ 与 daemon
+ *      实际拉起的 APPDATA 插件目录（否则源码改了、运行副本还是旧的）；反向证伪必红。
  *
  * Run: node tauri-shell/verify/verify_plugin_entry_resolve.cjs [--teeth]
  */
@@ -25,6 +26,7 @@ const fs = require('fs')
 const path = require('path')
 const ROOT = path.resolve(__dirname, '../..')
 const STATE = fs.readFileSync(path.join(ROOT, 'download-engine/crates/orig-daemon/src/state.rs'), 'utf8')
+const SYNC = fs.readFileSync(path.join(ROOT, 'scripts/sync-sidecars.sh'), 'utf8')
 
 let pass = 0, fail = 0
 const ok = (name, cond, detail) => {
@@ -61,7 +63,14 @@ function run() {
   ok('P1 存在无路径 prog→插件目录绝对路径的纯函数', c.resolveFn && c.joinsDir)
   ok('P3 拉起路径调用该解析函数', c.usedInStart)
   ok('P4 纯函数单测覆盖', c.tests)
+  const p5 = (s) => /PLUGIN_NAME="orig-watermark-detect"/.test(s)
+    && /plugins\/watermark-detect/.test(s)
+    && /PLUGIN_DIRS="\$ROOT\/bin/.test(s)
+    && /cmp -s "\$PLUGIN_SRC" "\$DST"/.test(s)
+  ok('P5 发布同步覆盖 bin/ 与 APPDATA 插件运行副本', p5(SYNC))
   if (process.argv.includes('--teeth')) {
+    const noSync = SYNC.replace(/# 水印插件不是 externalBin[\s\S]*?# 对账：externalBin/, '# 对账：externalBin')
+    ok('L3 牙齿：删插件发布同步 ⇒ P5 必红', noSync !== SYNC && !p5(noSync))
     const mutations = [
       ['拉起路径改用未解析 prog', (s) => s.replace(
         'hidden_tokio_command(&prog)', 'hidden_tokio_command(&raw_prog)'), 'usedInStart'],

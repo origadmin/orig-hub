@@ -354,3 +354,16 @@
 | #38 两处识别 | 只在入库后 detect | 入库前 probe 抽样帧 OCR 出 verdict（未入库行）+ 入库后 detect 写 verdict（已入库行） | OK |
 
 > 判据：`verify_watermark_verdict_mark.cjs` 旧实现 0/7 全红 → 实现后 teeth **13/13**（反向七组必掉）；`verify_watermark_three_state_list.cjs` T6 已 supersede，teeth **10/10**；全量水印判据（variant_merge / ocr_upsample / bug1340 / bug1310 static+teeth / plugin_entry）全绿。规格 `feature-watermark-blacklist.md` BL5 台账与 §5/§6 已收口。
+
+## 二十八、2026-12-11：明显水印却报「未识别出水印文字」（BL7）
+
+> 用户截图有 `2048ai.vip` / `万部短剧，免费观看` / `观看完整视频` / `TG搜：@MXvip5`，界面显示「本帧未识别出水印文字」。这不是名单/标记问题，是 OCR **识别能力 + 错误文案**问题。
+
+| 项 | 修复前 | 修复后 | 检查结果 |
+|---|---|---|---|
+| 识别能力 | 4× 放大后 OCR / 放大后做亮色通行 + psm11，真实帧只回 `叶`/`4831`/`2048a!` 碎片 | 原生尺寸亮色通行（BT.601 灰度 − 局部高斯模糊，半径≈格宽/107，gain5/base100）+ psm6；原放大图仍走 psm11，两路 hits 并集 | OK（真插件 frame0 8 条候选，含 `观肴完堕砚颊` / `侧xv童p5`） |
+| bbox 口径 | 两路共用 upsample | 每路 TSV 自带倍率：原图 `upsample`、亮色通行 `1` | OK |
+| 噪音 | `‖` / `「` / `'_'` 等纯符号进 hits 与 probe.texts | `is_text_char` 过滤：至少 2 个字母/数字/汉字，与 media `watermark_text_key` 同口径 | OK（frame0 29→8 条） |
+| 文案 | 中文「本帧未识别出水印文字」 | 中/英均改「OCR 未读出文字（**不代表无水印**，请看上方抽样帧）」 | OK（P5a/P5b） |
+
+> 判据：`verify_watermark_brightpass_preprocess.cjs` 常态 13/13、`--teeth` 22/22（9 组反向证伪，含 BT.709 回退 / psm11 回退 / 放大图口径回退 / 倍率错位 / 删碎片过滤 / 文案回退）；插件单测 7/7；水印判据全集除需真栈 CDP 的 `verify_bug1310_pre_download_precheck` 外全绿。规格 `feature-watermark-blacklist.md` BL7 台账与 §8 已收口。

@@ -155,6 +155,33 @@ for name in orig-tg orig-daemon; do
   fi
 done
 
+# 水印插件不是 externalBin，但 daemon 会从 `<data>/plugins/watermark-detect/` 拉起它，
+# release 链若只同步 tg/daemon 就会留下旧插件：源码改了、判据绿、用户体感不变
+# （2026-12-11 实证：bin/ 与 APPDATA 插件目录都停在 00:50 的旧 exe）。
+PLUGIN_NAME="orig-watermark-detect"
+PLUGIN_SRC="$REL/$PLUGIN_NAME.exe"
+if [ -f "$PLUGIN_SRC" ]; then
+  PLUGIN_NEWER="$(newest_src "$PLUGIN_NAME" "$PLUGIN_SRC" || true)"
+  if [ -n "$PLUGIN_NEWER" ]; then
+    info "WARN - $PLUGIN_NAME: 产物比源码旧（如 ${PLUGIN_NEWER#$ROOT/}）。"
+    STALE=$((STALE + 1))
+  fi
+  PLUGIN_DIRS="$ROOT/bin"
+  if [ -n "${APPDATA:-}" ] && [ -d "$APPDATA/com.origadmin.orighub/plugins/watermark-detect" ]; then
+    PLUGIN_DIRS="$PLUGIN_DIRS $APPDATA/com.origadmin.orighub/plugins/watermark-detect"
+  fi
+  for D in $PLUGIN_DIRS; do
+    [ -d "$D" ] || continue
+    DST="$D/$PLUGIN_NAME.exe"
+    [ -f "$DST" ] && cmp -s "$PLUGIN_SRC" "$DST" && continue
+    if [ "$MODE" = "--check" ]; then
+      fail "$DST 与 cargo 产物不一致 —— 真栈会跑旧水印插件；先 cargo build --release 再同步"
+    fi
+    cp -f "$PLUGIN_SRC" "$DST" || fail "$PLUGIN_NAME: 无法写入 $DST（插件正在运行时先停插件再同步）"
+    info "$PLUGIN_NAME: 已同步运行副本 $DST"
+  done
+fi
+
 # 对账：externalBin 源与主产物必须逐字节一致。
 for name in orig-tg orig-daemon; do
   SRC="$REL/$name.exe"

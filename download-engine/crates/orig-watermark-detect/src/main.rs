@@ -71,6 +71,11 @@ fn tile_rect(index: u32, cols: u32, tile_w: u32, tile_h: u32) -> Option<(u32, u3
     Some((col * tile_w, row * tile_h, tile_w, tile_h))
 }
 
+/// 水印文本字符口径：ASCII 字母数字 + CJK 汉字，与 media 侧 watermark_text_key 一致。
+fn is_text_char(c: char) -> bool {
+    c.is_ascii_alphanumeric() || ('\u{4e00}'..='\u{9fff}').contains(&c)
+}
+
 /// 解析 tesseract `--psm 11 tsv` 输出。只取 level=5 的词行；bbox 是**格内**坐标，
 /// 调用方按 tile 原点平移成整图坐标。置信度低于阈值的噪声直接丢（WM5：只列候选，
 /// 不把低置信噪声伪造成候选）。
@@ -95,7 +100,10 @@ fn parse_tsv(tsv: &str, frame_index: u32, dx: i64, dy: i64, min_conf: f64, scale
             continue
         }
         let text = cell(&cols, i_text).trim().to_string();
-        if text.is_empty() {
+        // 纯符号（‖ / 「 / '_' / 逗号）是 tesseract 在纹理背景上的常见碎片，
+        // 不能当水印证据送进 probe.texts（否则 UI 会显示一堆乱码标记）。
+        // 只保留至少 2 个字母/数字/汉字的词，与 media 侧 watermark_text_key 同口径。
+        if text.chars().filter(|c| is_text_char(*c)).count() < 2 {
             continue
         }
         let conf: f64 = cell(&cols, i_conf).parse().unwrap_or(0.0);
@@ -186,6 +194,63 @@ fn crop_tile_from(
     enlarged.save(out).map_err(|e| format!("write tile failed: {e}"))
 }
 
+/// 半透明亮水印的「亮色通行」预处理（2026-12-11 用户截图：画面明显有
+/// `2048ai.vip` / `观看完整视频` / `@MXvip5`，但 OCR 只回垃圾碎片 ⇒ 界面误报「未识别」）。
+///
+/// 原理：水印是**浅灰半透明**描边叠在较暗的复杂画面上。灰度图减去高斯模糊背景后，
+/// 只剩「比局部背景亮」的笔画；放大后再 OCR。实测（用户实际帧 + tesseract 5 chi_sim+eng）：
+///   原图/灰度/对比度放大 ⇒ 垃圾碎片（叶 / 4831 / IV）；
+///   亮色通行(半径≈40/图宽比例) ⇒ 读出 `2048ai.vip` / `观看完整视频` / `@MXvip5`。
+///
+/// 纯图像处理：输入 = **原生尺寸**已裁格的 RGB 图；输出 = 亮色通行灰度图 PNG。
+/// 必须在放大前做：实测先在 4× 图做通行会把笔画抹平，OCR 只回碎片。
+/// bbox 口径：亮色通行图不放大，parse_tsv 用 scale=1；原图路径仍按 `upsample` 回缩。
+fn bright_pass_tile(tile: &image::DynamicImage, out: &Path) -> Result<(), String> {
+    // 半径在 bright_pass_radius() 里按**原生格宽**取比例并 clamp 钳界。
+    let radius = bright_pass_radius(tile.width());
+    // 灰度口径必须显式用 BT.601（0.299/0.587/0.114）：image::to_luma8 走 BT.709，
+    // 同一张用户帧在 BT.709 下只能读回 `48:]?` 碎片，BT.601 才能读回 `2048ai.vip`。
+    let rgb = tile.to_rgb8();
+    let (w, h) = (rgb.width(), rgb.height());
+    let mut luma = image::GrayImage::new(w, h);
+    for (x, y, px) in luma.enumerate_pixels_mut() {
+        let p = rgb.get_pixel(x, y);
+        px[0] = (0.299 * p[0] as f32 + 0.587 * p[1] as f32 + 0.114 * p[2] as f32).round() as u8;
+    }
+    let blurred = image::imageops::blur(&luma, radius);
+    let mut out_img = image::GrayImage::new(w, h);
+    for (x, y, px) in out_img.enumerate_pixels_mut() {
+        let g = luma.get_pixel(x, y)[0] as i16;
+        let b = blurred.get_pixel(x, y)[0] as i16;
+        // 只保留亮于局部背景的部分：diff>0 放大到可见灰阶，其余压黑。
+        let diff = (g - b).max(0) as u16;
+        let v = (diff.saturating_mul(BRIGHT_PASS_GAIN) + BRIGHT_PASS_BASE).min(255) as u8;
+        px[0] = v;
+    }
+    out_img.save(out).map_err(|e| format!("write bright-pass tile failed: {e}"))
+}
+
+/// 高斯半径（像素）：默认按**原生格宽** ~1/107（实测 1280px→12 有效）。
+/// 关键：亮色通行必须在放大**之前**做——先在 4× 放大图上做会把半透明描边抹成大字块，
+/// tesseract 只回垃圾碎片（真实用户帧实测：放大后 psm11 → `2048a!`；
+/// 原生 r12 gain5 base100 + psm6 → `2048ai.vip` / `观看完整视频` / `maxyips`）。
+/// 环境变量可直接指定像素半径覆盖；两种口径都钳在 2..=40 防止极端值拖垮并发 OCR。
+fn bright_pass_radius(tile_w: u32) -> f32 {
+    let default = (tile_w as f32) / BRIGHT_PASS_WIDTH_RATIO;
+    std::env::var("ORIG_WATERMARK_BRIGHTPASS_RADIUS")
+        .ok()
+        .and_then(|v| v.parse::<f32>().ok())
+        .unwrap_or(default)
+        .clamp(BRIGHT_PASS_RADIUS_MIN, BRIGHT_PASS_RADIUS_MAX)
+}
+const BRIGHT_PASS_WIDTH_RATIO: f32 = 107.0;
+const BRIGHT_PASS_RADIUS_MIN: f32 = 2.0;
+const BRIGHT_PASS_RADIUS_MAX: f32 = 40.0;
+const BRIGHT_PASS_GAIN: u16 = 5;
+const BRIGHT_PASS_BASE: u16 = 100;
+/// 亮色通行图的 OCR 分段模式：实测 psm 6（单行块）比 psm 11（稀疏文本）稳定读出全串。
+const BRIGHT_PASS_PSM: u32 = 6;
+
 /// OCR 放大倍率：默认 4（实测 15px 水印字放大后可读），环境变量可覆盖，
 /// 钳在 1..=8 —— 1 等于没放大（识别率≈0），>8 会让 93 格放大图内存/耗时爆掉。
 fn upsample_scale() -> u32 {
@@ -205,7 +270,7 @@ fn unscale_bbox(v: i64, scale: u32) -> i64 {
     ((v as f64) / (scale as f64)).round() as i64
 }
 
-async fn ocr_tile(png: &Path) -> Result<String, String> {
+async fn ocr_tile(png: &Path, psm: u32) -> Result<String, String> {
     let exe = tesseract_exe();
     if !exe.is_file() {
         return Err(format!(
@@ -229,7 +294,7 @@ async fn ocr_tile(png: &Path) -> Result<String, String> {
     };
     #[cfg(not(windows))]
     let mut cmd = tokio::process::Command::new(&exe);
-    cmd.arg(png).arg("stdout").arg("--psm").arg("11").arg("-l").arg("chi_sim+eng").arg("tsv");
+    cmd.arg(png).arg("stdout").arg("--psm").arg(psm.to_string()).arg("-l").arg("chi_sim+eng").arg("tsv");
     if let Some(dir) = tessdata_dir() {
         cmd.env("TESSDATA_PREFIX", tessdata_prefix(&dir));
     }
@@ -300,33 +365,72 @@ async fn detect(Json(req): Json<DetectRequest>) -> Json<DetectResponse> {
     for idx in &req.frame_indices {
         let Some(rect) = tile_rect(*idx, req.cols, req.tile_w, req.tile_h) else { continue };
         let png = tmp.join(format!("tile-{idx}.png"));
+        let png_bright = tmp.join(format!("tile-{idx}-bright.png"));
+        let png_native = tmp.join(format!("tile-{idx}-native.png"));
         let png_crop = png.clone();
+        let native_crop = png_native.clone();
+        let native_for_bright = png_native.clone();
+        let bright_crop = png_bright.clone();
         let sprite = Arc::clone(&sprite);
+        let sprite_native = Arc::clone(&sprite);
         let permits = Arc::clone(&permits);
         let idx = *idx;
         tasks.spawn(async move {
             let _permit = permits.acquire().await.expect("OCR semaphore is never closed");
+            // 两条 OCR 路径：原放大图（正常水印，放大后再 OCR）+ 亮色通行图（半透明水印，
+            // **原生尺寸**做差分再 psm6）。实测只有后者能读出 2048ai.vip / 观看完整视频。
+            // 每路 TSV 自带自己的 bbox 倍率：放大图 scale=upsample，亮色通行 scale=1。
+            let mut tsvs: Vec<(String, u32)> = Vec::new();
+            let mut tile_errs: Vec<String> = Vec::new();
             let crop = tokio::task::spawn_blocking(move || crop_tile_from(&sprite, rect, upsample, &png_crop)).await
                 .unwrap_or_else(|e| Err(format!("crop task failed: {e}")));
-            let result = match crop {
-                Ok(()) => ocr_tile(&png).await,
-                Err(e) => Err(e),
-            };
+            match crop {
+                Ok(()) => match ocr_tile(&png, 11).await {
+                    Ok(t) => tsvs.push((t, upsample)),
+                    Err(e) => tile_errs.push(e),
+                },
+                Err(e) => tile_errs.push(e),
+            }
+            let native = tokio::task::spawn_blocking(move || crop_tile_from(&sprite_native, rect, 1, &native_crop)).await
+                .unwrap_or_else(|e| Err(format!("native crop task failed: {e}")));
+            match native {
+                Ok(()) => {
+                    let bright = tokio::task::spawn_blocking(move || {
+                        let original = image::open(&native_for_bright).map_err(|e| format!("reopen native tile failed: {e}"))?;
+                        bright_pass_tile(&original, &bright_crop)
+                    }).await.unwrap_or_else(|e| Err(format!("bright-pass task failed: {e}")));
+                    match bright {
+                        Ok(()) => match ocr_tile(&png_bright, BRIGHT_PASS_PSM).await {
+                            Ok(t) => tsvs.push((t, 1)),
+                            Err(e) => tile_errs.push(format!("bright-pass ocr: {e}")),
+                        },
+                        Err(e) => tile_errs.push(format!("bright-pass: {e}")),
+                    }
+                }
+                Err(e) => tile_errs.push(e),
+            }
             let _ = tokio::fs::remove_file(&png).await;
-            (idx, rect, result)
+            let _ = tokio::fs::remove_file(&png_native).await;
+            let _ = tokio::fs::remove_file(&png_bright).await;
+            (idx, rect, tsvs, tile_errs)
         });
     }
     let mut hits = Vec::new();
     let mut errs = Vec::new();
     while let Some(joined) = tasks.join_next().await {
         match joined {
-            Ok((idx, rect, Ok(tsv))) => {
-                hits.extend(parse_tsv(&tsv, idx, rect.0 as i64, rect.1 as i64, min_conf, upsample));
+            Ok((idx, rect, tsvs, tile_errs)) => {
+                for (tsv, scale) in &tsvs {
+                    hits.extend(parse_tsv(tsv, idx, rect.0 as i64, rect.1 as i64, min_conf, *scale));
+                }
+                errs.extend(tile_errs.into_iter().map(|e| format!("tile {idx}: {e}")));
             }
-            Ok((idx, _, Err(e))) => errs.push(format!("tile {idx}: {e}")),
             Err(e) => errs.push(format!("tile task failed: {e}")),
         }
     }
+    // 两路 OCR 可能对同一文字各报一次，按 (frame, text, bbox) 去重。
+    hits.sort_by_key(|h| (h.frame_index, h.text.clone(), h.bbox_x, h.bbox_y));
+    hits.dedup_by_key(|h| (h.frame_index, h.text.clone(), h.bbox_x, h.bbox_y));
     let _ = tokio::fs::remove_dir(&tmp).await;
     // 只要有格成功 OCR 就算 ok；全失败时回明确错误，绝不返回空 hits 冒充「没水印」。
     if hits.is_empty() && !errs.is_empty() {
