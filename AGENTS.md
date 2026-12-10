@@ -80,6 +80,10 @@
 - **每轮交付附待确认清单**（编号 + 现象一句 + 处置一句）写入 `docs/bugs/CONFIRM.md`，用户按编号回 OK / NG。
 - **图片证据**：根恒为仓内 `.bugs/BUG-NNN/`（已 ignore，永不 `git add`）；放入前擦除账号 / token / 路径 / IP 等敏感信息；
   看到用户发图必须当场把控件名 / 可见文字 / 异常状态 / 关联编号转成文字写进 `## 现象`，只写「见图」= 建档失败。
+- **检查清单必须可勾选**：每条分支两个状态位 —— `确认前`（AI 自检）/ `确认后`（用户验收），取值 `☐OK ☐NG`（未判）/ `☑OK` / `☑NG`。
+  建档时 `确认后` 必须未判（AI 不得自签）；`☑OK` 必须附证据，`☑NG` 必须在 `## 限制与 NG` 给出出口（新 BUG 编号 / 新方案 / 复测条件）。
+- **全绿即异常**：`python scripts/bug_checklist_audit.py` 在判定行 ≥100 且 NG=0 时判异常并要求逐条复核；
+  「全部 PASS」不得作为交付证据，限制条件与 NG 必须能落成新 BUG 或新方案。
 - 操作手册（mutation 字段表、端口探测、锁清理、禁 `kill -9`）：[`docs/rules/gitbug-ops.md`](docs/rules/gitbug-ops.md)；
   证据与脱敏规格：[`docs/rules/bug-evidence.md`](docs/rules/bug-evidence.md)。
 
@@ -137,3 +141,5 @@
 - **不写历史流水**：裁定日期、实测数据、事故复盘、工具手册不入正文；需要追溯就链到决策档 / 事故档。
 - **同一规则只写一处**：其他章节需要时用链接，不复制文字（复制即漂移）。
 - **硬上限**：≤160 行、单行 ≤200 字；`python scripts/check-docs.py` 的 C8 校验行数、单行长度、链接可达性与必读项存在性。
+- **回归守卫**：C8e 禁止已退役表述回流（黑名单见 [`docs/standards/gates.md`](docs/standards/gates.md) §四）；
+  改本文前后都跑 `python scripts/check-docs.py`，红了先修再提交。

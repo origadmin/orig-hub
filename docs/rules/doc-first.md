@@ -234,7 +234,7 @@ BUG-082 的「追加节 + 历史锚定 + **不改写正文**」是本规范在**
 | **C5** | 待拍板项可拍板 | 复用 `scripts/check-decisions.py` 的解析器，对**所有** `docs/design/*.md` 中的 `### D<n>.` 块跑六段九条（**修补 E7 的盲区**：现在只扫 `docs/review/`） | FAIL（对 `RULE_FROM` 之后的文档） |
 | **C6** | **证据不得指向死代码**（E14） | `landed-in` / 现状取证里出现 `tauri-shell/src/components/**/*.tsx` 的路径，而该文件在 `tauri-shell/src` 内**零 importer**（`grep -rn "from '<同名>'"` 无命中） | FAIL |
 | **C7** | **讨论节点可回看**（2026-11-18） | `--changed-only` 指定的变更文档中，若出现 `M<n>` 讨论代号，必须有 `## 讨论节点台账`，且每个代号有「结论 / 落点」两列；缺台账或缺列为 FAIL。只扫本轮变更档，存量不批量判红 | FAIL（仅 changed-only） |
-| **C8** | **入口文档短且可达**（2026-12-10，BUG-1338） | `AGENTS.md` 超 160 行（C8a）、单行超 200 字（C8b）、任一相对链接目标不存在（C8c）、§0 必读项指向不存在的文件或缺该节（C8d） | FAIL |
+| **C8** | **入口文档短且可达**（2026-12-10，BUG-1338/1339） | `AGENTS.md` 超 160 行（C8a）、单行超 200 字（C8b）、任一相对链接目标不存在（C8c）、§0 必读项指向不存在的文件或缺该节（C8d）、含已退役表述 `docs/bugs/README.md` / `840 份` / `200+ 行 READY`（C8e，防回流） | FAIL |
 
 **宽容策略（必须，否则一上来就把 CI 锁死）**：
 
@@ -269,6 +269,7 @@ python scripts/check-docs.py --fix                 # 自动生成/刷新 docs/RE
 | V10b | `AGENTS.md` 造 166 行 | C8a FAIL |
 | V10c | `AGENTS.md` 造单行 260 字 | C8b FAIL |
 | V10d | `AGENTS.md` 链接指向真实文件 + 必读项齐全 | **必须零报错**（防 C8 恒红） |
+| V10e | `AGENTS.md` 写回已退役表述 `docs/bugs/README.md` | C8e FAIL（防旧规则回流） |
 | V7 | **合法全量**：每篇都有合法 front-matter + README 双向一致 + 无陈旧 decided + 免检改动 | **必须零报错，退出码 0** |
 
 > 与 `scripts/verify_decision_spec.py` / `verify_light_tier.py` 同一形制：**每个反例各自独立跑、各自必须 FAIL，

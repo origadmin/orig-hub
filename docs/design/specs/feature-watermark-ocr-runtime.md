@@ -1,7 +1,7 @@
 ---
 status: decided
 topic: media-library
-module: engine+plugin+installer
+module: engine+plugin
 date: 2026-12-09
 decided-by: 用户裁定（2026-12-09「OCR方案需要考虑性能,插件化」「ocr方案之前已经讨论完成了」）+ 本轮技术侦察
 decided-at: 2026-12-09

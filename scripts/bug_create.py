@@ -184,23 +184,54 @@ def validate_taxonomy(body: str) -> tuple[bool, str]:
 # BUG-1337（2026-12-10 用户裁定）：BUG 必须逐分支写检查清单。
 # 用户原话：「每个分支都应该有，但是完全没有」——旧建档只强制现象/种属，
 # 判据可以写成一句笼统的「递归不出错」，导致执行时无清单可勾、验收无分母。
+#
+# BUG-1339（2026-12-10 用户裁定）：清单必须**可勾选**，且不得假定全部通过。
+#   · 两个状态位：`确认前`（AI 自检）/ `确认后`（用户验收），建档时 `确认后` 必须未判，
+#     AI 不得自签；
+#   · 取值三态：`☐OK ☐NG`（未判）/ `☑OK` / `☑NG`；
+#   · `☑OK` 必须附证据；`☑NG` 必须在 `## 限制与 NG` 给出出口（新 BUG / 新方案 / 复测）；
+#   · 全绿异常由 `scripts/bug_checklist_audit.py` 判（判定行 ≥100 且 NG=0 ⇒ 异常）。
+# 生效编号 CHECKLIST_V2_FROM：1337/1338 按旧四列口径 grandfather，不追溯。
 CHECKLIST_RE = re.compile(r"^##\s*检查清单\s*\n(.*?)(?=^## |\Z)", re.M | re.S)
-CHECKLIST_COLS = ("分支", "做什么", "怎么检查", "通过判据")
+CHECKLIST_COLS_V1 = ("分支", "做什么", "怎么检查", "通过判据")
+CHECKLIST_COLS_V2 = ("分支", "做什么", "怎么检查", "通过判据", "确认前", "确认后", "证据")
+CHECKLIST_V2_FROM = 1339
 CHECKLIST_ROW_RE = re.compile(r"^C\d+$")
+BOX_RE = re.compile(r"([☐☑])\s*(OK|NG)", re.I)
+NG_SECTION_RE = re.compile(r"^##\s*限制与\s*NG\s*\n(.*?)(?=^## |\Z)", re.M | re.S)
+NG_EXIT_RE = re.compile(r"新\s*BUG|新方案|复测|BUG-\d+")
+EVIDENCE_EMPTY = {"", "—", "-", "无", "待", "待补", "TBD"}
 SUCCESS_BRANCH_RE = re.compile(r"成功|命中|正常|连续|连贯|匹配成功|原序", re.I)
 FAILURE_BRANCH_RE = re.compile(r"失败|异常|歧义|错误|断开|分割|不连续|空|NG|阻断|撞号", re.I)
 BOUNDARY_BRANCH_RE = re.compile(r"边界|组合|叠加|跨组|区间|上限|极值|手改|回归", re.I)
 
 
-def validate_checklist(body: str) -> tuple[bool, str]:
+def parse_boxes(cell: str) -> str | None:
+    """把勾选单元格解析成 ''（未判）/ 'OK' / 'NG'；语法非法返回 None。
+
+    合法形态：`☐OK ☐NG`（未判）、`☑OK`、`☑OK ☐NG`、`☐OK ☑NG`。
+    至少出现一个勾选框，且最多一个被勾 —— `☑OK ☑NG` 与裸 `OK` / `PASS` 都非法。
+    """
+    toks = BOX_RE.findall(cell or "")
+    if not toks:
+        return None
+    checked = [v.upper() for b, v in toks if b == "☑"]
+    if len(checked) > 1:
+        return None
+    return checked[0] if checked else ""
+
+
+def validate_checklist(body: str, number: int | None = None) -> tuple[bool, str]:
     """拒绝无逐分支检查清单的 BUG 正文；返回 (ok, reason)。
 
-    表格列固定 `| # | 分支 | 做什么 | 怎么检查 | 通过判据 | 证据 |`；
-    至少 3 行且必须覆盖成功/失败/边界三类，防止「一条笼统断言盖全部分支」。
+    `number < CHECKLIST_V2_FROM`（含 None 以外的小号）走旧四列口径；
+    否则要求 `确认前` / `确认后` / `证据` 三列 + 勾选语法 + NG 出口。
     """
     m = CHECKLIST_RE.search(body)
     if not m:
         return False, "missing '## 检查清单' section (BUG-1337)"
+    v2 = number is None or number >= CHECKLIST_V2_FROM
+    cols = CHECKLIST_COLS_V2 if v2 else CHECKLIST_COLS_V1
     head: list[str] = []
     rows: list[list[str]] = []
     for line in m.group(1).splitlines():
@@ -215,27 +246,67 @@ def validate_checklist(body: str) -> tuple[bool, str]:
             continue  # 分隔行 |---|---|
         if cells and CHECKLIST_ROW_RE.fullmatch(cells[0]):
             rows.append(cells)
-    if not head or not all(any(col in h for h in head) for col in CHECKLIST_COLS):
-        return False, ("'## 检查清单' missing columns: " + ",".join(CHECKLIST_COLS))
+    if not head or not all(any(col in h for h in head) for col in cols):
+        return False, ("'## 检查清单' missing columns: " + ",".join(cols))
     if len(rows) < 3:
         return False, f"'## 检查清单' has {len(rows)} branches (< 3)"
+
+    def cell_of(cells: list[str], col: str) -> str:
+        idx = next((j for j, h in enumerate(head) if col in h), None)
+        return cells[idx] if idx is not None and idx < len(cells) else ""
+
     for i, cells in enumerate(rows, 1):
         if cells[0] != "C%d" % i:
             return False, "'## 检查清单' row numbering broken: %r != C%d" % (cells[0], i)
-        for col in CHECKLIST_COLS[1:]:
-            idx = next((j for j, h in enumerate(head) if col in h), None)
-            if idx is None or idx >= len(cells) or not cells[idx]:
+        for col in cols[1:]:
+            if not cell_of(cells, col):
                 return False, "'## 检查清单' C%d empty cell: %s" % (i, col)
+
     text = " ".join(" ".join(c) for c in rows)
     for name, rx in (("success", SUCCESS_BRANCH_RE),
                      ("failure", FAILURE_BRANCH_RE),
                      ("boundary", BOUNDARY_BRANCH_RE)):
         if not rx.search(text):
             return False, "'## 检查清单' has no %s branch" % name
+
+    if not v2:
+        return True, ""
+
+    ng_rows: list[int] = []
+    for i, cells in enumerate(rows, 1):
+        pre = parse_boxes(cell_of(cells, "确认前"))
+        post = parse_boxes(cell_of(cells, "确认后"))
+        if pre is None:
+            return False, ("'## 检查清单' C%d 确认前 勾选非法（须 ☐OK ☐NG / ☑OK / ☑NG）" % i)
+        if post is None:
+            return False, ("'## 检查清单' C%d 确认后 勾选非法（须 ☐OK ☐NG / ☑OK / ☑NG）" % i)
+        if post:
+            return False, ("'## 检查清单' C%d 确认后 必须未判定（☐OK ☐NG）"
+                           "—— 用户验收前 AI 不得自签" % i)
+        if pre == "OK" and cell_of(cells, "证据").strip() in EVIDENCE_EMPTY:
+            return False, ("'## 检查清单' C%d 勾了 ☑OK 但证据为空"
+                           "—— 无证据的通过等于假定通过" % i)
+        if pre == "NG":
+            ng_rows.append(i)
+
+    if ng_rows:
+        sec = NG_SECTION_RE.search(body)
+        if not sec:
+            return False, ("'## 检查清单' 有 ☑NG（%s）但缺 '## 限制与 NG' 段"
+                           % ",".join("C%d" % i for i in ng_rows))
+        body_txt = sec.group(1)
+        for i in ng_rows:
+            line = next((l for l in body_txt.splitlines()
+                         if re.match(r"^-\s*C%d\b" % i, l.strip())), "")
+            if not line:
+                return False, ("'## 限制与 NG' 缺 C%d 的处置行（- C%d NG → 新 BUG/新方案/复测）"
+                               % (i, i))
+            if not NG_EXIT_RE.search(line):
+                return False, ("'## 限制与 NG' C%d 未给出口（新 BUG 编号 / 新方案 / 复测条件）" % i)
     return True, ""
 
 
-def validate_body(body: str) -> tuple[bool, str]:
+def validate_body(body: str, number: int | None = None) -> tuple[bool, str]:
     """拒绝空壳现象：无 ## 现象 / 图片占位无文字转述 / 自认关键信息未转述。
 
     返回 (ok, reason)。只校验建号正文；阶段追加 note 不走此校验。
@@ -268,7 +339,7 @@ def validate_body(body: str) -> tuple[bool, str]:
     if not ok_tax:
         return False, why_tax
     # BUG-1337：逐分支检查清单，与现象/种属同级强制（缺一即拒建档）。
-    ok_cl, why_cl = validate_checklist(body)
+    ok_cl, why_cl = validate_checklist(body, number)
     if not ok_cl:
         return False, why_cl
     return True, ""
@@ -403,6 +474,7 @@ def create(url: str, title: str, body: str, label: str | None) -> dict:
 
 
 def self_test() -> int:
+    vb = lambda b: validate_body(b, 1338)  # noqa: E731 - 存量口径夹具
     checks = 0
     failed = []
 
@@ -481,14 +553,14 @@ def self_test() -> int:
             "| C2 | 搜索失败空结果 | 输入不存在词 | 真栈输入后读列表 | 空态可见 | t2 |\n"
             "| C3 | 边界：清空回退 | 退格清空搜索框 | 真栈读列表 | 恢复全量 | t3 |\n"
             "## 根因\n待查。")
-    check("T19 拒绝无 ## 现象", validate_body("只有正文无章节")[0] is False)
+    check("T19 拒绝无 ## 现象", vb("只有正文无章节")[0] is False)
     check("T20 拒绝图片占位+自认未转述（873 原型）",
-          validate_body(shell_873)[0] is False)
-    check("T21 接受含控件/状态/编号的完整现象", validate_body(good)[0] is True)
+          vb(shell_873)[0] is False)
+    check("T21 接受含控件/状态/编号的完整现象", vb(good)[0] is True)
     legacy_validate_body = lambda b: bool(b.strip())  # noqa: E731 - 旧实现只查非空
     check("T22 反向证伪：旧校验会放过 873 空壳现象",
           legacy_validate_body(shell_873) is True
-          and validate_body(shell_873)[0] is False)
+          and vb(shell_873)[0] is False)
     # BUG-964: 范围词空壳必须建不了号；写了待补清单的放行。
     shell_964 = ("## 现象\n用户要求「缓存入库 规则加强」。\n"
                  "## 诊断\n加强项需用户拍板。")
@@ -500,18 +572,18 @@ def self_test() -> int:
                      "| C1 | 规则命中成功 | 补资料后重判 | 真栈入库 | 按标题落位 | 待补 |\n"
                      "| C2 | 规则失败空结果 | 构造无归档键 | 真栈提交 | 阻断并提示 | 待补 |\n"
                      "| C3 | 边界：区间叠加手改 | 区间+手改 | 真栈落位 | 无撞号 | 待补 |\n")
-    check("T23 拒绝范围词空壳（964 原型）", validate_body(shell_964)[0] is False)
-    check("T24 接受范围词+待补资料清单", validate_body(with_list_964)[0] is True)
+    check("T23 拒绝范围词空壳（964 原型）", vb(shell_964)[0] is False)
+    check("T24 接受范围词+待补资料清单", vb(with_list_964)[0] is True)
     check("T25 反向证伪：旧校验会放过 964 范围词空壳",
           legacy_validate_body(shell_964) is True
-          and validate_body(shell_964)[0] is False)
+          and vb(shell_964)[0] is False)
     # BUG-1088: 种属四维缺一即拒；旧校验（无种属段）必须被反向证伪。
     no_tax = good.replace("## 首报种属\n- 层：前端\n- 域：模块\n- 页面：媒体库\n- 位置：工具条搜索框\n", "")
     missing_dim = good.replace("- 位置：工具条搜索框\n", "")
-    check("T27 拒绝无种属段的首报", validate_body(no_tax)[0] is False)
-    check("T28 拒绝种属缺「位置」维度", validate_body(missing_dim)[0] is False)
+    check("T27 拒绝无种属段的首报", vb(no_tax)[0] is False)
+    check("T28 拒绝种属缺「位置」维度", vb(missing_dim)[0] is False)
     check("T29 反向证伪：旧校验会放过无种属首报",
-          legacy_validate_body(no_tax) is True and validate_body(no_tax)[0] is False)
+          legacy_validate_body(no_tax) is True and vb(no_tax)[0] is False)
     # BUG-891: a mutation error is not the verdict; the read-back entity is.
     good = {"humanId": "abc1234", "title": "BUG-891: 写后回读", "status": "OPEN",
             "labels": [{"name": "stage:验证"}],
@@ -560,23 +632,37 @@ def self_test() -> int:
         "| C3 | 边界：清空回退 | 清空搜索框 | 真栈读列表 | 恢复全量 | t3 |\n"
         "## 根因\n待查。")
     no_cl = cl_head + "## 旧段落\n无清单。\n"
-    check("T30 拒绝无检查清单的 BUG", validate_body(no_cl)[0] is False)
+    check("T30 拒绝无检查清单的 BUG", vb(no_cl)[0] is False)
     cut = "| C3 | 边界：清空回退 | 清空搜索框 | 真栈读列表 | 恢复全量 | t3 |\n"
     check("T31 拒绝少于 3 个分支的清单",
-          validate_body(cl_good.replace(cut, ""))[0] is False)
+          vb(cl_good.replace(cut, ""))[0] is False)
     check("T32 拒绝缺「怎么检查」列",
-          validate_body(cl_good.replace("怎么检查", "备注"))[0] is False)
+          vb(cl_good.replace("怎么检查", "备注"))[0] is False)
     happy_only = cl_head + (
         "## 检查清单\n| # | 分支 | 做什么 | 怎么检查 | 通过判据 | 证据 |\n"
         "|---|---|---|---|---|---|\n"
         "| C1 | 搜索命中成功 | 输入标题 | 真栈读列表 | 有结果 | t1 |\n"
         "| C2 | 连续成功 | 连续输入 | 真栈读列表 | 有结果 | t2 |\n"
         "| C3 | 匹配成功 | 输入词 | 真栈读列表 | 有结果 | t3 |\n")
-    check("T33 拒绝只列成功分支的清单", validate_body(happy_only)[0] is False)
-    check("T34 接受成功/失败/边界齐全的清单", validate_body(cl_good)[0] is True)
+    check("T33 拒绝只列成功分支的清单", vb(happy_only)[0] is False)
+    check("T34 接受成功/失败/边界齐全的清单", vb(cl_good)[0] is True)
     legacy_validate_cl = lambda b: True  # noqa: E731 - 旧实现不检查清单
     check("T35 反向证伪：旧校验会放过无清单 BUG",
-          legacy_validate_cl(no_cl) is True and validate_body(no_cl)[0] is False)
+          legacy_validate_cl(no_cl) is True and vb(no_cl)[0] is False)
+    # BUG-1339（2026-12-10）：清单可勾选 —— v2 口径必须被接受，缺列/自签必须被拒。
+    cl_v2 = cl_head + (
+        "## 检查清单\n"
+        "| # | 分支 | 做什么 | 怎么检查 | 通过判据 | 确认前 | 确认后 | 证据 |\n"
+        "|---|---|---|---|---|---|---|---|\n"
+        "| C1 | 搜索命中成功 | 输入标题 | 真栈读列表 | 返回该条 | ☑OK | ☐OK ☐NG | t1 |\n"
+        "| C2 | 搜索失败空结果 | 输入不存在词 | 真栈读列表 | 空态可见 | ☐OK ☐NG | ☐OK ☐NG | — |\n"
+        "| C3 | 边界：清空回退 | 清空搜索框 | 真栈读列表 | 恢复全量 | ☐OK ☐NG | ☐OK ☐NG | — |\n")
+    check("T36 接受 v2 双勾选清单", validate_body(cl_v2)[0] is True)
+    check("T37 拒绝缺「确认后」列的清单",
+          validate_body(cl_v2.replace("| 确认后 ", "| 备注 "))[0] is False)
+    check("T38 拒绝确认后自签（用户未验收）",
+          validate_body(cl_v2.replace("☑OK | ☐OK ☐NG | t1",
+                                      "☑OK | ☑OK | t1"))[0] is False)
     print("SELFTEST %d/%d%s" % (checks - len(failed), checks,
                                 "" if not failed else " FAILED=" + str(failed)))
     return 1 if failed else 0

@@ -39,6 +39,7 @@ superseded-by: —
 | dev/bin 更新安全 | `python scripts/bin-update.py [probe\|prepare\|apply\|cancel\|watch\|self-test]` | 处理前只读占用探测（文件写锁）/ 同意与取消两条不同路径 / 占用时拒绝替换 / 替换失败回滚 / 全程不杀进程不重启；`self-test` 10/10 | — | — |
 | 并行实例一致 | `python scripts/dev-sandbox.py [create\|list\|drop\|check\|self-test]` | worktree ↔ registry 双向一致 / 端口段不重叠 / 脏树禁止 drop / 主工作树不得注册为实例；`self-test` 9/9 | — | — |
 | 对话门禁关闭契约 | `python scripts/verify_dialog_dismiss.py` | 浮层**禁止点击框外关闭**，遮罩关闭必须 0 ERROR（`docs/standards/dialog.md`） | — | `registry` |
+| 检查清单全绿异常 | `python scripts/bug_checklist_audit.py [--gitbug URL] [--self-test]` | 判定行 ≥100 且 NG=0 ⇒ **ANOMALY** 退出 1；全未判定 / 无判定行给 WARN + 覆盖率缺口（含旧口径行数）。扫 `docs/bugs/CONFIRM.md` 与 git-bug 实体评论（BUG-1339） | — | — |
 
 ## 二、钩子分工
 
@@ -68,5 +69,6 @@ superseded-by: —
 | 单行长度 | ≤200 字 | 超限即 FAIL，要求拆行或搬细则 |
 | 相对链接 | 全部可解析到仓内真实文件 | 任一 `](path)` 目标不存在即 FAIL |
 | 必读项 | `§0` 列出的 4 份全部存在 | 任一缺失即 FAIL |
+| 退役表述 | 不得出现 `docs/bugs/README.md` / `840 份` / `200+ 行 READY`（C8e） | 出现即 FAIL，防旧规则回流 |
 
 反向证伪：`python scripts/verify_doc_first.py` 的 V10 构造「坏链接」「超行数」「超行长」三个反例，各自必须 FAIL；合法正例必须零报错。

@@ -32,9 +32,9 @@ DEFAULT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 STATUSES = {"draft", "decided", "implemented", "superseded"}
 TOPICS = {
     "media-episode", "media-library", "tg", "storage", "delivery",
-    "ux", "governance", "deployment", "download",
+    "ux", "governance", "deployment", "download", "architecture", "plugin",
 }
-MODULES = {"engine", "shell", "engine+shell", "docs"}
+MODULES = {"engine", "shell", "engine+shell", "engine+plugin", "engine+daemon", "docs"}
 RULE_FROM = "2026-09-29"
 STALE_DAYS = 14
 
@@ -356,6 +356,8 @@ def check_c4(g: Gate, root: str) -> None:
 # C1–C7 全部只校验设计文档状态与索引，没有任何一条校验「文档里写的路径是否存在」。
 AGENTS_MAX_LINES = 160
 AGENTS_MAX_LINE_CHARS = 200
+# BUG-1339：已退役表述不得回流 —— 这三条曾把入口文档拖成 423 行的死规则/死引用。
+AGENTS_BANNED = ("docs/bugs/README.md", "840 份", "200+ 行 READY")
 MD_LINK_RE = re.compile(r"\]\(([^)\s]+?)(?:\s+\"[^\"]*\")?\)")
 
 
@@ -387,6 +389,9 @@ def check_c8(g: Gate, root: str) -> None:
     for p in must_read_list(sec.group(0)):
         if not os.path.isfile(os.path.join(root, p.replace("/", os.sep))):
             g.fail("C8d", f"必读项指向不存在的文件: {p}")
+    for pat in AGENTS_BANNED:
+        if pat in text:
+            g.fail("C8e", f"AGENTS.md 含已退役表述「{pat}」（回归守卫，BUG-1339）")
 
 
 # ---------------------------------------------------------------- C5

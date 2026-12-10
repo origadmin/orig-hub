@@ -1,7 +1,7 @@
 ---
 status: decided
 topic: media-library
-module: engine+plugin+shell
+module: engine+plugin
 date: 2026-12-09
 decided-by: 用户裁定（2026-12-02 WM6 / 2026-12-09 复报后的路线裁定）
 decided-at: 2026-12-09

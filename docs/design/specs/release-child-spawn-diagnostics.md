@@ -1,7 +1,7 @@
 ---
 status: decided
 topic: architecture
-module: engine/daemon
+module: engine+daemon
 date: 2026-12-08
 decided-by: 用户（2026-12-08 报障「插件启动不了了…exit status: Some(5)」；既有 verifier-first 规则）
 decided-at: 2026-12-08

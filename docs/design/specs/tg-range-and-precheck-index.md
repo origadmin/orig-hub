@@ -2,8 +2,12 @@
 status: decided
 author: AI（BUG-1319 落地）
 date: 2026-12-09
-topic: engine
-module: engine/tg + engine/media
+topic: tg
+module: engine
+decided-by: 用户（BUG-1319 处置口径）
+decided-at: 2026-12-09
+landed-in: download-engine/crates/orig-tg；download-engine/crates/orig-media
+superseded-by: —
 ---
 
 # 规格：TG 区间读满与入库前索引取帧

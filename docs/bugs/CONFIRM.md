@@ -182,6 +182,15 @@
 
 > 用户裁定「一步到位，全部修复」。只登记事实，不替用户签收；`fixed` ≠ `closed`。提交 `8ef6562b`（LF-only）。
 
-| BUG | 对象 · 位置 | 现象 | 对策内容 | 判据 | 当前 stage |
-|---|---|---|---|---|---|
-| BUG-1338 (`42f9a7d`) | 仓库根 `AGENTS.md` + `docs/README.md §一` | 423 行/3.0 万字；必读第 5 项 `docs/bugs/README.md` 已不存在；`§3`「一缺陷一 md」与 `§3.1`「新缺陷不建 md」互斥；「840 份 md 档继续维护」实际 0 份；crate 列 4 个实际 9 个；根白名单 4 项实际 5 项；`§7` 把已空转的 `check-bugs.py` 标为必需闸门 | 重写为 0–8 九节入口契约（423→140 行 / 30,107→7,547 字，最长行 196）；细则搬迁 5 份（`docs/standards/gates.md`、`docs/rules/gitbug-ops.md`、`docs/rules/git-recovery.md`、`docs/rules/bug-evidence.md`、`docs/incidents/INC-003-gitbug-orphan-lock.md`）；`docs/README.md` 必读集 5→4；新增 `check-docs.py C8` + `verify_doc_first.py V10a–d` | `verify_doc_first.py` 13/13 PASS（C8 三个反例各自必红 + 一个正例零报错）；`check-docs.py` C8 零 FAIL、C3 已转绿；`check-pollution.sh` PASS；`check-bug-create.py --self-test` 4/4 PASS | `stage:完成`（待用户 bin/文档验收） |
+| BUG | 对象 · 位置 | 现象 | 对策内容 | 判据 | 确认前 | 确认后 | 当前 stage |
+|---|---|---|---|---|---|---|---|
+| BUG-1338 (`42f9a7d`) | 仓库根 `AGENTS.md` + `docs/README.md §一` | 423 行/3.0 万字；必读第 5 项 `docs/bugs/README.md` 已不存在；`§3`「一缺陷一 md」与 `§3.1`「新缺陷不建 md」互斥；「840 份 md 档继续维护」实际 0 份；crate 列 4 个实际 9 个；根白名单 4 项实际 5 项；`§7` 把已空转的 `check-bugs.py` 标为必需闸门 | 重写为 0–8 九节入口契约（423→140 行 / 30,107→7,547 字，最长行 196）；细则搬迁 5 份（`docs/standards/gates.md`、`docs/rules/gitbug-ops.md`、`docs/rules/git-recovery.md`、`docs/rules/bug-evidence.md`、`docs/incidents/INC-003-gitbug-orphan-lock.md`）；`docs/README.md` 必读集 5→4；新增 `check-docs.py C8` + `verify_doc_first.py V10a–d` | `verify_doc_first.py` 13/13 PASS（C8 三个反例各自必红 + 一个正例零报错）；`check-docs.py` C8 零 FAIL、C3 已转绿；`check-pollution.sh` PASS；`check-bug-create.py --self-test` 4/4 PASS | ☑OK | ☐OK ☐NG | `stage:完成`（待用户 bin/文档验收） |
+
+## 十四、2026-12-10 17:55：检查清单可勾选化（BUG-1339，缺陷治理）
+
+> 用户三条裁定：① 清单必须可勾选（确认前/确认后双态 + OK/NG 双向 + NG 出口 + 全绿异常）；② 待拍板按 A；③ 规则同步升级防 AGENTS 再被破坏。只登记事实，不替用户签收。
+
+| BUG | 对象 · 位置 | 现象 | 对策内容 | 判据 | 确认前 | 确认后 | 当前 stage |
+|---|---|---|---|---|---|---|---|
+| BUG-1339 (`1045956`) | `scripts/bug_create.py::validate_checklist` + git-bug 实体正文 + `docs/bugs/CONFIRM.md` | 清单只有四列、无判定列，能写不能勾；无「确认前/确认后」双态，AI 自检与用户验收混同；无 NG 分支要求与出口，也无全绿守卫。实测 1340 条实体中判定行 0、旧口径不可判定行 20 | 版本化校验：`number≥1339` 要求 `确认前/确认后/证据` 三列 + 三态勾选（`☐OK ☐NG`/`☑OK`/`☑NG`），`确认后` 建档必须未判、`☑OK` 必带证据、`☑NG` 必须在 `## 限制与 NG` 给出口；新增 `bug_checklist_audit.py`（≥100 判定行且 NG=0 判 ANOMALY 退出 1，并报旧口径覆盖率）；`check_bug_content` V9 走版本化 + T37–T39；`bug-registry.md §一·五` 落规格；`AGENTS.md §4/§8` 加判据（146 行） | `bug_checklist_audit --self-test` 9/9；`check_bug_content --self-test` 全 PASS（含 T38 自签必红、T39 NG 无出口必红）；`verify_doc_first` 14/14（V10e 退役表述必红）；`check-docs` fail=0 | ☑OK | ☐OK ☐NG | `stage:完成`（待用户验收） |
+| BUG-1338 待拍板 A (`42f9a7d`) | `scripts/check-docs.py` 枚举 + 4 篇 `docs/design/specs/*` front-matter | 8 条存量 C1a/C1d 红：topic `architecture`/`engine`、module `engine+plugin+shell`/`engine+plugin+installer`/`engine/daemon`/`engine/tg + engine/media` 不在枚举内；`tg-range-and-precheck-index.md` 缺 decided-by/at | 按 A 扩枚举：`TOPICS` 增 `architecture`/`plugin`，`MODULES` 增 `engine+plugin`/`engine+daemon`；4 篇归一化（plugin 两篇 → `engine+plugin`；daemon → `engine+daemon`；tg-range topic→`tg`、module→`engine`）并补 `decided-by`/`decided-at`/`landed-in` | `python scripts/check-docs.py` → **fail=0**（原 8 条全清） | ☑OK | ☐OK ☐NG | `stage:完成`（待用户验收） |

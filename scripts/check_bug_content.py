@@ -261,7 +261,7 @@ def audit(rows: list[dict], root: Path = ROOT) -> dict:
         n = number_of(b["title"])
         if b["status"] != "OPEN" or n is None or n < CHECKLIST_EFFECTIVE_FROM:
             continue
-        ok_cl, why_cl = validate_checklist(all_text(b))
+        ok_cl, why_cl = validate_checklist(all_text(b), n)
         if not ok_cl:
             add("V9_CHECKLIST_MISSING", b, why_cl)
 
@@ -773,6 +773,31 @@ def self_test() -> int:
                      if k != "V9_CHECKLIST_MISSING"}
     ck("T36 反向证伪：旧门筛选会放过无清单 BUG",
        gate_failures({**nx, "counts": legacy_counts}) == [])
+
+    # BUG-1339：清单可勾选（确认前/确认后双状态位 + OK/NG + NG 出口）。
+    cl_v2 = ("## 现象\n搜索框无反应。\n"
+             "## 检查清单\n"
+             "| # | 分支 | 做什么 | 怎么检查 | 通过判据 | 确认前 | 确认后 | 证据 |\n"
+             "|---|---|---|---|---|---|---|---|\n"
+             "| C1 | 成功：正常路径 | 点搜索 | 真栈 | 出结果 | ☑OK | ☐OK ☐NG | t1 |\n"
+             "| C2 | 失败：空查询 | 清空后点 | 真栈 | 提示必填 | ☐OK ☐NG | ☐OK ☐NG | — |\n"
+             "| C3 | 边界：超长词 | 粘贴 5k 字 | 真栈 | 截断不崩 | ☐OK ☐NG | ☐OK ☐NG | — |\n")
+    v2_ok = bug("n4", "BUG-1340: 新口径清单", "OPEN", [cl_v2])
+    v2_selfsign = bug("n5", "BUG-1341: 自签清单", "OPEN", [
+        cl_v2.replace("| C1 | 成功：正常路径 | 点搜索 | 真栈 | 出结果 | ☑OK | ☐OK ☐NG |",
+                      "| C1 | 成功：正常路径 | 点搜索 | 真栈 | 出结果 | ☑OK | ☑OK |")])
+    v2_ng_noexit = bug("n6", "BUG-1342: NG 无出口", "OPEN", [
+        cl_v2.replace("| C2 | 失败：空查询 | 清空后点 | 真栈 | 提示必填 | ☐OK ☐NG |",
+                      "| C2 | 失败：空查询 | 清空后点 | 真栈 | 提示必填 | ☑NG |")])
+    ck("T37 双勾选清单通过 V9",
+       audit([v2_ok], Path("/nonexistent"))["counts"].get(
+           "V9_CHECKLIST_MISSING", 0) == 0)
+    ck("T38 确认后自签被 V9 抓",
+       audit([v2_selfsign], Path("/nonexistent"))["counts"].get(
+           "V9_CHECKLIST_MISSING", 0) == 1)
+    ck("T39 NG 无出口被 V9 抓",
+       audit([v2_ng_noexit], Path("/nonexistent"))["counts"].get(
+           "V9_CHECKLIST_MISSING", 0) == 1)
     ck("T32 反向证伪：旧门只查 V7 会放过 964 范围词空壳",
        "V8_SCOPE_SHELL" not in
        ("V1_POINTER_OPENER", "V2_EPIC_NO_LIST", "V5_SCOPE_CONFLICT", "V7_DEAD_PHENOMENON")

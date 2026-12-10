@@ -164,6 +164,10 @@ def main() -> int:
         "V10d", {"a.md": fm() + "# A\n"}, index(row("docs/design/a.md")),
         extra={"AGENTS.md": v10_head + "见 [`ok.md`](docs/rules/ok.md)\n",
                "docs/rules/ok.md": "# ok\n"}, expect_ok=True))
+    results.append(case(
+        "V10e", {"a.md": fm() + "# A\n"}, index(row("docs/design/a.md")),
+        extra={"AGENTS.md": v10_head + "缺陷索引见 `docs/bugs/README.md`。\n"},
+        expect_code="C8e"))
 
     # V7 合法全量 ⇒ 必须零报错
     results.append(case("V7", {"a.md": fm() + "# A\n"},
