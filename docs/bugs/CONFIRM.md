@@ -257,3 +257,16 @@
 | BUG-1343 (`3dff4f4`) | ① 以界面字面（`入库` 与 `跳过入库` 并排）反推内部有两个状态源；② 未追踪字段读取者，把仅展示的 `probes.status` 当决策状态；③ 把用户「语义冲突」报告当重新设计授权，新增第三态反而引入 NG 态；④ 既有 `interaction-change-gate.md` 闸 1/闸 2 只在文档里，没有建号拒收 | 闸 1/2 扩为四闸，新增闸 4「状态三查」（字段/写入点/读取点/提交派生）；`bug_create.py::validate_state_triad` 命中状态词汇缺表即拒收。自审结论：原二态无冲突，`selected` 是唯一提交派生源（`TgFilterPanel.tsx:1152`），`probes` 仅展示（`:1556`） | ☑OK | ☐OK ☐NG |
 
 > 复测实数：`bug_create.py --self-test` 48/48（T39/T40/T41）；`check-docs.py` fail=0；`verify_doc_first.py` 14/14；`AGENTS.md` 147 行、最长 196 字。
+
+## 十九、2026-12-10 18:55：插件页 404 与重新下载真机崩溃（两张截图已转文字）
+
+> 截图路径：`C:/Users/godcong/.workbuddy-ai/clipboard-images/clipboard-2026-12-10T10-55-52-786Z-1d45d4a1.png`（插件页）、
+> `C:/Users/godcong/.workbuddy-ai/clipboard-images/clipboard-2026-12-10T10-55-52-793Z-14513593.png`（下载详情）。
+> 本轮只建档 + 取证，**未改产品代码**；另一会话的引擎未提交改动未触碰。
+
+| BUG | 截图转文字（关键） | 实测 / 代码证据 | 确认前 | 确认后 |
+|---|---|---|---|---|
+| BUG-1344 (`b147c1c`) | 侧栏「插件 → 水印文字检测」绿色选中；主区红字 `服务返回错误（404），请稍后重试` + `重试` | 真栈 `/api/config`：`watermark-detect` `running:true`、无 `ui` 字段；`GET /api/plugins/watermark-detect/ui` → **404** `plugin declares no declarative ui: watermark-detect`。插件在跑，是无 UI 却被列成页面 | ☐OK ☐NG | ☐OK ☐NG |
+| BUG-1345 (`5592fdf`) | `WinRust.exe` 行 `已完成`、`0 B`；详情 `已校验 e3b0c44298fc…`、`D:/origDown/WinRust.exe`、两枚高按钮；块区 `单块模式…`、`无源信息` | `e3b0c442…` 是空输入 SHA-256；`DownloadDetailSheet.tsx:198-212` 只凭 hash 非空判「已校验」；`redownload_one` 清零 `total/hash` 再 requeue；`Button.tsx` 默认 h-9 vs 行内 sm h-8；`verify_bug1325_redownload.cjs` 15/15 全为源码正则，零行为断言 | ☐OK ☐NG | ☐OK ☐NG |
+
+> 现有判据边界：`node tauri-shell/verify/verify_bug1325_redownload.cjs --teeth` → **15 passed / 0 failed**，但只证明源码形状，不能证明重下后文件非空、状态不抖、按钮几何一致。
