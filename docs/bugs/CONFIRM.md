@@ -270,3 +270,13 @@
 | BUG-1345 (`5592fdf`) | `WinRust.exe` 行 `已完成`、`0 B`；详情 `已校验 e3b0c44298fc…`、`D:/origDown/WinRust.exe`、两枚高按钮；块区 `单块模式…`、`无源信息` | `e3b0c442…` 是空输入 SHA-256；`DownloadDetailSheet.tsx:198-212` 只凭 hash 非空判「已校验」；`redownload_one` 清零 `total/hash` 再 requeue；`Button.tsx` 默认 h-9 vs 行内 sm h-8；`verify_bug1325_redownload.cjs` 15/15 全为源码正则，零行为断言 | ☐OK ☐NG | ☐OK ☐NG |
 
 > 现有判据边界：`node tauri-shell/verify/verify_bug1325_redownload.cjs --teeth` → **15 passed / 0 failed**，但只证明源码形状，不能证明重下后文件非空、状态不抖、按钮几何一致。
+
+## 二十、2026-12-10 19:02：检查清单 v2 四不像（BUG-1346，判据设计）
+
+> 用户裁定「两列都没勾，到底是确认了还是没确认，是 NG 还是 OK?」——v2 把「谁确认」与「判定结果」塞进同一格，且没有整单终态。已撤回 v2，新建 v3 判据；**产品代码未改**。
+
+| BUG | 错误设计 | v3 修正 | 确认前 | 确认后 |
+|---|---|---|---|---|
+| BUG-1346 (`40aee6e`) | `确认前`/`确认后` 两列都写 `☐OK ☐NG`，两格全空时既无确认信息、也无结果、也无整单结论；用户称「四不像」 | 拆为：`确认前`/`确认后` = 纯 `☐`/`☑`（谁确认）；`结果` = **单一** `OK`/`NG`/`未判`；正文 `- 清单结论:` 由逐行派生（任一 NG ⇒ NG 退回；全 OK 且全 ☑ ⇒ 已确认通过；否则待确认）。`☐OK ☐NG` 双选项并置一律拒收 | ☑OK | ☐OK ☐NG |
+
+> 复测实数：`bug_create.py --self-test` 54/54（T42–T47）；`bug_checklist_audit.py --self-test` 10/10（T10 只认结果列）；`check-docs.py` fail=0；`verify_doc_first.py` 14/14；`check_bug_content.py --self-test` 40/40。1339–1345 的 v2 正文不追溯改写，自 1346 起强制 v3。
