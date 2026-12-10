@@ -1532,9 +1532,9 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
                         {t(watermarkVerdictLabelKey(markVerdict))}
                       </span>
                     )}
-                    /* BUG-485：不可勾有两种语义，不混成一个「已下载」——
-                       本会话提交过 = 「已提交」（等后台落盘），整组已有字节 = 「已下载」。 */
-                    submitted.has(k) ? (
+                    {/* BUG-485：不可勾有两种语义，不混成一个「已下载」——
+                       本会话提交过 = 「已提交」（等后台落盘），整组已有字节 = 「已下载」。 */}
+                    {submitted.has(k) ? (
                       <span className="text-success" data-testid="tg-filter-submitted">
                         {t('tg.filterSubmittedTag')}
                       </span>
@@ -1542,7 +1542,7 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
                       /* BUG-1148 复报：状态只留在 meta 行，动作按钮固定行尾；
                          此前按钮混在 status 里，长标题时随 flex-wrap 掉到第二行。 */
                       <span className="text-success">{t('tg.downloaded')}</span>
-                    ) : null
+                    ) : null}
                     </>
                   }
                   lead={
