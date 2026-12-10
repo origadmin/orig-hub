@@ -1619,6 +1619,8 @@
   "tg.probeSkip": "跳过入库",
   "tg.probeUnknown": "未知：{reason}",
   "tg.probeFrames": "跨时间抽样 {n} 帧（仅人工目检，不代表无水印）",
+  "tg.probeFrameMissing": "该时间点未取到画面",
+  "tg.probeFrameZoom": "点击放大查看第 {pct}% 位置（灯箱内可翻页）",
   "tg.filterMoreRules": "+{n} 条规则",
   "tg.filterNewBadge": "{n} 条新命中",
   "tg.filterReadMark": "已读",

@@ -66,6 +66,9 @@ import { useStore } from '../store/useStore'
 import { Button } from './ui/button'
 import { TOOLBAR_FIELD_HEIGHT } from './ui/clearable-input'
 import { TokenSearchInput } from './ui/token-search-input'
+// BUG-1341：预检五帧必须可目检。放大走**统一**图片灯箱，不新造第二套浮层。
+import { Lightbox } from './media/Lightbox'
+import type { LightboxItem } from './media/Lightbox'
 
 /**
  * BUG-965：传给批量入库弹窗的「组描述」。一个 HitUnit 一行，含组内视频的当前序，
@@ -541,6 +544,13 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
     Record<string, { pending: boolean; result: TgMediaProbeResult | null; error: string | null }>
   >({})
   const probeSeqRef = useRef<Record<string, number>>({})
+  /**
+   * BUG-1341：预检五帧的查看态。`items` 只收**真正有画面**的帧（unknown 帧不占位，
+   * 免得灯箱翻到一张空白页）；`index` 是它在 `items` 里的序号，不是 10/30/50 的百分比。
+   */
+  const [frameViewer, setFrameViewer] = useState<{ items: LightboxItem[]; index: number } | null>(
+    null,
+  )
   /* BUG-1280 NG：入口仍按 TG ref/组恒定渲染（BUG-1263/1267 不因登记态换按钮），
    * 但点击时按登记态守门：有未入库成员则拒绝修正并提示，不进目标弹窗。 */
 
@@ -1606,25 +1616,61 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
                                   ? details
                                   : t('tg.probeUnknown', { reason: res?.reason ?? 'unknown' })}
                             </p>
+                            {/* BUG-1341（用户：「入库前预检 生成内容图片无法查看」）：
+                                实测旧版五帧各 64×48、`cursor:auto`、无 title、点了没反应 ——
+                                水印是画面上的小字，64×48 根本判不了。现在：
+                                ① 有画面的帧可点开统一灯箱看原尺寸（翻页看下一帧）；
+                                ② 取不到的帧给**帧级原因**（后端 `frames[i].reason`），不写裸 `?`；
+                                ③ 不伪造：unknown 帧不渲染 `<img>`，避免「空白图」被读成「无水印」。 */}
                             <div className="flex gap-1">
-                              {[10, 30, 50, 70, 90].map((pct, index) => {
-                                const f = res?.frames?.[index]
-                                return (
-                                  <div
-                                    key={pct}
-                                    data-testid="tg-filter-probe-frame"
-                                    data-pct={pct}
-                                    data-status={f?.status ?? 'unknown'}
-                                    className="flex h-12 w-16 shrink-0 items-center justify-center overflow-hidden rounded border border-border-subtle/60 bg-surface/40 text-[11px] text-muted"
-                                  >
-                                    {f?.status === 'ok' && f.dataUrl ? (
-                                      <img src={f.dataUrl} alt={`${pct}%`} className="h-full w-full object-cover" />
-                                    ) : (
-                                      '?'
-                                    )}
-                                  </div>
-                                )
-                              })}
+                              {(() => {
+                                const PCTS = [10, 30, 50, 70, 90]
+                                const viewable = PCTS.map((pct, index) => ({
+                                  pct,
+                                  f: res?.frames?.[index],
+                                })).filter((v) => v.f?.status === 'ok' && !!v.f.dataUrl)
+                                const viewItems: LightboxItem[] = viewable.map((v) => ({
+                                  src: String(v.f?.dataUrl),
+                                  alt: `${v.pct}%`,
+                                  itemId: v.pct,
+                                }))
+                                return PCTS.map((pct, index) => {
+                                  const f = res?.frames?.[index]
+                                  const canSee = f?.status === 'ok' && !!f.dataUrl
+                                  const why = f?.reason?.trim() || t('tg.probeFrameMissing')
+                                  const at = viewable.findIndex((v) => v.pct === pct)
+                                  return (
+                                    <button
+                                      key={pct}
+                                      type="button"
+                                      data-testid="tg-filter-probe-frame"
+                                      data-pct={pct}
+                                      data-status={f?.status ?? 'unknown'}
+                                      title={canSee ? t('tg.probeFrameZoom', { pct }) : why}
+                                      disabled={!canSee}
+                                      onClick={() => {
+                                        if (at >= 0) setFrameViewer({ items: viewItems, index: at })
+                                      }}
+                                      className={cn(
+                                        'flex h-12 w-16 shrink-0 items-center justify-center overflow-hidden rounded border border-border-subtle/60 bg-surface/40 text-[11px] text-muted',
+                                        canSee && 'cursor-zoom-in hover:ring-1 hover:ring-accent/60',
+                                      )}
+                                    >
+                                      {canSee ? (
+                                        <img
+                                          src={String(f?.dataUrl)}
+                                          alt={`${pct}%`}
+                                          className="h-full w-full object-cover"
+                                        />
+                                      ) : (
+                                        <span className="px-1 text-center leading-tight">
+                                          {t('tg.probeFrameMissing')}
+                                        </span>
+                                      )}
+                                    </button>
+                                  )
+                                })
+                              })()}
                             </div>
                             <p className="text-[12px] text-muted">{t('tg.probeFrames', { n: 5 })}</p>
                           </div>
@@ -1819,6 +1865,18 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
           </p>
         ) : null}
       </div>
+
+      {/* BUG-1341：预检帧灯箱。复用统一图片灯箱（`media/Lightbox`），
+          `isPhotoOnly` 恒 true —— 预检帧不是可摘除的集级挂图。 */}
+      {frameViewer ? (
+        <Lightbox
+          items={frameViewer.items}
+          index={frameViewer.index}
+          isPhotoOnly
+          onIndexChange={(i) => setFrameViewer((v) => (v ? { ...v, index: i } : v))}
+          onClose={() => setFrameViewer(null)}
+        />
+      ) : null}
 
       {/* BUG-1168：不再有第二弹窗。目标剧集弹窗提交后直接落位。 */}
     </div>

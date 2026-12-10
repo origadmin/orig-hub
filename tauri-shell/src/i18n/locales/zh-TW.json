@@ -2162,5 +2162,7 @@
   "media.watermark.blacklistPlaceholder": "水印文字（如站点名）",
   "media.watermark.blacklistAdd": "添加",
   "media.watermark.blacklistDelete": "移出黑名单",
-  "media.watermark.blacklistEmpty": "暂无黑名单项"
+  "media.watermark.blacklistEmpty": "暂无黑名单项",
+  "tg.probeFrameMissing": "該時間點未取到畫面",
+  "tg.probeFrameZoom": "點擊放大檢視第 {pct}% 位置（燈箱內可翻頁）"
 }

@@ -1619,6 +1619,8 @@
   "tg.probeSkip": "Skip ingest",
   "tg.probeUnknown": "Unknown: {reason}",
   "tg.probeFrames": "{n} samples across time (manual review only, not a clean verdict)",
+  "tg.probeFrameMissing": "No frame captured at this position",
+  "tg.probeFrameZoom": "Click to zoom the {pct}% frame (arrow keys to page)",
   "tg.filterMoreRules": "+{n} more rules",
   "tg.filterNewBadge": "{n} new hits",
   "tg.filterReadMark": "Read",
