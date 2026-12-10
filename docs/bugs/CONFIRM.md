@@ -177,3 +177,11 @@
 |---|---|---|---|---|---|
 | BUG-1274 (`e5a652b`) | 媒体库 · 剧集详情 · 来源行功能标记浮层 | 浮层只有「原厂 / 脏 / 清除」两枚可选预设，无输入框、无自定义标记列表、无已挂显示；三枚按钮 36px/12px、总宽 270px > 内容宽 240px 必换行。用户原话「标记自定义呢? 输入->列表->显示,现在列表只有2个,而且按钮排版大得离谱」；16:48 裁定「（复用 media_tag，不另建表）这是错误的. 完全不一样的功能需求」 | WM10 推翻 WM4「复用 media_tag」：新建独立表 `media_mark` + `media_item_mark` 与 5 个端点；浮层三段（判定三态 / 标记输入 / 标记列表 + chips），按钮 h-7(28px)/11px；与 `media_tag` 零共享。规格 `feature-watermark-function-marks.md` §4.3 | `verify_bug1274_marks_custom.cjs --teeth` 11 PASS；`--live` 真栈 14 PASS（输入→列表→勾选→落库→标签入口不可见→重开保持→28px） | `stage:分析`（fixed，待用户 bin 验收） |
 | BUG-1275 (`4a06798`) | Telegram · 收集规则活动行 | M11 删默认「监听中」后，「已停止」仍在且与「有更新」几何不一致（12px vs 11px、配色体系不同）；用户原话「「监听中」没了,已停止还在…现在连样式的割裂了,这是规则还是流程的问题?」 | 新建 `docs/standards/status-presentation.md`：同列同几何 / 默认态零视觉重量 / 异常态只换色与文字 / 状态只表达一次；`TgPanel.tsx` 两枚徽标统一 11px + py-0.5 + leading-4 + rounded-md | `verify_bug1275_status_geometry.cjs --teeth` 8 PASS；`--live` 真栈 6 PASS（fontSize 11px、高度差 ≤2px） | `stage:分析`（fixed，待用户 bin 验收） |
+
+## 十三、2026-12-10 17:20：AGENTS.md 结构失序（BUG-1338，文档治理）
+
+> 用户裁定「一步到位，全部修复」。只登记事实，不替用户签收；`fixed` ≠ `closed`。提交 `8ef6562b`（LF-only）。
+
+| BUG | 对象 · 位置 | 现象 | 对策内容 | 判据 | 当前 stage |
+|---|---|---|---|---|---|
+| BUG-1338 (`42f9a7d`) | 仓库根 `AGENTS.md` + `docs/README.md §一` | 423 行/3.0 万字；必读第 5 项 `docs/bugs/README.md` 已不存在；`§3`「一缺陷一 md」与 `§3.1`「新缺陷不建 md」互斥；「840 份 md 档继续维护」实际 0 份；crate 列 4 个实际 9 个；根白名单 4 项实际 5 项；`§7` 把已空转的 `check-bugs.py` 标为必需闸门 | 重写为 0–8 九节入口契约（423→140 行 / 30,107→7,547 字，最长行 196）；细则搬迁 5 份（`docs/standards/gates.md`、`docs/rules/gitbug-ops.md`、`docs/rules/git-recovery.md`、`docs/rules/bug-evidence.md`、`docs/incidents/INC-003-gitbug-orphan-lock.md`）；`docs/README.md` 必读集 5→4；新增 `check-docs.py C8` + `verify_doc_first.py V10a–d` | `verify_doc_first.py` 13/13 PASS（C8 三个反例各自必红 + 一个正例零报错）；`check-docs.py` C8 零 FAIL、C3 已转绿；`check-pollution.sh` PASS；`check-bug-create.py --self-test` 4/4 PASS | `stage:完成`（待用户 bin/文档验收） |
