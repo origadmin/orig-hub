@@ -201,6 +201,61 @@ BOX_RE = re.compile(r"([☐☑])\s*(OK|NG)", re.I)
 NG_SECTION_RE = re.compile(r"^##\s*限制与\s*NG\s*\n(.*?)(?=^## |\Z)", re.M | re.S)
 NG_EXIT_RE = re.compile(r"新\s*BUG|新方案|复测|BUG-\d+")
 EVIDENCE_EMPTY = {"", "—", "-", "无", "待", "待补", "TBD"}
+# BUG-1343（2026-12-10）：状态类判断必须先做「写入 / 读取 / 提交派生」三查。
+# 根因：我曾把只用于展示的 probes.status 当成决策状态，虚构「双写冲突」，
+# 再提出第三态 decision，反而制造了用户否决的 NG 态。判据不靠自觉，靠建号拒收。
+STATE_CLAIM_RE = re.compile(r"状态位|双写|唯一性|状态冲突|同一状态|selected|probes|第三态|三态")
+TRIAD_RE = re.compile(r"^##\s*状态三查\s*\n(.*?)(?=^## |\Z)", re.M | re.S)
+TRIAD_COLS = ("字段", "写入点", "读取点", "提交派生")
+LOC_RE = re.compile(r"[\w./-]+\.(?:tsx|ts|rs|py):\d+")
+
+
+def validate_state_triad(body: str, number: int | None) -> tuple[bool, str]:
+    """状态类正文缺 `## 状态三查` 即拒收（v2 起，BUG-1343）。
+
+    判据取自 `docs/rules/interaction-change-gate.md §2 闸 4`：
+    写入点与提交派生必须给 file:line；只有写入、无决策读取的字段不是决策状态。
+    """
+    if number is not None and number < CHECKLIST_V2_FROM:
+        return True, ""
+    if not STATE_CLAIM_RE.search(body):
+        return True, ""
+    sec = TRIAD_RE.search(body)
+    if not sec:
+        return False, ("状态类判断缺 '## 状态三查' 表（字段/写入点/读取点/提交派生）"
+                       "—— 不得只凭界面字面判状态冲突")
+    head, rows = [], []
+    for line in sec.group(1).splitlines():
+        s = line.strip()
+        if not s.startswith("|"):
+            continue
+        cells = [c.strip() for c in s.strip("|").split("|")]
+        if not head:
+            head = cells
+            continue
+        if cells and all((not c) or set(c) <= set("-: ") for c in cells):
+            continue
+        if cells and cells[0]:
+            rows.append(cells)
+    if not head or not all(any(c in h for h in head) for c in TRIAD_COLS):
+        return False, ("'## 状态三查' 缺列: " + ",".join(TRIAD_COLS))
+    if not rows:
+        return False, "'## 状态三查' 无字段行"
+    for i, cells in enumerate(rows, 1):
+        for col in TRIAD_COLS[1:]:
+            idx = next((j for j, h in enumerate(head) if col in h), None)
+            cell = cells[idx] if idx is not None and idx < len(cells) else ""
+            if not cell:
+                return False, f"'## 状态三查' 第 {i} 行 {col} 为空"
+        for col in ("写入点", "提交派生"):
+            idx = next((j for j, h in enumerate(head) if col in h), 0)
+            cell = cells[idx] if idx < len(cells) else ""
+            # 明确声明「无决策读取 / 不进提交集」是合法结论，但必须写明，不能留空或含糊。
+            if col == "提交派生" and re.match(r"^(无|不进提交集)", cell):
+                continue
+            if not LOC_RE.search(cell):
+                return False, (f"'## 状态三查' 第 {i} 行 {col} 缺 file:line 证据: {cell[:60]}")
+    return True, ""
 SUCCESS_BRANCH_RE = re.compile(r"成功|命中|正常|连续|连贯|匹配成功|原序", re.I)
 FAILURE_BRANCH_RE = re.compile(r"失败|异常|歧义|错误|断开|分割|不连续|空|NG|阻断|撞号", re.I)
 BOUNDARY_BRANCH_RE = re.compile(r"边界|组合|叠加|跨组|区间|上限|极值|手改|回归", re.I)
@@ -342,6 +397,9 @@ def validate_body(body: str, number: int | None = None) -> tuple[bool, str]:
     ok_cl, why_cl = validate_checklist(body, number)
     if not ok_cl:
         return False, why_cl
+    ok_tri, why_tri = validate_state_triad(body, number)
+    if not ok_tri:
+        return False, why_tri
     return True, ""
 
 
@@ -663,6 +721,19 @@ def self_test() -> int:
     check("T38 拒绝确认后自签（用户未验收）",
           validate_body(cl_v2.replace("☑OK | ☐OK ☐NG | t1",
                                       "☑OK | ☑OK | t1"))[0] is False)
+    # BUG-1343（2026-12-10）：状态类判断必须先做三查，缺表/缺 file:line 必拒。
+    state_bad = cl_v2 + "## 根因\n两个状态位双写导致冲突（selected/probes）。\n"
+    state_good = state_bad + (
+        "## 状态三查\n"
+        "| 字段 | 写入点 | 读取点 | 提交派生 |\n"
+        "|---|---|---|---|\n"
+        "| selected | TgFilterPanel.tsx:600 | TgFilterPanel.tsx:152 | TgFilterPanel.tsx:152 |\n"
+        "| probes.status | TgFilterPanel.tsx:600 | 无（仅展示，TgFilterPanel.tsx:156） | 无（不进提交集） |\n")
+    check("T39 状态类判断缺三查表必拒", validate_body(state_bad)[0] is False)
+    check("T40 三查表齐全且带 file:line 必过", validate_body(state_good)[0] is True)
+    check("T41 三查表提交派生缺 file:line 必拒",
+          validate_body(state_good.replace("| TgFilterPanel.tsx:152 | TgFilterPanel.tsx:152 |",
+                                           "| TgFilterPanel.tsx:152 | ingest() |"))[0] is False)
     print("SELFTEST %d/%d%s" % (checks - len(failed), checks,
                                 "" if not failed else " FAILED=" + str(failed)))
     return 1 if failed else 0

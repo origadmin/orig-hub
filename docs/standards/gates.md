@@ -40,6 +40,7 @@ superseded-by: —
 | 并行实例一致 | `python scripts/dev-sandbox.py [create\|list\|drop\|check\|self-test]` | worktree ↔ registry 双向一致 / 端口段不重叠 / 脏树禁止 drop / 主工作树不得注册为实例；`self-test` 9/9 | — | — |
 | 对话门禁关闭契约 | `python scripts/verify_dialog_dismiss.py` | 浮层**禁止点击框外关闭**，遮罩关闭必须 0 ERROR（`docs/standards/dialog.md`） | — | `registry` |
 | 检查清单全绿异常 | `python scripts/bug_checklist_audit.py [--gitbug URL] [--self-test]` | 判定行 ≥100 且 NG=0 ⇒ **ANOMALY** 退出 1；全未判定 / 无判定行给 WARN + 覆盖率缺口（含旧口径行数）。扫 `docs/bugs/CONFIRM.md` 与 git-bug 实体评论（BUG-1339） | — | — |
+| 状态三查 | `scripts/bug_create.py::validate_state_triad` | 状态类正文缺 `## 状态三查`（字段/写入点/读取点/提交派生）或写入点/提交派生无 `file:line` ⇒ 拒收；明确写「不进提交集」合法（BUG-1343） | — | — |
 
 ## 二、钩子分工
 
