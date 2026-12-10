@@ -280,3 +280,13 @@
 | BUG-1346 (`40aee6e`) | `确认前`/`确认后` 两列都写 `☐OK ☐NG`，两格全空时既无确认信息、也无结果、也无整单结论；用户称「四不像」 | 拆为：`确认前`/`确认后` = 纯 `☐`/`☑`（谁确认）；`结果` = **单一** `OK`/`NG`/`未判`；正文 `- 清单结论:` 由逐行派生（任一 NG ⇒ NG 退回；全 OK 且全 ☑ ⇒ 已确认通过；否则待确认）。`☐OK ☐NG` 双选项并置一律拒收 | ☑OK | ☐OK ☐NG |
 
 > 复测实数：`bug_create.py --self-test` 54/54（T42–T47）；`bug_checklist_audit.py --self-test` 10/10（T10 只认结果列）；`check-docs.py` fail=0；`verify_doc_first.py` 14/14；`check_bug_content.py --self-test` 40/40。1339–1345 的 v2 正文不追溯改写，自 1346 起强制 v3。
+
+## 二十一、2026-12-10 19:14：清单两列的正确语义（BUG-1347，v4）
+
+> 用户拒绝了我的澄清提问，要求先做逻辑推导。逐句推出：确认前/确认后是同一检查项的修复前/修复后两个时点，各自单选 OK/NG；确认前 NG 即修复项，不需额外注明；确认后就是检查结果。签字人语义、自签禁令、独立结果列、派生结论、强制 NG 段全部是自行叠加，已删除。
+
+| BUG | 对象 | 结论 | 确认前 | 确认后 |
+|---|---|---|---|---|
+| BUG-1347 (`c430cbf`) | `scripts/bug_create.py::validate_checklist_v4`、`docs/rules/bug-registry.md §一·五`、`AGENTS.md §4` | v4 清单列 = `# / 分支 / 做什么 / 怎么检查 / 确认前 / 确认后 / 证据`；两列各填单一 OK/NG；不派生结论、不设 NG 段 | ☑OK | ☐OK ☐NG |
+
+> 复测：`bug_create.py --self-test` 58/58（T48–T51）；`bug_checklist_audit.py --self-test` 11/11；`check-docs.py` fail=0；`verify_doc_first.py` 14/14。1337/1339/1346 正文不追溯改写。
