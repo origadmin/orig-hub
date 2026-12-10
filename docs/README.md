@@ -1,6 +1,6 @@
 # docs 索引（全仓文档入口）
 
-> **为什么有这个文件**：本目录有 60+ 篇设计文档 + 规则 + 850+ 条缺陷档。此前**没有可用索引**，
+> **为什么有这个文件**：本目录有 60+ 篇设计文档 + 规则 + 标准。缺陷已全部迁入 git-bug。此前**没有可用索引**，
 > 新会话只能 `ls docs/design/` 靠文件名猜哪份是当前真源、哪份已作废、哪份还在等裁定。
 >
 > **本文件是入口，不是全量清单**。查东西只走两条路线：
@@ -41,7 +41,7 @@
 
 ---
 
-## 一、新会话开工必读（5 份，按序）
+## 一、新会话开工必读（4 份，按序）
 
 | # | 文档 | 作用 |
 |---|---|---|
@@ -49,7 +49,8 @@
 | 2 | **`docs/README.md`**（本文件） | 文档地图 —— 不读它就会重判已有结论 |
 | 3 | `docs/rules/decision-spec.md` | 待拍板项的强制结构（六段 + 9 条） |
 | 4 | `docs/rules/bug-registry.md` | 缺陷登记规格 + 索引行规格 + 门禁行为 |
-| 5 | `docs/bugs/README.md` | 缺陷索引（852 条存量档；git-bug 为状态唯一事实来源） |
+
+> 缺陷索引不在仓内：git-bug 是缺陷唯一事实来源，操作手册见 `docs/rules/gitbug-ops.md`。
 
 > ✅ **本入口已接入 `AGENTS.md §0`**（2026-11-09 授权），新会话会自动加载本索引。
 
@@ -432,6 +433,7 @@
 | `docs/design/specs/boot-stage-timing.md` | governance | engine | implemented | 2026-12-02 | 是 | download-engine/crates/orig-daemon/src/main.rs；download-engine/crates/orig-media/src/store.rs |
 | `docs/design/specs/config-layering-release-artifacts.md` | storage | engine+shell | decided | 2026-12-01 | 否 | tauri-shell/src-tauri/src/lib.rs,download-engine/crates/orig-daemon/src/main.rs,download-engine/crates/orig-daemon/src/config.rs,download-engine/crates/orig-daemon/src/routes.rs |
 | `docs/design/specs/daemon-keepalive.md` | ux | shell | implemented | 2026-11-16 | 是 | tauri-shell/src-tauri/src/lib.rs（DaemonState.watchdog_pause_until、spawn_daemon_watchdog、watchdog_should_recover、stop/restart 暂停）；tauri-shell/src/api/useDaemonWatchdog.ts；i18n daemon.autoRestarted |
+| `docs/design/specs/download-path-lifecycle.md` | — | — | draft | — | 否 | 无 |
 | `docs/design/specs/download-unified-view-implementation-2026-11-25.md` | download | — | draft | 2026-11-25 | 否 | 本档（实现设计草案，含 14 项阻断，不可直接转代码） |
 | `docs/design/specs/feature-content-types.md` | media-library | engine+shell | decided | 2026-12-05 | 否 | download-engine/crates/orig-media/src/{schema.rs,media.rs,routes.rs}；download-engine/crates/orig-daemon/src/routes.rs；tauri-shell/src/api/media.ts；tauri-shell/src/components/ContentTypeSettings.tsx；tauri-shell/src/components/{SettingsPanel.tsx,MediaLibraryPanel.tsx,TgPanel.tsx}；tauri-shell/src/components/media/{EpisodeEditPanel.tsx,ItemEditDialog.tsx,SeriesDetail.tsx}；tauri-shell/verify/verify_bug1283_content_types.cjs |
 | `docs/design/specs/feature-download.md` | download | engine+shell | decided | 2026-11-09 | 否 | docs/design/specs/feature-download.md（本文档，汇编导航；所链实现见 §6 / §11） |
@@ -447,14 +449,20 @@
 | `docs/design/specs/feature-playback.md` | delivery | engine+shell | decided | 2026-11-13 | 否 | tauri-shell/src/lib/decodeHealth.ts、tauri-shell/src/lib/playbackCompat.ts、tauri-shell/src/components/PlaybackCompatStatus.tsx、tauri-shell/src/components/media/VideoPlayer.tsx、tauri-shell/src/components/MediaViewer.tsx、tauri-shell/src/components/SettingsPanel.tsx、tauri-shell/src/components/MediaLibraryPanel.tsx、tauri-shell/public/samples/compat/、i18n/locales/{zh-CN,en-US}.json |
 | `docs/design/specs/feature-plugins.md` | governance | engine+shell | draft | 2026-11-23 | 否 | 无（本次只出设计，不改产品代码） |
 | `docs/design/specs/feature-preview-frames.md` | media-library | engine+shell | implemented | 2026-11-27 | 是 | tauri-shell/src/components/media/SeriesDetail.tsx,tauri-shell/src/components/media/Lightbox.tsx,tauri-shell/src/components/media/SkipSegmentEditor.tsx,tauri-shell/src/components/SettingsPanel.tsx,tauri-shell/src/api/media.ts,download-engine/crates/orig-media/src/routes.rs,download-engine/crates/orig-media/Cargo.toml,download-engine/crates/orig-daemon/src/routes.rs |
+| `docs/design/specs/feature-primary-source-relocate.md` | media-episode | shell | decided | 2026-12-09 | 否 | 2026-12-09（BUG-1259 回归支线：主版本展开区复用 openMove 的跨剧集改归入口） |
 | `docs/design/specs/feature-proxy-panel.md` | download | shell | decided | 2026-11-13 | 否 | tauri-shell/src/components/SettingsPanel.tsx + src/types.ts + src/api/daemon.ts + download-engine/crates/orig-daemon/src/{config,routes}.rs（BUG-948 实现提交） |
 | `docs/design/specs/feature-share.md` | delivery | engine+shell | decided | 2026-11-15 | 否 | download-engine/crates/orig-daemon/src/{share,zip_stream,share_page.html,routes,state,main}.rs；tauri-shell/src/api/{daemon,share}.ts、domains/share/{SharePanel,ShareIcon,ShareConfirmDialog}.tsx、domains/share/useShare.ts、components/{SettingsPanel,ShareSettings}.tsx、shell/{MainLayout,Sidebar}.tsx、i18n/locales/{zh-CN,en-US}.json；docs/standards/ui-entries.md、docs/audit/module-surfaces.md |
 | `docs/design/specs/feature-stream-ingest.md` | delivery | engine+shell | decided | 2026-11-19 | 否 | projects/orig-hub-stream-ingest；hub 侧零改动（复用 /api/media/ohc、/ohc/meta、/ohc/segment 与 PluginPage/TemplateRenderer） |
 | `docs/design/specs/feature-tg-precheck.md` | tg | engine+shell | decided | 2026-12-08 | 否 | routes.rs / store.rs / TgFilterPanel.tsx / TgPanel.tsx / api/tg.ts |
 | `docs/design/specs/feature-tg.md` | tg | engine+shell | decided | 2026-11-13 | 否 | tauri-shell/src/domains/tg/playbackSequence.ts（序列判据纯函数真源）、tauri-shell/src/components/TgPanel.tsx（openPlayable / toViewerItems）、tauri-shell/src/types.ts（ViewerItem.delivery） |
 | `docs/design/specs/feature-transcode-budget.md` | delivery | engine | decided | 2026-11-14 | 否 | download-engine/crates/orig-media/src/routes.rs（transcode_concurrency_limit / live_concurrency_limit；播放期 spawn 停用见 feature-playback.md §6.1）；tauri-shell/src/components/media/VideoPlayer.tsx |
-| `docs/design/specs/feature-watermark-candidate-backend.md` | media-library | engine | draft | 2026-12-02 | 否 | — |
+| `docs/design/specs/feature-watermark-blacklist.md` | media-library | engine+shell | decided | 2026-12-09 | 否 | 2026-12-09（BUG-1250 黑名单标识实现；OCR 运行时仍独立未闭环） |
+| `docs/design/specs/feature-watermark-candidate-backend.md` | media-library | engine | implemented | 2026-12-02 | 是 | BUG-1230 候选表与三端点；BUG-1250 插件接入见 feature-watermark-detect-plugin.md |
+| `docs/design/specs/feature-watermark-detect-plugin.md` | media-library | engine+plugin+shell | decided | 2026-12-09 | 否 | pending |
 | `docs/design/specs/feature-watermark-function-marks.md` | media-library | shell | decided | 2026-12-03 | 否 | — |
+| `docs/design/specs/feature-watermark-ocr-runtime.md` | media-library | engine+plugin+installer | decided | 2026-12-09 | 否 | download-engine/crates/orig-watermark-detect + orig-media/src/installer.rs + scripts/install-watermark-plugin.py（代码层已落地；L4 真栈全链待 OCR 运行时可安装后执行） |
+| `docs/design/specs/format-probe-diagnostics.md` | media-library | engine | decided | 2026-12-09 | 否 | 2026-12-09（BUG-1328 诊断日志；对外契约不变） |
+| `docs/design/specs/format-probe-fail-open.md` | media-library | shell | decided | 2026-12-09 | 否 | 2026-12-09（BUG-1328 探测失败 fail-open；探测在途仍等） |
 | `docs/design/specs/locale-expansion-12.md` | ux | shell | implemented | 2026-12-03 | 是 | tauri-shell/src/i18n/index.ts；tauri-shell/src/i18n/locales/{ja-JP,ko-KR,zh-TW,de-DE,fr-FR,es-ES,ru-RU,zh-HK,th-TH,vi-VN}.json；scripts/check-i18n-keys.py；scripts/gen_locale_skeleton.py；tauri-shell/verify/verify_bug1239_locale_detection.cjs |
 | `docs/design/specs/media-library-organize-2026-11-20.md` | media-library | engine+shell | draft | 2026-11-20 | 否 | 无 |
 | `docs/design/specs/plugin-ingest-host-owned-write-2026-11-26.md` | governance | engine+shell | draft | 2026-11-26 | 否 | 无（本轮只出文档） |

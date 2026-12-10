@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""verify_doc_first.py — doc-first.md §4.3 的反向证伪（V1–V9）。
+"""verify_doc_first.py — doc-first.md §4.3 的反向证伪（V1–V10）。
 
 每个反例各自独立构造一个最小仓骨架、各自跑一次 check-docs.py、各自必须 FAIL；
 V7 是合法全量正例，必须零报错且退出码 0（防「永远 FAIL」的假门禁）。
@@ -147,6 +147,23 @@ def main() -> int:
     results.append(case("V9", {"a.md": fm() + "# A\n\n讨论里提到 M8。\n"},
                         index(row("docs/design/a.md")),
                         args=("--changed-only", "docs/design/a.md"), expect_code="C7"))
+
+    # V10 C8（AGENTS.md 体量与可达性，BUG-1338）：三个反例 + 一个正例
+    v10_head = "# AGENTS.md\n\n## 0. 开工前必读\n\n1. `AGENTS.md`\n\n"
+    results.append(case(
+        "V10a", {"a.md": fm() + "# A\n"}, index(row("docs/design/a.md")),
+        extra={"AGENTS.md": v10_head + "见 [`docs/rules/nope.md`](docs/rules/nope.md)\n"},
+        expect_code="C8c"))
+    results.append(case(
+        "V10b", {"a.md": fm() + "# A\n"}, index(row("docs/design/a.md")),
+        extra={"AGENTS.md": v10_head + "filler\n" * 160}, expect_code="C8a"))
+    results.append(case(
+        "V10c", {"a.md": fm() + "# A\n"}, index(row("docs/design/a.md")),
+        extra={"AGENTS.md": v10_head + "x" * 260 + "\n"}, expect_code="C8b"))
+    results.append(case(
+        "V10d", {"a.md": fm() + "# A\n"}, index(row("docs/design/a.md")),
+        extra={"AGENTS.md": v10_head + "见 [`ok.md`](docs/rules/ok.md)\n",
+               "docs/rules/ok.md": "# ok\n"}, expect_ok=True))
 
     # V7 合法全量 ⇒ 必须零报错
     results.append(case("V7", {"a.md": fm() + "# A\n"},

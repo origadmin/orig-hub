@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""check-docs.py — 文档可继承 / 先文档后代码门禁（doc-first.md §4 的 C1–C7）。
+"""check-docs.py — 文档可继承 / 先文档后代码门禁（doc-first.md §4 的 C1–C8）。
 
 单一真源：docs/rules/doc-first.md。本脚本不依赖 git 钩子（BUG-158 / E11）。
 用法：
@@ -350,6 +350,45 @@ def check_c4(g: Gate, root: str) -> None:
         g.fail("C4", f"必读集漂移 README={rlist[:5]} / AGENTS={alist[:5]}")
 
 
+# ---------------------------------------------------------------- C8
+# BUG-1338（2026-12-10）：AGENTS.md 是每会话必载入的入口，必须短、可达、无死链。
+# 旧版本 423 行、最长单行 396 字，且必读第 5 项指向已迁出的 docs/bugs/README.md，
+# C1–C7 全部只校验设计文档状态与索引，没有任何一条校验「文档里写的路径是否存在」。
+AGENTS_MAX_LINES = 160
+AGENTS_MAX_LINE_CHARS = 200
+MD_LINK_RE = re.compile(r"\]\(([^)\s]+?)(?:\s+\"[^\"]*\")?\)")
+
+
+def check_c8(g: Gate, root: str) -> None:
+    """AGENTS.md 的体量与可达性：行数 / 单行长度 / 相对链接 / 必读项存在性。"""
+    path = os.path.join(root, "AGENTS.md")
+    if not os.path.isfile(path):
+        g.skip("C8", "AGENTS.md 不存在")
+        return
+    text = read_text(path)
+    lines = text.splitlines()
+    if len(lines) > AGENTS_MAX_LINES:
+        g.fail("C8a", f"AGENTS.md {len(lines)} 行 > 上限 {AGENTS_MAX_LINES} 行（细则搬进 docs/）")
+    over = [(i, len(l)) for i, l in enumerate(lines, 1) if len(l) > AGENTS_MAX_LINE_CHARS]
+    for i, n in over[:5]:
+        g.fail("C8b", f"AGENTS.md:{i} 单行 {n} 字 > 上限 {AGENTS_MAX_LINE_CHARS} 字")
+    for target in MD_LINK_RE.findall(text):
+        if target.startswith(("http://", "https://", "mailto:", "#")):
+            continue
+        rel = target.split("#", 1)[0]
+        if not rel:
+            continue
+        if not os.path.exists(os.path.join(root, rel.replace("/", os.sep))):
+            g.fail("C8c", f"AGENTS.md 链接目标不存在: {target}")
+    sec = re.search(r"##\s*0\..*?开工前必读.*?(?=\n##\s|\Z)", text, re.S)
+    if sec is None:
+        g.fail("C8d", "AGENTS.md 缺「## 0. …开工前必读」节（C4 会随之 SKIP）")
+        return
+    for p in must_read_list(sec.group(0)):
+        if not os.path.isfile(os.path.join(root, p.replace("/", os.sep))):
+            g.fail("C8d", f"必读项指向不存在的文件: {p}")
+
+
 # ---------------------------------------------------------------- C5
 def check_c5(g: Gate, root: str, docs: list[dict], changed: set[str]) -> None:
     for d in docs:
@@ -622,6 +661,7 @@ def main() -> int:
     docs = check_c1(g, root, names)
     check_c3(g, root, docs)
     check_c4(g, root)
+    check_c8(g, root)
     changed = set(filter(None, (args.changed_only or "").split(",")))
     check_c5(g, root, docs, changed)
     check_c7(g, root, docs, changed)
