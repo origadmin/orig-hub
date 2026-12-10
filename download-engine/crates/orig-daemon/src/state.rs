@@ -47,14 +47,16 @@ const TG_STOP_WAIT_TIMEOUT: Duration = Duration::from_secs(5);
 /// `tg_enabled=true` 而进程列表里根本没有 orig-tg：**「已开启但未连接」这个不该
 /// 存在的状态就是这么来的**。等不到监听者就如实报错。
 ///
-/// ⚠️ 这个窗口**必须覆盖 orig-tg 的冷启动**（BUG-227）。orig-tg 的启动顺序是
-/// 「先连 MTProto（`build_client`）→ 再 bind HTTP」，所以「到开始监听」的耗时 =
-/// 网络登录耗时，**不是**本机进程启动耗时。同一二进制实测：**5.10 s / 6.96 s**
-/// （走 socks5 代理，需等 MTProto 协商完盐与 future salts），抖动全在网络侧。
-/// 原值 5 s 恰好落在实测区间内 ⇒ 已就绪的进程被 daemon 判死并 kill，
-/// 用户看到的是「TG 服务未能启动，模块已隐藏」——**不是端口冲突，是窗口太短**。
-/// 30 s 给足慢链路余量；真正的失败仍然快速失败：子进程退出即刻中止（见下方循环）。
-const TG_START_WAIT_TIMEOUT: Duration = Duration::from_secs(30);
+/// ⚠️ 这个窗口**必须覆盖 orig-tg 的冷启动**（BUG-227 / BUG-1336）。启动顺序现为
+/// 「先 bind HTTP（~9ms）→ 再连 MTProto → 再 `Store::open` 跑 schema migrations」。
+/// 由于 daemon 用「TCP 能否连上端口」判活（先 bind 后立刻可见），MTProto 已不占窗口；
+/// 但 `Store::open` 的 migrations 在大库上是**启动关键路径**：实测 59 MB / 4459 items
+/// 的库 `schema migrations done` 在 +23203 ms、`store opened` 在 +23671 ms（BUG-1336）。
+/// 30 s 只留 ~6 s 余量，库再大一点或安全软件扫描时 migrations 越窗 ⇒ daemon 把进程
+/// 判死并 kill，下一轮与残留进程抢 SQLite 写锁 ⇒ `Store::open` 真失败 exit 5，
+/// 而后 `restart` 500。120 s 覆盖 migrations + 抖动；真正的失败仍快速失败：
+/// 子进程退出即刻中止（见下方循环），不会因窗口变大而拖慢失败反馈。
+const TG_START_WAIT_TIMEOUT: Duration = Duration::from_secs(120);
 
 /// TG 托管巡检周期：daemon 是 orig-tg 的**唯一所有者**，开启却没在服务是 daemon
 /// 的失职，必须自愈而不是等用户去点开关。
@@ -931,10 +933,15 @@ impl AppState {
         //  2) 进程起了但退出 -> 退出码 + 注入路径 + stderr；
         //  3) 端口绑不上 / 超时 -> 同样带注入路径 + stderr。
         let stderr_tail = read_tg_stderr_tail();
+        // BUG-1336：诊断里的路径是给**人**读的对外出口，必须走 to_wire() 统一成 `/`。
+        // 此前用 Path::display()：data_dir 经 normalize_dir_path 归一成 `\`，而 join 的
+        // 字面量 "media/media_library.db" 是 `/`，拼出 `...orighub\media/media_library.db`
+        // 两种分隔符混用，用户据此判定「连路径这种基础信息都有问题」，误导排障。
+        // Windows 所有文件 API 都接受 `/`，to_wire 不改变注入子进程的 PathBuf 本身。
         let launch = format!(
             "launch=[ORIG_TG_DB={}, ORIG_TG_SESSION={}, ORIG_TG_PORT={}]",
-            db_path.display(),
-            session_path.display(),
+            orig_core::paths::to_wire(&db_path),
+            orig_core::paths::to_wire(&session_path),
             port
         );
         let msg = if let Some(status) = exit_status {
