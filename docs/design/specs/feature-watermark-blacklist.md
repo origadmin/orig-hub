@@ -34,6 +34,7 @@ ref: BUG-1250；docs/design/specs/feature-watermark-candidate-backend.md；docs/
 | `BL3` | 黑名单与 `media_mark`（自定义标记）、`media_tag`（媒体标签）三者正交、零共享：黑名单匹配候选**文字**，标记挂 item，标签挂 item | 本文件 §3 | 设计裁定（避免重演 WM9/WM10 的混用 NG） |
 | `BL4` | 2026-12-11 用户 NG：名单从纯黑扩为**黑/白/中间三态**（一张表 + state 列）；识别→新（未登记）必须打「新」提示，识别→旧（已登记）按该条 state 标注（黑优先）。重点是**新的处理**；标识只提示、不拦截入库，BL2/WM6 不变。**其分类徽标作为标记的部分已被 BL5 取代**；名单三态配置继续有效 | 本文件 §1–§6；`verify_watermark_three_state_list.cjs` | 「水印标识仍然NG…主要是新的处理。不是错误，不是功能不行」 |
 | `BL5` | 2026-12-11 终局裁定：用户连报「标记没有、一个都没实现，初始空名单」后明确——① OCR 识别**入库前+入库后两处都要**；② 识别出的结果是**一条标记**，配置名单不是标记；③ **只有脏水印标记(verdict=2)和正常标记(verdict=1)**，没有 new/old/黑/白/中间分类标记。标记唯一真源 = `media_item.watermark_verdict`（与 BUG-1085 同源）；名单三态退为**配置**，与标记正交。空名单/未入库也必须出标记（来自探测帧 OCR） | 本文件 §1/§2/§5/§6；`verify_watermark_verdict_mark.cjs`（supersede BL4 的分类徽标） | #38「两处都要」/ #39「标记一条，配置名单不是一条」/ #40「哪里来的新/旧标记? 只有脏水印标记…和正常标记」 |
+| `BL6` | 2026-12-11 用户 NG「识别了状态呢? 我要知道这个视频能不能入库啊，入库规则知道不知道?」+ 纠正 AI 自造门禁「黑!=不可入库，这是选择不是门禁；标记是可视化的、是识别的、不在于形式」。真需求 = **OCR 认出的水印文字必须可见 + 带名单态(new/黑/白/中间) + 可一键登记**；名单态是给人快速确认的可视化选择，不是拦截入库的门禁。probe `watermark` 加 `listStates`，前端探测结果区渲染识别文字+态+登记入口 | 本文件 §6；`verify_watermark_probe_recognized_texts.cjs` | 「识别了状态呢?」/「水印->入列表，黑名单检查」/「黑!=不可入库，这是选择不是门禁」 |
 
 ## 1. 模块定位与边界
 
@@ -106,6 +107,7 @@ CREATE TABLE IF NOT EXISTS watermark_blacklist (
 - L5 真浏览器 DOM：TG 单条与组行都出现 `tg-filter-watermark-mark`（`data-verdict=1|2`），探测帧与标记同一行；候选面板名单编辑区增/删/改态后候选注释即时反映（不新增设置分区）。
 - 2026-12-11 三态判据 `verify_watermark_three_state_list.cjs`：T1 三态列+旧库补列 / T2 视图读写与 PATCH / T3 候选 new/black/white/middle 派生 / T4 前端类型与改态 / T5 候选面板新徽标+待处理计数+三态编辑器（**仅为名单配置注释**）/ T6 已由 BL5 supersede 为 `tg-filter-watermark-mark` + verdict 常量、旧分类徽标必须不存在；反向四组必红，常态+teeth 10/10。
 - 2026-12-11 终局判据 `verify_watermark_verdict_mark.cjs`（BL5）：V1 `probe_mark_verdict()` 0/1/2 / V2 探测帧送 OCR 不依赖名单 / V3 probe 结果带 `watermark` 且单条与组同路径 / V4 TG 行从 `probes[...]?.result?.watermark?.verdict` 取标记 / V5 只有脏/正常两态复用 verdict label / V6 无 new/black/white/middle 分类徽标 / V7 by-refs 下发 verdict 真源；初始旧实现 0/7 全红，最终 teeth 13/13 全绿（反向七组必掉）。
+- 2026-12-11 判据 `verify_watermark_probe_recognized_texts.cjs`（BL6，用户「识别了状态呢?」）：OCR 认出的水印文字必须**可见 + 带名单态 + 可登记**。probe `watermark` 下发 `texts` + `listStates[{text,state,matchedText}]`（取自 `watermark_blacklist`，黑>中>白；**名单态是可视化选择，不是入库门禁、不写 verdict**）；探测结果区渲染每条文字 + 态徽标 + 「加入名单」入口（复用 `addBlacklist(text,'black')`，不写 verdict/不自动勾选入库）；空 texts 不渲染假「无水印」。旧实现 2/12（10 红），修复后 teeth 16/16。
 
 ## 7. 防止决策
 

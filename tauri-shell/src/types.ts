@@ -466,8 +466,17 @@ export interface TgProbeWatermarkMark {
   /** 与 api/media.ts 的 `WatermarkVerdict` 逐字同源（0/1/2），此处用字面量避免反向依赖 api 层。 */
   verdict: 0 | 1 | 2
   texts: string[]
+  /** 2026-12-11：每条识别文字的名单态（可视化选择，非门禁、不写 verdict）。 */
+  listStates?: TgProbeRecognizedText[]
   reason?: string | null
   ocrOk: boolean
+}
+
+/** OCR 识别出的一条水印文字 + 它在名单里的态，供人快速确认/登记。 */
+export interface TgProbeRecognizedText {
+  text: string
+  state: 'new' | 'black' | 'white' | 'middle'
+  matchedText?: string | null
 }
 
 /** BUG-1310：入库前预检结果。unknown / cancelled 都是一等状态，不等于干净或可播。 */

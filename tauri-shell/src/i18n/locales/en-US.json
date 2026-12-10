@@ -2219,5 +2219,9 @@
   "media.watermark.stateBlack": "Black (watermark)",
   "media.watermark.stateWhite": "White (not watermark)",
   "media.watermark.stateMiddle": "Middle",
-  "media.watermark.listStateLabel": "List state"
+  "media.watermark.listStateLabel": "List state",
+  "tg.probeRecognized": "Watermark text recognized by OCR",
+  "tg.probeRegister": "Add to list",
+  "tg.probeRegisterDone": "Added to list",
+  "tg.probeNoText": "No watermark text recognized in these frames"
 }

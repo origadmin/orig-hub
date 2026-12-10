@@ -76,11 +76,14 @@ function checks(s) {
     && ORIGINAL.test(verdictFn) && DIRTY.test(verdictFn)
     && !/\[[^\]]*for[^\]]*\]|loop\s*\{/.test(verdictFn)
 
-  // V2 探测帧送插件 OCR，不依赖名单
+  // V2 探测帧送插件 OCR，verdict 不依赖名单。
+  // BL6 起 probe 会读名单，但**只为可视化字段 listStates**；verdict 仍由 OCR 准入文字决定。
+  // 精确判据：verdict 出自 probe_mark_verdict(&admitted,...)，且纯函数 verdictFn 内无名单访问。
   const v2 = /st\.watermark_detector/.test(probeFn)
     && /\.detect\(req\)/.test(probeFn)
     && /data:image\/jpeg;base64,/.test(probeFn)
-    && !/watermark_blacklist|list_watermark_blacklist|blacklist_fold/.test(probeFn)
+    && /probe_mark_verdict_at\(\s*&admitted\s*,\s*true/.test(probeFn)
+    && !/watermark_blacklist|list_watermark_blacklist|blacklist_fold/.test(verdictFn)
 
   // V3 结果带 watermark 且单条/组同路径（inner 里调用一次，无 isAlbum 分支）
   const v3 = /probe_frames_watermark_mark\s*\(/.test(innerFn)
@@ -133,6 +136,18 @@ function run() {
       ['恢复分类徽标 testid', (x) => ({ ...x, tg: x.tg.replace('data-testid="tg-filter-watermark-mark"', 'data-testid="tg-filter-watermark-badge"') }), 'v6'],
       ['TG 行标记不再来自探测 verdict', (x) => ({ ...x, tg: x.tg.replace(']?.result?.watermark?.verdict', ']?.result?.watermarkX?.verdict') }), 'v4'],
       ['by-refs 回退分类态', (x) => ({ ...x, routes: x.routes.replace('"verdict": verdict', '"state": state') }), 'v7'],
+      // BL6 事故防护：verdict 一旦从名单态派生（而不是 OCR 准入文字），V2 必红。
+      // 用户裁定「黑!=不可入库，名单是可视化选择不是门禁」——这条牙齿钉死它。
+      ['verdict 改由名单态派生（黑=门禁）', (x) => {
+        const m = x.routes.replace(
+          'probe_mark_verdict_at(&admitted, true, "")',
+          'probe_mark_verdict_at(&admitted, true, "")/*TEETH-GATE*/',
+        ).replace(
+          'let mut payload = probe_mark_verdict_at(&admitted, true, "")/*TEETH-GATE*/;',
+          'let list = st.store.list_watermark_blacklist().await.ok(); let mut payload = probe_mark_verdict_at(&[], list.is_some(), "");',
+        )
+        return { ...x, routes: m }
+      }, 'v2'],
     ]
     for (const [name, mutate, key] of mutations) {
       const m = mutate(base)

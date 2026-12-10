@@ -25,7 +25,7 @@
  *     组内已有字节的成员不下发（worker 侧 BUG-308 幂等兜底），只补缺的。
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import type { TgMediaProbeResult, TgMonitorFilter, TgMonitorFilterHit } from '../types'
+import type { TgMediaProbeResult, TgMonitorFilter, TgMonitorFilterHit, TgProbeRecognizedText } from '../types'
 import type { LandingRow, PhotoTargets } from '../domains/tg/ingestLanding'
 import { enqueueCacheTask, listTgMonitorFilterMessages, probeTgHit } from '../api/tg'
 import {
@@ -38,6 +38,8 @@ import {
   WATERMARK_VERDICT_ORIGINAL,
   WATERMARK_VERDICT_UNKNOWN,
   watermarkVerdictLabelKey,
+  addBlacklist,
+  listBlacklist,
   type ContentType,
   type WatermarkVerdict,
 } from '../api/media'
@@ -690,6 +692,44 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
       .catch(() => {})
     return () => { alive = false }
   }, [visibleUnits, unitRefs])
+
+  /**
+   * 2026-12-11 用户 NG「识别了状态呢?」：探测帧 OCR 认出的水印文字 + 名单态必须可见、可登记。
+   * 名单态只作可视化选择（黑/白/中间/未登记），不写 verdict、不勾选入库、不拦截。
+   * registeredOverrides 记录本次会话刚登记的文字，登记后立即把「未登记(new)」刷新为新态。
+   */
+  const [registeredOverrides, setRegisteredOverrides] = useState<Record<string, string>>({})
+  const [registeringText, setRegisteringText] = useState<string | null>(null)
+  const registerRecognizedText = useCallback(
+    async (text: string) => {
+      setRegisteringText(text)
+      try {
+        await addBlacklist(text, 'black')
+        const list = await listBlacklist()
+        const hit = list.find((b) => b.text === text)
+        if (hit) setRegisteredOverrides((prev) => ({ ...prev, [text]: hit.state }))
+      } finally {
+        setRegisteringText(null)
+      }
+    },
+    [],
+  )
+  const recognizedTextsOf = useCallback(
+    (result: TgMediaProbeResult | null | undefined): TgProbeRecognizedText[] => {
+      const wm = result?.watermark
+      if (!wm?.texts?.length) return []
+      const states = wm.listStates ?? []
+      return wm.texts.map((text) => {
+        const found = states.find((s) => s.text === text)
+        return {
+          text,
+          state: (registeredOverrides[text] ?? found?.state ?? 'new') as TgProbeRecognizedText['state'],
+          matchedText: found?.matchedText ?? null,
+        }
+      })
+    },
+    [registeredOverrides],
+  )
 
   /** 单条视频/相册组同一入口：verdict 只来自探测 OCR 或已入库真源，空名单也有标记。 */
   const watermarkMarkVerdict = useCallback(
@@ -1695,6 +1735,65 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
                                 })
                               })()}
                             </div>
+                            {(() => {
+                              const recognized = recognizedTextsOf(res)
+                              if (recognized.length === 0) {
+                                return (
+                                  <p className="text-[12px] text-muted" data-testid="tg-probe-no-text">
+                                    {t('tg.probeNoText')}
+                                  </p>
+                                )
+                              }
+                              const stateLabel = (s: TgProbeRecognizedText['state']) =>
+                                s === 'black'
+                                  ? t('media.watermark.stateBlack')
+                                  : s === 'white'
+                                    ? t('media.watermark.stateWhite')
+                                    : s === 'middle'
+                                      ? t('media.watermark.stateMiddle')
+                                      : t('media.watermark.newBadge')
+                              const stateClass = (s: TgProbeRecognizedText['state']) =>
+                                s === 'black'
+                                  ? 'text-danger'
+                                  : s === 'white'
+                                    ? 'text-success'
+                                    : s === 'middle'
+                                      ? 'text-warning'
+                                      : 'text-muted'
+                              return (
+                                <div className="mt-2" data-testid="tg-probe-recognized-list">
+                                  <p className="text-[12px] text-muted">{t('tg.probeRecognized')}</p>
+                                  <ul className="mt-1 space-y-1">
+                                    {recognized.map((item) => (
+                                      <li
+                                        key={item.text}
+                                        className="flex flex-wrap items-center gap-2"
+                                        data-testid="tg-probe-recognized-text"
+                                        data-text={item.text}
+                                        data-state={item.state}
+                                      >
+                                        <span className="text-[12px] text-foreground">{item.text}</span>
+                                        <span className={cn('text-[12px]', stateClass(item.state))}>
+                                          {stateLabel(item.state)}
+                                        </span>
+                                        {item.state === 'new' ? (
+                                          <Button
+                                            size="sm"
+                                            variant="secondary"
+                                            className="h-7 px-2 text-[12px]"
+                                            disabled={registeringText === item.text}
+                                            data-testid="tg-probe-register-text"
+                                            onClick={() => { void registerRecognizedText(item.text) }}
+                                          >
+                                            {registeringText === item.text ? '…' : t('tg.probeRegister')}
+                                          </Button>
+                                        ) : null}
+                                      </li>
+                                    ))}
+                                  </ul>
+                                </div>
+                              )
+                            })()}
                             <p className="text-[12px] text-muted">{t('tg.probeFrames', { n: 5 })}</p>
                           </div>
                         ) : null}

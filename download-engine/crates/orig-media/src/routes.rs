@@ -8731,7 +8731,14 @@ async fn probe_frames_watermark_mark(
                     admitted.push(cluster.text.clone());
                 }
             }
-            probe_mark_verdict_at(&admitted, true, "")
+            // 2026-12-11 用户 NG：识别出的文字必须「可见 + 带名单态 + 可登记」。
+            // listStates 只是给人快速确认的可视化选择，绝不参与 verdict、不拦截入库。
+            let mut payload = probe_mark_verdict_at(&admitted, true, "");
+            let states = probe_list_states_for_texts(st, &admitted).await;
+            if let serde_json::Value::Object(ref mut m) = payload {
+                m.insert("listStates".to_string(), json!(states));
+            }
+            payload
         }
         Err(e) => {
             probe_mark_verdict_at(&[], false, &format!("watermark-detect-plugin-failed: {e}"))
@@ -8739,6 +8746,45 @@ async fn probe_frames_watermark_mark(
     };
     let _ = std::fs::remove_file(&tmp);
     result
+}
+
+/// 2026-12-11：为每条 OCR 识别出的水印文字查名单态（未登记=new / black / white / middle）。
+/// 纯查询、零副作用：只读 `watermark_blacklist`，不写 verdict、不改候选、不拦截入库。
+/// 名单态是给人快速确认的**可视化选择**，与 verdict 标记正交（BL5/BL2）。
+/// 匹配口径复用候选派生的 `blacklist_fold`（候选 ⊇ 名单项），黑 > 中间 > 白 取代表态。
+async fn probe_list_states_for_texts(
+    st: &Arc<AppState>,
+    texts: &[String],
+) -> Vec<serde_json::Value> {
+    if texts.is_empty() {
+        return Vec::new()
+    }
+    let list = match st.store.list_watermark_blacklist().await {
+        Ok(v) => v,
+        Err(_) => return Vec::new(),
+    };
+    texts
+        .iter()
+        .map(|text| {
+            let folded = blacklist_fold(text);
+            let mut state = "new".to_string();
+            let mut matched: Option<String> = None;
+            // black > middle > white：命中多条时取最强态。
+            for want in ["black", "middle", "white"] {
+                let hit = list.iter().find(|b| {
+                    let bf = blacklist_fold(&b.text);
+                    !bf.is_empty() && folded.contains(&bf)
+                        && crate::media::watermark_list_state_or_black(&b.state) == want
+                });
+                if let Some(b) = hit {
+                    state = want.to_string();
+                    matched = Some(b.text.clone());
+                    break
+                }
+            }
+            json!({ "text": text, "state": state, "matchedText": matched })
+        })
+        .collect()
 }
 
 /// verdict 标记的完整下发结构（verdict 真源 + 证据文字 + 原因）。
