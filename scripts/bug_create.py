@@ -181,17 +181,13 @@ def validate_taxonomy(body: str) -> tuple[bool, str]:
     return True, ""
 
 
-# BUG-1337（2026-12-10 用户裁定）：BUG 必须逐分支写检查清单。
-# 用户原话：「每个分支都应该有，但是完全没有」——旧建档只强制现象/种属，
-# 判据可以写成一句笼统的「递归不出错」，导致执行时无清单可勾、验收无分母。
-#
-# BUG-1339（2026-12-10 用户裁定）：清单必须**可勾选**，且不得假定全部通过。
-#   · 两个状态位：`确认前`（AI 自检）/ `确认后`（用户验收），建档时 `确认后` 必须未判，
-#     AI 不得自签；
-#   · 取值三态：`☐OK ☐NG`（未判）/ `☑OK` / `☑NG`；
-#   · `☑OK` 必须附证据；`☑NG` 必须在 `## 限制与 NG` 给出出口（新 BUG / 新方案 / 复测）；
-#   · 全绿异常由 `scripts/bug_checklist_audit.py` 判（判定行 ≥100 且 NG=0 ⇒ 异常）。
-# 生效编号 CHECKLIST_V2_FROM：1337/1338 按旧四列口径 grandfather，不追溯。
+# 检查清单口径演进（只记录事实，不把旧口径强加给新单）：
+#   v1 BUG-1337：逐分支清单；v2 BUG-1339：可勾选；v3 BUG-1346：被用户判「四不像」撤回；
+#   v4 BUG-1347（2026-12-10 19:14 用户裁定）：确认前/确认后是**同一个检查项的两个时点**，
+#     不是两个签字人、不是自检与验收。确认前 = 修复前状态，确认后 = 修复后状态，
+#     各自单选 OK/NG。确认前 NG 的行本身就是修复项，不需要另设 NG 段或出口说明；
+#     确认前 OK 的行本来正确，无需修改；确认后 OK/NG 就是检查结果，不假定全 OK。
+#   v4 不派生整单结论、不设自签禁令、不要求额外 NG 章节 —— 那些都是实现方自行叠加的机制。
 CHECKLIST_RE = re.compile(r"^##\s*检查清单\s*\n(.*?)(?=^## |\Z)", re.M | re.S)
 CHECKLIST_COLS_V1 = ("分支", "做什么", "怎么检查", "通过判据")
 CHECKLIST_COLS_V2 = ("分支", "做什么", "怎么检查", "通过判据", "确认前", "确认后", "证据")
@@ -207,6 +203,9 @@ CONFIRM_BOX_RE = re.compile(r"^[☐☑]$")
 RESULT_OK = {"OK", "☑OK", "✓OK"}
 RESULT_NG = {"NG", "☑NG", "✗NG"}
 CONCLUSION_RE = re.compile(r"^-\s*清单结论\s*[:：]\s*(待确认|NG\s*退回|已确认通过)\s*$", re.M)
+CHECKLIST_COLS_V4 = ("分支", "做什么", "怎么检查", "确认前", "确认后", "证据")
+CHECKLIST_V4_FROM = 1347
+VERDICT_RE = re.compile(r"^(OK|NG|☑OK|☑NG|✓OK|✗NG|未判)$", re.I)
 CHECKLIST_ROW_RE = re.compile(r"^C\d+$")
 BOX_RE = re.compile(r"([☐☑])\s*(OK|NG)", re.I)
 NG_SECTION_RE = re.compile(r"^##\s*限制与\s*NG\s*\n(.*?)(?=^## |\Z)", re.M | re.S)
@@ -287,6 +286,20 @@ def parse_boxes(cell: str) -> str | None:
     return checked[0] if checked else ""
 
 
+def validate_checklist_v4(rows: list[list[str]], cell_of) -> tuple[bool, str]:
+    """v4：确认前/确认后 = 同一检查项的修复前 / 修复后状态，各单选 OK/NG。
+
+    不派生整单结论、不设自签禁令、不要求 NG 出口 —— 用户裁定那些都是自行叠加的机制。
+    """
+    for i, cells in enumerate(rows, 1):
+        for col in ("确认前", "确认后"):
+            v = cell_of(cells, col).strip()
+            if not VERDICT_RE.fullmatch(v):
+                return False, ("'## 检查清单' C%d %s 必须是单一 OK / NG（或勾选形态）；"
+                               "禁止 ☐OK ☐NG 双选项并置" % (i, col))
+    return True, ""
+
+
 def validate_checklist_v3(body: str, rows: list[list[str]], cell_of,
                           ng_sec: re.Pattern, ng_exit: re.Pattern) -> tuple[bool, str]:
     """v3 清单：确认前/后是纯复选框，结果是唯一值，整单结论由行派生。
@@ -363,9 +376,11 @@ def validate_checklist(body: str, number: int | None = None) -> tuple[bool, str]
     m = CHECKLIST_RE.search(body)
     if not m:
         return False, "missing '## 检查清单' section (BUG-1337)"
-    v3 = number is None or number >= CHECKLIST_V3_FROM
-    v2 = not v3 and (number is None or number >= CHECKLIST_V2_FROM)
-    cols = CHECKLIST_COLS_V3 if v3 else (CHECKLIST_COLS_V2 if v2 else CHECKLIST_COLS_V1)
+    v4 = number is None or number >= CHECKLIST_V4_FROM
+    v3 = not v4 and number is not None and number >= CHECKLIST_V3_FROM
+    v2 = not v4 and not v3 and (number is None or number >= CHECKLIST_V2_FROM)
+    cols = (CHECKLIST_COLS_V4 if v4 else CHECKLIST_COLS_V3 if v3
+            else CHECKLIST_COLS_V2 if v2 else CHECKLIST_COLS_V1)
     head: list[str] = []
     rows: list[list[str]] = []
     for line in m.group(1).splitlines():
@@ -403,6 +418,8 @@ def validate_checklist(body: str, number: int | None = None) -> tuple[bool, str]
         if not rx.search(text):
             return False, "'## 检查清单' has no %s branch" % name
 
+    if v4:
+        return validate_checklist_v4(rows, cell_of)
     if v3:
         return validate_checklist_v3(body, rows, cell_of, NG_SECTION_RE, NG_EXIT_RE)
 
@@ -827,17 +844,32 @@ def self_test() -> int:
         "## 限制与 NG\n"
         "- C3 NG → 新 BUG BUG-1347；复测：装回旧实现必红\n"
         "- 清单结论: NG 退回\n")
-    check("T42 v3 单一结果 + 派生结论通过", validate_body(cl_v3)[0] is True)
+    check("T42 v3 单一结果 + 派生结论通过", validate_body(cl_v3, 1346)[0] is True)
     check("T43 结果写 ☐OK ☐NG 双未判必拒",
           validate_body(cl_v3.replace("| ☐ | OK |", "| ☐ | ☐OK ☐NG |", 1))[0] is False)
     check("T44 结论与逐行派生不一致必拒",
-          validate_body(cl_v3.replace("- 清单结论: NG 退回", "- 清单结论: 待确认"))[0] is False)
+          validate_body(cl_v3.replace("- 清单结论: NG 退回", "- 清单结论: 待确认"), 1346)[0] is False)
     check("T45 确认后自签必拒",
           validate_body(cl_v3.replace("| ☑ | ☐ | OK |", "| ☑ | ☑ | OK |", 1))[0] is False)
     check("T46 结果 OK 但确认前未勾必拒",
           validate_body(cl_v3.replace("| ☑ | ☐ | OK |", "| ☐ | ☐ | OK |", 1))[0] is False)
     check("T47 缺整单结论行必拒",
-          validate_body(cl_v3.replace("- 清单结论: NG 退回\n", ""))[0] is False)
+          validate_body(cl_v3.replace("- 清单结论: NG 退回\n", ""), 1346)[0] is False)
+    # BUG-1347（19:14 用户裁定）：确认前/确认后是同一项的两个时点，各自单选 OK/NG。
+    cl_v4 = cl_head + (
+        "## 检查清单\n"
+        "| # | 分支 | 做什么 | 怎么检查 | 确认前 | 确认后 | 证据 |\n"
+        "|---|---|---|---|---|---|---|\n"
+        "| C1 | 搜索命中成功 | 输入标题 | 真栈读列表 | NG | OK | t1 |\n"
+        "| C2 | 搜索失败空结果 | 输入不存在词 | 真栈读列表 | NG | NG | t2 |\n"
+        "| C3 | 边界：清空回退 | 清空搜索框 | 真栈读列表 | OK | OK | t3 |\n")
+    check("T48 v4 两时点 OK/NG 直接通过（无需结论行/NG 段）", validate_body(cl_v4)[0] is True)
+    check("T49 v4 确认前写 ☐OK ☐NG 必拒",
+          validate_body(cl_v4.replace("| NG | OK |", "| ☐OK ☐NG | OK |", 1))[0] is False)
+    check("T50 v4 确认前 OK 的行不需额外注明",
+          validate_body(cl_v4.replace("| OK | OK | t3 |", "| OK | OK | — |"))[0] is True)
+    check("T51 v4 确认前 NG 的行不要求限制与 NG 段",
+          "限制与 NG" not in cl_v4 and validate_body(cl_v4)[0] is True)
     print("SELFTEST %d/%d%s" % (checks - len(failed), checks,
                                 "" if not failed else " FAILED=" + str(failed)))
     return 1 if failed else 0

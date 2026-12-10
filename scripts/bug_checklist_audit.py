@@ -209,6 +209,14 @@ def self_test() -> int:
     c = scan_text(v3)
     checks.append(("T10 v3 只认结果列，复选框不重复计数",
                    c["rows"] == 3 and c["ok"] == 1 and c["ng"] == 1 and c["unchecked"] == 1))
+    v4 = ("| # | 分支 | 做什么 | 怎么检查 | 确认前 | 确认后 | 证据 |\n"
+          "|---|---|---|---|---|---|---|\n"
+          "| C1 | 成功 | 做 | 查 | NG | OK | t1 |\n"
+          "| C2 | 失败 | 做 | 查 | NG | NG | t2 |\n"
+          "| C3 | 边界 | 做 | 查 | OK | OK | t3 |\n")
+    c = scan_text(v4)
+    checks.append(("T11 v4 以确认后为最终结果列，确认前不重复计数",
+                   c["rows"] == 3 and c["ok"] == 2 and c["ng"] == 1))
     for name, ok in checks:
         print(("PASS " if ok else "FAIL ") + name)
     bad = [n for n, ok in checks if not ok]
