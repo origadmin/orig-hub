@@ -401,6 +401,7 @@
 | `docs/design/decisions/share-core-boundary-2026-11-16.md` | governance | engine+shell | decided | 2026-11-16 | 否 | docs/design/specs/feature-share.md §1（不做什么 / 边界硬约束） |
 | `docs/design/decisions/sprite-frame-clarity-2026-12-08.md` | media-library | engine+shell | decided | 2026-12-08 | 否 | BUG-1301；单格背景百分比映射 + 单格长边 384 + JPEG 高质量编码 + SPRITE_REV v4 |
 | `docs/design/decisions/stream-ingest-plugin-2026-11-19.md` | governance | engine+shell | decided | 2026-11-19 | 否 | projects/orig-hub-stream-ingest（独立插件项目）；hub 侧零改动（复用 `/api/media/ohc`、`/ohc/meta`、`/ohc/segment` 与声明式 `PluginPage`） |
+| `docs/design/decisions/tg-clean-source-preference-design-2026-12-11.md` | tg | engine+shell | draft | 2026-12-11 | 否 | 本档（设计与评估，不改产品代码、不新建 BUG） |
 | `docs/design/decisions/tg-core-action-and-image-basics-2026-11-24.md` | tg | shell | decided | 2026-11-24 | 否 | tauri-shell/src/components/tg/TgCardSpec.tsx（viewMedia/primaryAction）、tauri-shell/src/components/tg/TgMediaCard.tsx（onMediaActivate/primaryAction）、tauri-shell/src/components/TgPanel.tsx（入库主位/相册单层网格/服务消息弱化）、docs/rules/tg-card-standard.md §5、tauri-shell/verify/verify_tg_card_standard.cjs（+2 牙） |
 | `docs/design/decisions/tg-data-flow-and-monitor-assessment-2026-12-03.md` | tg | engine+shell | decided | 2026-12-03 | 否 | 已实施（BUG-1251 ①②③；判据 verify_bug1251_tg_data_flow.cjs） |
 | `docs/design/decisions/tg-db-capability-and-plugin-security-review-2026-11-26.md` | tg | engine+shell | draft | 2026-11-26 | 否 | 无（本轮只出文档） |
@@ -456,22 +457,22 @@
 | `docs/design/specs/feature-tg-precheck.md` | tg | engine+shell | decided | 2026-12-08 | 否 | routes.rs / store.rs / TgFilterPanel.tsx / TgPanel.tsx / api/tg.ts |
 | `docs/design/specs/feature-tg.md` | tg | engine+shell | decided | 2026-11-13 | 否 | tauri-shell/src/domains/tg/playbackSequence.ts（序列判据纯函数真源）、tauri-shell/src/components/TgPanel.tsx（openPlayable / toViewerItems）、tauri-shell/src/types.ts（ViewerItem.delivery） |
 | `docs/design/specs/feature-transcode-budget.md` | delivery | engine | decided | 2026-11-14 | 否 | download-engine/crates/orig-media/src/routes.rs（transcode_concurrency_limit / live_concurrency_limit；播放期 spawn 停用见 feature-playback.md §6.1）；tauri-shell/src/components/media/VideoPlayer.tsx |
-| `docs/design/specs/feature-watermark-blacklist.md` | media-library | engine+shell | decided | 2026-12-09 | 否 | 2026-12-09（BUG-1250 黑名单标识实现；OCR 运行时仍独立未闭环） |
+| `docs/design/specs/feature-watermark-blacklist.md` | media-library | engine+shell | decided | 2026-12-09 | 否 | 2026-12-09（BUG-1250 黑名单标识）；2026-12-11 扩为三态名单；2026-12-11 终局标记改 verdict 真源（BL5）；2026-12-11 半透明水印 OCR 能力修复（BL7）；2026-12-11 OCR 后端终局换 PP-OCRv5（BL8） |
 | `docs/design/specs/feature-watermark-candidate-backend.md` | media-library | engine | implemented | 2026-12-02 | 是 | BUG-1230 候选表与三端点；BUG-1250 插件接入见 feature-watermark-detect-plugin.md |
-| `docs/design/specs/feature-watermark-detect-plugin.md` | media-library | engine+plugin+shell | decided | 2026-12-09 | 否 | pending |
+| `docs/design/specs/feature-watermark-detect-plugin.md` | media-library | engine+plugin | decided | 2026-12-09 | 否 | pending |
 | `docs/design/specs/feature-watermark-function-marks.md` | media-library | shell | decided | 2026-12-03 | 否 | — |
-| `docs/design/specs/feature-watermark-ocr-runtime.md` | media-library | engine+plugin+installer | decided | 2026-12-09 | 否 | download-engine/crates/orig-watermark-detect + orig-media/src/installer.rs + scripts/install-watermark-plugin.py（代码层已落地；L4 真栈全链待 OCR 运行时可安装后执行） |
+| `docs/design/specs/feature-watermark-ocr-runtime.md` | media-library | engine+plugin | decided | 2026-12-09 | 否 | download-engine/crates/orig-watermark-detect + orig-media/src/installer.rs + scripts/install-watermark-plugin.py（代码层已落地；L4 真栈全链待 OCR 运行时可安装后执行） |
 | `docs/design/specs/format-probe-diagnostics.md` | media-library | engine | decided | 2026-12-09 | 否 | 2026-12-09（BUG-1328 诊断日志；对外契约不变） |
 | `docs/design/specs/format-probe-fail-open.md` | media-library | shell | decided | 2026-12-09 | 否 | 2026-12-09（BUG-1328 探测失败 fail-open；探测在途仍等） |
 | `docs/design/specs/locale-expansion-12.md` | ux | shell | implemented | 2026-12-03 | 是 | tauri-shell/src/i18n/index.ts；tauri-shell/src/i18n/locales/{ja-JP,ko-KR,zh-TW,de-DE,fr-FR,es-ES,ru-RU,zh-HK,th-TH,vi-VN}.json；scripts/check-i18n-keys.py；scripts/gen_locale_skeleton.py；tauri-shell/verify/verify_bug1239_locale_detection.cjs |
 | `docs/design/specs/media-library-organize-2026-11-20.md` | media-library | engine+shell | draft | 2026-11-20 | 否 | 无 |
 | `docs/design/specs/plugin-ingest-host-owned-write-2026-11-26.md` | governance | engine+shell | draft | 2026-11-26 | 否 | 无（本轮只出文档） |
 | `docs/design/specs/plugin-packaging.md` | governance | docs | decided | 2026-11-20 | 否 | 待实现（本文为代码前置规格；落地动作见 §9 T 表） |
-| `docs/design/specs/release-child-spawn-diagnostics.md` | architecture | engine/daemon | decided | 2026-12-08 | 否 | download-engine/crates/orig-daemon/src/state.rs；tauri-shell/verify/verify_bug1311_release_child_spawn.cjs |
+| `docs/design/specs/release-child-spawn-diagnostics.md` | architecture | engine+daemon | decided | 2026-12-08 | 否 | download-engine/crates/orig-daemon/src/state.rs；tauri-shell/verify/verify_bug1311_release_child_spawn.cjs |
 | `docs/design/specs/series-detail-layout-standard.md` | media-episode | engine+shell | draft | — | 否 | 无 |
 | `docs/design/specs/shell-statusbar.md` | ux | shell | implemented | 2026-11-09 | 是 | tauri-shell/src/shell/MainLayout.tsx（footer data-testid=statusbar） |
 | `docs/design/specs/tg-panel-layout-regression-2026-11-30.md` | ux | shell | decided | 2026-11-30 | 否 | tauri-shell/src/components/TgPanel.tsx, tauri-shell/src/components/tg/TgMediaCard.tsx, tauri-shell/src/components/tg/TgHitUnit.tsx, tauri-shell/src/components/TgFilterPanel.tsx, tauri-shell/src/components/ui/input.tsx, tauri-shell/verify/verify_bug1211_tg_layout.cjs |
-| `docs/design/specs/tg-range-and-precheck-index.md` | engine | engine/tg + engine/media | decided | 2026-12-09 | 否 | 无 |
+| `docs/design/specs/tg-range-and-precheck-index.md` | tg | engine | decided | 2026-12-09 | 否 | download-engine/crates/orig-tg；download-engine/crates/orig-media |
 | `docs/design/specs/ui-regression-fixes-2026-11-30.md` | ux | shell | decided | 2026-11-30 | 否 | tauri-shell/src/domains/download/AddDownloadDialog.tsx,tauri-shell/src/components/TgPanel.tsx,tauri-shell/src/components/TgFilterPanel.tsx,tauri-shell/src/domains/tg/ingestTitle.ts,tauri-shell/verify/accept_ingest_title_guess.cjs,tauri-shell/verify/verify_add_download_dialog_scroll.cjs,tauri-shell/verify/verify_bug668_filter_row_space.cjs |
 
 <!-- INDEX:END -->
