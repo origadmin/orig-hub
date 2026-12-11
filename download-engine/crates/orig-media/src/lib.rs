@@ -41,6 +41,8 @@ pub mod store;
 pub mod transcode;
 pub mod transfer;
 pub mod unavailable;
+/// BL9：水印插件 HTTP provider（daemon + orig-tg 共用同一真源）。
+pub mod watermark_plugin;
 
 use thiserror::Error;
 

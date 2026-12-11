@@ -26,6 +26,8 @@ axum = "0.7"
 tower-http = { version = "0.6", features = ["cors"] }
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp", "gif"] }
 base64 = "0.22"
+# BL9：水印插件注册表（plugins.toml）由 daemon + orig-tg 共用同一 provider。
+toml = "0.8"
 
 [dev-dependencies]
 tokio.workspace = true

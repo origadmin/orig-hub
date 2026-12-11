@@ -416,3 +416,24 @@ rec 输入高固定 48px，384 格字高只有 ~12px。故：
 真 ffmpeg q4 768 雪碧图直连真实插件 `/watermark/detect`，4/4 帧稳定给出 `黄豆魔改短剧`；
 4332 真实雪碧图给出 `野果短剧` 90.2 分。规格 `feature-watermark-blacklist.md` §9 + BL8、
 `feature-preview-frames.md` 默认值、`feature-watermark-ocr-runtime.md` OR8/OR9 已收口。
+
+## 三十一、2026-12-11：入库前探测缺插件 provider（BL9）
+
+用户第三次复报同一句文案并附更清晰截图：顶部 `黄豆魔改短剧` / `hddj42.com`，中部
+`黄豆短剧` / `hddi48.com`，底部 `观看完整视频` / `TG搜：@MXvip5`。
+
+先排除引擎：把用户那一帧直连**部署后的**插件，`--ocr-file` 七行全中，中文与域名都读对。
+再打真端点 `POST /api/tg/monitor/probe`（chatId=-1002557878594, messageId=81366）：
+`watermark:{ocrOk:false,reason:"watermark-ocr-engine-unavailable",texts:[],verdict:0}`。
+
+裁定：**不是 OCR 能力问题，是宿主装配缺口**。provider 此前只注入 orig-daemon 的
+AppState；`/api/tg/monitor/probe` 注册在 orig-tg 进程，那里 `watermark_detector=None`，
+探测在入口就返回不可用，所以界面永远显示「OCR 未读出文字」。
+
+落地：HTTP provider 提到 `orig-media::watermark_plugin::HttpPluginWatermarkDetector`，
+daemon 与 orig-tg 共用同一实现；`data_root_from_db_path()` 从 `<root>/tg/store.db`
+归一到 `<root>`，注册表仍只读 `<data_root>/plugins/plugins.toml`，选插件仍只看
+`provides`，不按插件名分支。回环基址校验与超时口径沿用 daemon 原实现。
+
+判据：`verify_probe_detector_wiring.cjs` D1–D7 常态 7/7、`--teeth` 15/15（8 组反向必红）。
+规格 `feature-watermark-blacklist.md` BL9 + §10 已收口。

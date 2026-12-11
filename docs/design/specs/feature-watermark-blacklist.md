@@ -138,6 +138,8 @@ CREATE TABLE IF NOT EXISTS watermark_blacklist (
 
 判据：`verify_watermark_brightpass_preprocess.cjs` 常态 13/13 + 9 组反向证伪，`--teeth` 合计 22/22。L4 真栈用用户实际帧经真实发布插件 `/watermark/detect` 复验：frame0 从 29 条（含大量纯符号碎片）降到 8 条候选，保留 `观肴完堕砚颊`（观看完整视频）与 `侧xv童p5`（@MXvip5）。
 
+| `BL9` | 2026-12-11 用户复报同一句「OCR 未读出文字」并附更清晰截图（`黄豆魔改短剧`/`hddj42.com`/`黄豆短剧`/`hddi48.com`）。直连部署插件 `--ocr-file` 读全水印 ⇒ 引擎与模型没问题；真 `POST /api/tg/monitor/probe` 却回 `watermark-ocr-engine-unavailable`。根因：provider 只注入 orig-daemon，orig-tg 的 AppState 里是 None，入库前探测永远拿不到插件。把 HTTP provider 提进 orig-media，daemon 与 tg 共用唯一实现，选插件仍只看 provides | 本文件 §10；`verify_probe_detector_wiring.cjs` | 「@image 还是OCR 未读出文字（不代表无水印，请看上方抽样帧）」 |
+
 ## 9. OCR 后端选型（BL8 终局，2026-12-11：PP-OCRv5）
 
 §8「调参数就能读」与 BL8 中途的「系统 OCR 够用」都被真实帧证伪。用户裁定：
@@ -181,3 +183,28 @@ Cargo 去 `Media_Ocr` feature）。
 不放大 / bbox 不还原 / 去降级守卫 / 格退回 384）。
 真栈证据：ffmpeg q4 生成的 768 雪碧图 4 帧经真实插件 `/watermark/detect`
 稳定给出 `黄豆魔改短剧` ×4。
+
+## 10. 入库前探测也必须有水印 provider（BL9，2026-12-11）
+
+用户第三次报同一句文案，截图水印比以往都清晰：顶部 `黄豆魔改短剧` / `hddj42.com`、
+中部 `黄豆短剧` / `hddi48.com`、底部 `观看完整视频` / `TG搜：@MXvip5`。
+先把用户那一帧直连**部署后的**插件：`--ocr-file` 七行全中，引擎与模型都正常。
+再打真探测端点：`POST /api/tg/monitor/probe` 回
+`watermark:{ocrOk:false,reason:"watermark-ocr-engine-unavailable",texts:[],verdict:0}`。
+
+根因是**宿主装配缺口，不是 OCR**：`watermark_detector` 只在 orig-daemon 的
+AppState 里注入；`/api/tg/monitor/probe` 注册在 orig-tg 进程，它的 AppState
+`watermark_detector=None`，探测在入口就返回不可用，界面只能显示「OCR 未读出文字」。
+
+落地：把守护进程里的 HTTP provider 原样提到 `orig-media::watermark_plugin`，
+`HttpPluginWatermarkDetector::new(data_root)` 由 daemon 与 orig-tg 共同构造；
+`data_root_from_db_path()` 把 `<root>/tg/store.db` 归一到 `<root>`，
+显式 `ORIG_TG_DATA` 由调用方优先。注册表真源仍是 `<data_root>/plugins/plugins.toml`，
+选插件仍只看 `provides` 含 `watermark-detect`，不按插件名分支；
+provides / 超时 / 回环校验与 daemon 原实现逐条一致。
+
+判据：`verify_probe_detector_wiring.cjs` D1–D7 常态 7/7、`--teeth` 15/15
+（8 组反向：去注入 / 注入非 provider / 不导出模块 / 按插件名选 /
+daemon 回私有实现 / 缺 provider 静默 / 换注册表路径 / 放开非回环）。
+真栈复验以 `POST /api/tg/monitor/probe` 的 `watermark.ocrOk=true` 且 texts 含
+`黄豆魔改短剧` / `hddj42.com` 为准，不以「provider 字段非 None」冒充。

@@ -31,6 +31,7 @@
 //!   cache-first 端点）。
 //! - `ORIG_TG_ONLINE=1`：兼容保留，现在与默认行为一致。
 
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use orig_media::config::Config;
@@ -40,6 +41,8 @@ use orig_tg::routes;
 use orig_tg::routes::configure_delivery_loopback_only;
 use orig_media::state::{AppState, Availability};
 use orig_media::unavailable::UnavailableClient;
+// BL9：入库前探测与入库后检测必须走同一个水印插件 provider。
+use orig_media::watermark_plugin::{data_root_from_db_path, HttpPluginWatermarkDetector};
 
 /// 端口占用（最常见启动失败）的退出码：显式退出而非 panic，便于脚本/运维判断。
 const EXIT_BIND_FAILED: i32 = 3;
@@ -217,7 +220,19 @@ async fn main() {
     };
     stage("store opened");
 
-    let state = Arc::new(AppState::new(client, config.clone(), availability.clone(), mock, store));
+    // BL9：探测帧 OCR 必须能拿到插件。此前只有 daemon 注入 provider，orig-tg 的
+    // AppState 里是 None，`/api/tg/monitor/probe` 一律回
+    // `watermark-ocr-engine-unavailable` ⇒ 界面显示「OCR 未读出文字」。
+    // 显式 ORIG_TG_DATA 优先；否则从 db_path（<root>/tg/store.db）推出同一数据根。
+    let data_root = std::env::var("ORIG_TG_DATA")
+        .ok()
+        .filter(|v| !v.trim().is_empty())
+        .map(|v| PathBuf::from(v.trim()))
+        .unwrap_or_else(|| data_root_from_db_path(&config.db_path));
+    let state = Arc::new(
+        AppState::new(client, config.clone(), availability.clone(), mock, store)
+            .with_watermark_detector(Arc::new(HttpPluginWatermarkDetector::new(data_root))),
+    );
 
     // BUG-772：启动期清理上一进程残留的下载锁（`cache-*.lock`）。单实例 ⇒ 此刻
     // 不可能存在合法持有者；残留锁会拦死断点续传 24h（「中断下载无法恢复」）。
