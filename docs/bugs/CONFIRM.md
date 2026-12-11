@@ -523,3 +523,35 @@ BUG-1349 A1=OK A2=OK A3=OK A4=OK
 BUG-1350 B1=OK B2=OK B3=OK
 ```
 任一项不接受就写成 `B2=NG: 脏版被删了`，不用解释其它列。
+
+## 三十四、2026-12-12：水印三色语义 + 水印文字内容标识 + 入库接受确认（BUG-1351，待原子验收）
+
+用户截图（红字「第三方脏水印」）裁定原话：「水印颜色代表黑/白/未确认. 水印本身标识内容,确认是什么水印. 用户入库需要确认是否能接受该水印」。
+
+**现象与根因**：旧实现颜色是「红=脏 / 绿=正常 / 未标=隐藏」，不是黑/白/未确认三态；未标态隐藏会被误读成「没有水印」；徽标只有抽象标签「第三方脏水印」，OCR 文字只在展开区看得到；入库直接 `enqueueCacheTask`，对带水印标识的条目不弹任何接受确认。
+
+**处置**：
+- `watermarkColorOf()` 三态映射 verdict 2→black、1→white、0→unconfirmed；徽标加 `data-color`，未确认态不再隐藏（`media.watermark.verdict` 唯一真源不变）。
+- 折叠行加 `data-watermark-text`，直接显示 OCR 水印原文作为「是什么水印」标识，与展开区同源。
+- 主入口 `submitIngest()` 与副入口 `FilterCacheDialog` 各加会话确认闸门：带水印标识才弹，取消整批不入队、确认才入库；闸门是会话态，不写 verdict、不改名单、不新增 DB 列（黑 != 不可入库保留）。
+- 规格 `feature-watermark-blacklist.md` §12 / BL11；判据 `verify_watermark_color_ingest_confirm.cjs`；i18n 中英双语。
+
+**验收证据**：判据静态 11/11、teeth 22/22；真栈 `--live` 13 PASS / 0 FAIL / 3 SKIP；`tsc --noEmit` 干净；`cargo test -p orig-media --lib` 560/560；回归 BL10 17/17+33/33、BUG-1350 6/6+21/21、BUG-1341 13 PASS/1 SKIP。
+
+**限制（如实，非实现缺陷）**：真栈 V5b/V5c/V5d 三项 SKIP —— 本机 dev 栈探测帧全 `unknown`（真 API 回 `frames[i].status=unknown`、`reason=no container header (moov)`、`ocrOk=false`、`texts=[]`），属 BUG-1340 后端探测限制，拿不到带 OCR 文字的水印夹具。正向显示/闸门由静态 + teeth 覆盖（改坏即红），一旦有 `ocrOk=true` 且 `texts` 非空的探测样本，真栈正向断言自动启用。V5e 负向断言已在真栈通过：无水印标识项不误弹确认。
+
+**前提，不再请求确认**：颜色三态语义、水印文字作为内容标识、入库前接受确认三条已由你拍板；本单只确认下面三个用户可见结果。
+
+**请填的确认表（只填最后一列）**：
+
+| 填写位 | 你核对的用户可见结果 | AI 侧判据（不用你填） | 请填 |
+|---|---|---|---|
+| A1 | 命中行水印徽标按黑/白/未确认三色显示；未判定（未标）的也显示「未确认」，不再消失、不再被当成没有水印 | `verify_watermark_color_ingest_confirm.cjs` V1 + `--live` V5a | `OK` 或 `NG: ...` |
+| A2 | 有 OCR 水印文字的条目，折叠行上就能看到具体水印原文（如 `hddj41.com`），不必展开才看到 | `verify_watermark_color_ingest_confirm.cjs` V2（静态+teeth；本机真栈 SKIP，见限制） | `OK` 或 `NG: ...` |
+| A3 | 选中带水印标识的条目入库时先弹「是否接受该水印」；点取消整批不入队，点接受才入库；无水印标识的条目不弹 | `verify_watermark_color_ingest_confirm.cjs` V3/V6（静态+teeth）+ `--live` V5e 负向 | `OK` 或 `NG: ...` |
+
+**复制模板**：
+```text
+BUG-1351 A1=OK A2=OK A3=OK
+```
+任一项不接受就写成 `A2=NG: 折叠行还是看不到水印文字`，不用解释其它列。
