@@ -82,3 +82,23 @@ BUG-1259 曾在 git-bug 评论里声称已落 `episode-source-reingest`，但当
 - L3 反向：删主版本入口 / 改成本地假写 / 解掉展开门控 / 新增 i18n key，对应判据必须 FAIL + exit 1。
 - L5 真浏览器 DOM：展开主版本卡后改归按钮可见且可点；点击后目标弹窗出现；折叠态零该按钮。
 - 判据脚本：`tauri-shell/verify/verify_bug1259_primary_source_relocate.cjs`，登记 `MANIFEST.md`。
+
+## 8. 单源移动的作用域明示（BUG-1358，2026-12-12）
+
+**用户报障**：「单个视频移动集,会变成集全部视频迁移」。
+
+**已核实事实**：写路径本身只处理一个 item——主版本入口 `openMove([cur.itemId])`、备用源入口 `openMove([s.itemId])` 都只传一个 id，后端 `move_item_in_tx()` 一次只改这一个 item 的挂位。用户看到的「整集迁移」来自两项**连带后果**：移走主条目时 `vacate_primary_after_move()` 让原集主位由备用源继任；无备用而删幽灵集行时 `remove_episode_if_orphan()` 把该集挂图随迁到目标集（BUG-956 既有裁定，防内容不可达）。旧的移动确认弹窗只显示「共 N 个来源」一个计数，既不列出移动的是哪条，也不说明这两项后果，用户无法把所见与所点对齐。
+
+**契约**：
+1. 两个单源入口保持不变，仍各只传一个 itemId；批量入口仍按 `pickedEp` 映射每集**主源**，不把备用源算进来。
+2. 移动确认弹窗新增可核对来源清单（`series-move-source-list` / `series-move-source-item`），标签从 `detail.episodes` 主条目与其 `sources` 现查；查不到只显示裸 id，不猜标题。
+3. 新增作用域徽标 `series-move-scope`：单源＝「只移动这 1 个视频；本集其他备用来源不会被移走」；批量＝「移动 N 集的主视频；各集备用来源不会被移走」。
+4. 仅当「单源且被移的是当前聚焦集主条目」时，按事实显示两项后果提示：`series-move-succession-hint`（有备用源才显示）与 `series-move-image-hint`（有挂图才显示）。无备用/无挂图时不出现对应提示，不用空话占位。
+5. **不改后端语义**：`move_item_to_slot` 的事务、备用继任与挂图随迁全部保留；不删备用源、不改标题/内容类型/字节，不新增写路径或状态字段。
+6. 本节 supersede §2「不新增 i18n key」：新增 5 个键（`moveSlotScopeSingle/Batch/SourceLine/SuccessionHint/ImageHint`），中英双语同时落。
+
+**判据**：`tauri-shell/verify/verify_bug1358_single_source_move_scope.cjs` 静态 S1–S6 + 牙齿 5 组（删清单 / 删 scope / 删继任提示 / 删挂图提示 / 单源入口换成整集 itemIds）必红且 exit 1；常态 6/6、teeth 11/11。
+
+| 节点 | 结论 | 落点 | 触发原话 |
+|---|---|---|---|
+| PR5 | 单源入口写路径不变；缺口在确认面——弹窗必须逐条列出将移动来源，并把主源移动的备用继任/挂图随迁明示在确认之前。不推翻 BUG-956 的挂图随迁裁定 | 本文 §8 | 2026-12-12「单个视频移动集,会变成集全部视频迁移」|

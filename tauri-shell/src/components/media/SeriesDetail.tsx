@@ -1667,6 +1667,9 @@ export function SeriesDetail(props: {
    */
   const [moveOpen, setMoveOpen] = useState(false)
   const [moveItemIds, setMoveItemIds] = useState<number[]>([])
+  /* BUG-1358：弹窗必须区分「只移这一条」与「批量移多条主源」。
+   * 作用域由入口传来的 itemId 数量派生，不新增第二个写入出口。 */
+  const [moveScope, setMoveScope] = useState<'single' | 'batch'>('single')
   const [moveTargetSeriesId, setMoveTargetSeriesId] = useState<number | ''>('')
   const [moveTargetSeason, setMoveTargetSeason] = useState(1)
   const [moveTargetEpisodeNo, setMoveTargetEpisodeNo] = useState(1)
@@ -1757,6 +1760,22 @@ export function SeriesDetail(props: {
     moveSelectOptions.find((o) => o.value === String(moveTargetSeriesId))?.label ??
     String(moveTargetSeriesId)
 
+  /**
+   * BUG-1358：把「共 N 个来源」换成逐条可核对的清单。
+   * 标签只从详情现查（主条目 + 同集备用源），不另立来源真源；
+   * 查不到的 id 只显示裸 id，绝不猜标题。
+   */
+  const moveSourceLabels = useMemo(() => {
+    const labels = new Map<number, string>()
+    for (const ep of detail.episodes) {
+      labels.set(ep.itemId, `${episodeSlotLabel(ep)} · ${ep.title || `#${ep.itemId}`}`)
+      for (const s of ep.sources ?? []) {
+        labels.set(s.itemId, `${episodeSlotLabel(ep)} · ${s.title || `#${s.itemId}`}`)
+      }
+    }
+    return moveItemIds.map((id) => ({ id, label: labels.get(id) ?? `#${id}` }))
+  }, [detail.episodes, moveItemIds])
+
   const openMove = async (itemIds: number[]) => {
     if (itemIds.length === 0) return
     /*
@@ -1794,6 +1813,7 @@ export function SeriesDetail(props: {
     }
     if (movable.length === 0) return
     setMoveItemIds(movable)
+    setMoveScope(movable.length === 1 ? 'single' : 'batch')
     setMoveTargetSeriesId(detail.id)
     setMoveTargetSeason(cur?.season ?? 1)
     setMoveTargetEpisodeNo(1)
@@ -6483,6 +6503,50 @@ export function SeriesDetail(props: {
               <p className="mt-1 text-[12px] text-muted" data-testid="series-move-preview-rule">
                 {t('media.series.moveSlotPreviewNoShift')}
               </p>
+              {/* BUG-1358：旧的「共 N 个来源」只给计数，用户点一个视频却看到整集变化，
+                  无法核对移动的到底是哪条、备用继任与挂图随迁是不是「整集迁移」。
+                  这里逐条列出可核对来源，并把主源移动的两项连带后果写在确认之前。 */}
+              <div
+                className="mt-2 rounded border border-border-subtle/70 bg-surface-1 p-2"
+                data-testid="series-move-source-list"
+              >
+                <p className="text-[12px] text-fg" data-testid="series-move-scope">
+                  {moveScope === 'single'
+                    ? t('media.series.moveSlotScopeSingle')
+                    : t('media.series.moveSlotScopeBatch', { n: moveItemIds.length })}
+                </p>
+                <ul className="mt-1 space-y-0.5">
+                  {moveSourceLabels.map((s) => (
+                    <li
+                      key={s.id}
+                      className="text-[12px] text-fg"
+                      data-testid="series-move-source-item"
+                    >
+                      {t('media.series.moveSlotSourceLine', { source: s.label })}
+                    </li>
+                  ))}
+                </ul>
+                {moveScope === 'single' && cur && moveItemIds.includes(cur.itemId) ? (
+                  <>
+                    {altSources.length > 0 ? (
+                      <p
+                        className="mt-1 text-[12px] text-muted"
+                        data-testid="series-move-succession-hint"
+                      >
+                        {t('media.series.moveSlotSuccessionHint')}
+                      </p>
+                    ) : null}
+                    {(cur.images ?? []).length > 0 ? (
+                      <p
+                        className="mt-1 text-[12px] text-muted"
+                        data-testid="series-move-image-hint"
+                      >
+                        {t('media.series.moveSlotImageHint')}
+                      </p>
+                    ) : null}
+                  </>
+                ) : null}
+              </div>
             </div>
             <div className="flex items-center justify-between gap-2">
               <span className="text-[11px] text-muted" data-testid="series-move-count">
