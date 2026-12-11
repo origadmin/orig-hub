@@ -7,6 +7,8 @@
  *   ③ 设置页必须有水印文字名单（黑/白/中间）配置，探测登记态不再硬编码 black；
  *   ④ 新增**独立、默认关闭**的水印命中筛选规则，可按集生效；名单仍是配置/提示，
  *      不推翻 BL6「黑 != 不可入库」，规则只做自动跳过，用户可逐集手动覆盖。
+ *   BL12 / BUG-1352（2026-12-12）后 D3 改口径：规则只认人为配置的黑态名单，
+ *   探测 OCR 得到的 verdict 不参与判定（旧断言「探测脏 verdict 或名单黑态」已作废）。
  *
  * Run: node tauri-shell/verify/verify_watermark_group_probe.cjs [--teeth]
  */
@@ -89,9 +91,14 @@ const d2 = (s = S) => /useStore\(\(s\) => s\.settings\.tgSkipWatermarkHit\)/.tes
   && /data-testid="tg-filter-skip-watermark"/.test(s.FILTER)
   && /data-active=\{skipWatermarkHit \? '1' : '0'\}/.test(s.FILTER)
   && /updateSettings\(\{ tgSkipWatermarkHit: !skipWatermarkHit \}\)/.test(s.FILTER)
-const d3 = (s = S) => /function watermarkRuleHitOf\(/.test(s.FILTER)
-  && /verdict === WATERMARK_VERDICT_DIRTY/.test(s.FILTER)
-  && /state === 'black'/.test(s.FILTER)
+const d3 = (s = S) => {
+  const i = s.FILTER.indexOf('function watermarkRuleHitOf(')
+  if (i < 0) return false
+  // 只看函数体，不全局否定 WATERMARK_VERDICT_DIRTY —— A3 的组级 verdict 仍要取最脏。
+  const body = s.FILTER.slice(i, i + 260)
+  return /\(mark\?\.listStates \?\? \[\]\)\.some\(\(s\) => s\.state === 'black'\)/.test(body)
+    && !/WATERMARK_VERDICT_DIRTY/.test(body)
+}
 const d4 = (s = S) => /skipWatermarkHitRef\.current/.test(s.FILTER)
   && /watermarkRuleHitOf\(u[,\)]/.test(s.FILTER)
   && /setSelected\(\(prev\) =>[\s\S]{0,260}skipped\.has/.test(s.FILTER)
@@ -121,7 +128,7 @@ const CHECKS = [
   ['C3 探测登记态可选，不再硬编码 black', c3],
   ['D1 筛选规则独立且默认关闭（持久化设置）', d1],
   ['D2 面板开关读设置、可切换、显式 active 态', d2],
-  ['D3 规则来源 = 探测脏 verdict 或名单黑态，按集计算', d3],
+  ['D3 规则来源只认人为配置的黑态名单，探测 verdict 不参与（BL12）', d3],
   ['D4 规则命中集自动从勾选态剔除', d4],
   ['D5 规则命中集不进全选作用域', d5],
   ['D6 命中集有可见跳过标记与计数', d6],
