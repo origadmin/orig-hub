@@ -459,8 +459,22 @@ daemon 与 orig-tg 共用同一实现；`data_root_from_db_path()` 从 `<root>/t
 `tsc --noEmit` 0 error；`verify_watermark_probe_recognized_texts.cjs` 12/12、
 `verify_watermark_three_state_list.cjs` 6/6 无回归；五帧判据先展开再读，仍验 1:1 渲染。
 
-**请求**：请按四项分别回 OK / NG：① 组内多视频全部探测；② 默认折叠一行；
-③ 设置页名单三态 + 探测登记可选态；④ 默认关闭的按集水印跳过规则。
+**前提，不再请求确认**：「OCR 识别已可用后继续 NG」已经在 BL8/BL9 定案；本单只确认 BL10 的四项功能面增量。
+
+**请填的确认表（只填最后一列）**：
+
+| 填写位 | 你核对的用户可见结果 | AI 侧判据（不用你填） | 请填 |
+|---|---|---|---|
+| A1 | 组内多个视频时，探测覆盖全部 video，而不是只探第一条；结果并成一条 verdict/文字摘要 | `verify_watermark_group_probe.cjs` A1–A3 | `OK` 或 `NG: ...` |
+| A2 | 主入口和副入口的探测结果默认只占一行；点开后才显示五帧与识别文字 | `verify_watermark_group_probe.cjs` B1–B3 / `--live` L5a/L5b | `OK` 或 `NG: ...` |
+| A3 | 设置页能加水印文字、改成 black/white/middle、删除；探测结果登记时可选状态 | `verify_watermark_group_probe.cjs` C1–C3 | `OK` 或 `NG: ...` |
+| A4 | 按集跳过水印命中规则默认关闭；打开后命中集自动去选、可手动勾回；提交仍是勾选 ∩ 可见 | `verify_watermark_group_probe.cjs` D1–D8 | `OK` 或 `NG: ...` |
+
+**复制模板**：
+```text
+BUG-1349 A1=OK A2=OK A3=OK A4=OK
+```
+任一项不接受就写成 `A2=NG: 展开后仍不是五帧`，不用解释其它列。
 
 **建档 / 交付回填**：git-bug `BUG-1349`（`/_/issues/c3692d2`，OPEN，待用户按四项确认）；源码提交 `18dbd448`；
 `bash scripts/deliver.sh --engine` 已把前端与引擎送到 `bin/`（22:25，check-delivery PASS，sidecars 三副本一致）；
@@ -494,5 +508,18 @@ daemon 与 orig-tg 共用同一实现；`data_root_from_db_path()` 从 `<root>/t
 `bin/` 与 `target/release/` 五个产物逐字节一致；`python scripts/check-delivery.py` PASS
 （`orig-hub.exe` 2026-12-11 23:42:12、`orig-daemon.exe` 23:36:55、`orig-tg.exe` 23:36:47，均新于源码）。
 
-**请求**：请按 `BUG-1350` 原子验收回 OK / NG：① 剧集聚合条与同集对比是否就是第三栏内的两处增量；
-② 干净 > 未标 > 脏、同档按高度、脏版永不淘汰是否符合预期；③ 人工切主锁定后自动选主是否应继续短路。
+**前提，不再请求确认**：「需求实现不完整，要连移交档一起评估」与三项裁定（未标居中 / 本轮全做 / owner 时限按建议值）已经由你拍板；本单只确认下面三个用户可见结果。
+
+**请填的确认表（只填最后一列）**：
+
+| 填写位 | 你核对的用户可见结果 | AI 侧判据（不用你填） | 请填 |
+|---|---|---|---|
+| B1 | 第三栏只在 chip 下多一条紧凑的剧集聚合行；点 `E<n>` 后出现同集来源对比区；没有恢复旧常驻条 | `verify_tg_clean_source.cjs` V1/V2/V5 + `--live` L5a–L5c | `OK` 或 `NG: ...` |
+| B2 | 同集多源按干净 > 未标 > 脏选主，同档按高度；脏高清版仍在来源列表可切，不被删除 | `verify_tg_clean_source.cjs` V3 + `--live` L7a/L7b/L7d | `OK` 或 `NG: ...` |
+| B3 | 你手动切过的集，后续即使出现更高清/更干净的源也不自动切；旧主仍可切回 | `verify_tg_clean_source.cjs` V4 + `--live` L7c | `OK` 或 `NG: ...` |
+
+**复制模板**：
+```text
+BUG-1350 B1=OK B2=OK B3=OK
+```
+任一项不接受就写成 `B2=NG: 脏版被删了`，不用解释其它列。
