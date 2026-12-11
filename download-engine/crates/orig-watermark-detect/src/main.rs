@@ -1,46 +1,30 @@
-//! 水印检测插件（BUG-1250 / OR4）：独立 HTTP service，裁雪碧图格 + 调 tesseract CLI 逐格 OCR。
+//! 水印检测插件（BUG-1250 / OR4 / BL8）：独立 HTTP service，裁雪碧图格 + PP-OCRv5 逐格 OCR。
 //!
 //! 契约（feature-watermark-detect-plugin.md §4）：
 //! - `POST /watermark/detect` 收宿主 `WatermarkDetectRequest`，回 `{ok:true,hits:[...]}`；
 //! - 每 hit 含 `frameIndex/text/bboxX/bboxY/bboxW/bboxH/confidence`，**零 verdict**
 //!   （WM6/WM9：机器只列候选，原厂/第三方由人裁定）；
-//! - 零 Node、零 Docker、零云 OCR；tesseract 是 installer 落到 `%LocalAppData%\OrigHub\bin`
-//!   的独立原生工具，本插件只按可执行路径调用。
+//! - 零 Node、零 Docker、零云 OCR；OCR 由 `ppocr` 模块在进程内跑 onnxruntime
+//!   （`ort` 静态链接，运行时无 DLL），模型随仓库 `download-engine/models/ppocr/`。
+//!   tesseract CLI 仅在 PP-OCRv5 不可用时兜底（BL8：tesseract 实测为错引擎）。
 //!
-//! 纯函数 `tile_rect` / `parse_tsv` 可脱离 tesseract 单测，避免「装了工具才算验证」。
+//! 纯函数 `tile_rect` / `parse_tsv` / `plausible_text` / `squeeze_cjk_spaces` 可脱离
+//! 模型单测，避免「装了模型才算验证」。
 
 use axum::{routing::post, Json, Router};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-#[cfg(windows)]
-mod winocr;
-/// 非 Windows 平台没有 `Windows.Media.Ocr`：能力恒为不可用，识别恒返回错误，
-/// 调用方自动落到 tesseract 两路。保留同名接口是为了让主流程零 cfg 分支。
-#[cfg(not(windows))]
-mod winocr {
-    pub struct WinLine {
-        pub text: String,
-        pub x: f32,
-        pub y: f32,
-        pub w: f32,
-        pub h: f32,
-    }
+mod ppocr;
 
-    pub fn available() -> bool {
-        false
-    }
-
-    pub fn ocr_rgb(_img: &image::RgbImage) -> Result<Vec<WinLine>, String> {
-        Err("windows-media-ocr unavailable on this platform".to_string())
-    }
-}
-
-/// BUG-1340：同时跑的 tesseract 进程数上界。实测单帧 ~1.3s，93 帧串行会撞上
-/// 插件 120s 超时；4 路并发把总耗时压到约 1/4，又不把 CPU/进程表打满。
+/// BUG-1340：同时跑的 OCR 任务数上界（PP-OCRv5 会话由 Mutex 串行，
+/// 这个信号量仍用于限制并发裁图/临时文件句柄，防止 93 格一次性打满）。
 const OCR_CONCURRENCY: usize = 4;
 
+// `itemId`/`interval`/`rows`/`count` 是宿主 Wire DTO 的固定字段，插件只按
+// `spritePath` + `frameIndices` + `cols/tileW/tileH` 取格；字段保留以兼容契约。
+#[allow(dead_code)]
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct DetectRequest {
@@ -92,6 +76,26 @@ fn tile_rect(index: u32, cols: u32, tile_w: u32, tile_h: u32) -> Option<(u32, u3
     let col = index % cols;
     let row = index / cols;
     Some((col * tile_w, row * tile_h, tile_w, tile_h))
+}
+
+/// PP-OCRv5 rec 的输入高固定 48px。雪碧图格是 384×216，水印字高只有 ~12px，
+/// rec 必须把 12px 拉到 48px——等于凭空造细节，实测同一帧读成 `简豆改短期`。
+/// 把整格按整数倍放大到短边 ≥ 640，字高落到 ~36px，rec 只需 1.3 倍，
+/// 同一帧立刻读回 `黄豆短剧`（2026-12-11 实测，x3/x4/x6 均可，取最小 x3）。
+const PPOCR_MIN_SHORT_SIDE: u32 = 640;
+const PPOCR_MAX_SCALE: u32 = 6;
+
+/// 送 PP-OCRv5 前的整数放大倍率。短边已 ≥ 640 时返回 1（原尺寸，不无谓放大）。
+fn ppocr_tile_scale(w: u32, h: u32) -> u32 {
+    let short = w.min(h);
+    if short == 0 {
+        return 1
+    }
+    let mut s = 1;
+    while short * s < PPOCR_MIN_SHORT_SIDE && s < PPOCR_MAX_SCALE {
+        s += 1;
+    }
+    s
 }
 
 /// 水印文本字符口径：ASCII 字母数字 + CJK 汉字，与 media 侧 watermark_text_key 一致。
@@ -376,16 +380,21 @@ async fn detect(Json(req): Json<DetectRequest>) -> Json<DetectResponse> {
             error: Some(format!("sprite not found: {}", src.display())),
         })
     }
-    let exe = tesseract_exe();
-    if !exe.is_file() {
-        return Json(DetectResponse {
-            ok: false,
-            hits: Vec::new(),
-            error: Some(format!(
-                "tesseract not installed at {} (no silent empty candidate)",
-                exe.display()
-            )),
-        })
+    // 只有 PP-OCRv5 不可用时才依赖 tesseract 兜底；主路径在进程内跑模型，
+    // 缺 tesseract 不该让整个检测 502（BL8）。
+    if !ppocr::available() {
+        let exe = tesseract_exe();
+        if !exe.is_file() {
+            return Json(DetectResponse {
+                ok: false,
+                hits: Vec::new(),
+                error: Some(format!(
+                    "no OCR engine: PP-OCRv5 models missing and tesseract not installed at {} \
+                     (no silent empty candidate)",
+                    exe.display()
+                )),
+            })
+        }
     }
     // 只裁 frame_indices 指定的格，不整图直接送 OCR（性能：常驻 + 指定格）。
     let tmp = std::env::temp_dir().join(format!("origmgr-wm-{}", std::process::id()));
@@ -440,11 +449,12 @@ async fn detect(Json(req): Json<DetectRequest>) -> Json<DetectResponse> {
             // 每路 TSV 自带自己的 bbox 倍率：放大图 scale=upsample，亮色通行 scale=1。
             let mut tsvs: Vec<(String, u32)> = Vec::new();
             let mut tile_errs: Vec<String> = Vec::new();
-            // 主路径：Windows 系统 OCR（`Windows.Media.Ocr`）。整格**原生尺寸**送识别——
-            // 实测放大反而掉识别率（2278×978 回 0 词，1139×489 能读出域名）。
-            // 无语言包时 `available()` 为 false，直接跳过，由 tesseract 两路兜底。
+            // 主路径：PP-OCRv5（PaddleOCR）。整格裁出后按 `ppocr_tile_scale` 放大再送
+            // det→rec：雪碧图格 384×216 的字高只有 ~12px，原尺寸送进去 rec 会把
+            // `黄豆短剧` 读成 `简豆改短期`；放大到短边 640 后同一帧读回 `黄豆短剧`。
+            // 模型缺失 / 加载失败时 `available()` 为 false，由 tesseract 两路兜底。
             let mut win_hits: Vec<OcrHit> = Vec::new();
-            if winocr::available() {
+            if ppocr::available() {
                 let sprite_win = Arc::clone(&sprite);
                 let win = tokio::task::spawn_blocking(move || -> Result<Vec<OcrHit>, String> {
                     let img = sprite_win.to_rgb8();
@@ -453,36 +463,47 @@ async fn detect(Json(req): Json<DetectRequest>) -> Json<DetectResponse> {
                         return Err("tile outside sprite".to_string())
                     }
                     let sub = image::imageops::crop_imm(&img, x, y, w, h).to_image();
-                    let lines_out = winocr::ocr_rgb(&sub)?;
-                    // 系统 OCR 无逐词置信度 ⇒ 记 100 分（不参与 min_conf 过滤），
-                    // 但同样要过「≥2 个实义字符」的碎片闸门（单字/纯标点一律丢）。
+                    let scale = ppocr_tile_scale(w, h);
+                    let sub = if scale > 1 {
+                        image::imageops::resize(
+                            &sub,
+                            w * scale,
+                            h * scale,
+                            image::imageops::FilterType::Lanczos3,
+                        )
+                    } else {
+                        sub
+                    };
+                    let lines_out = ppocr::ocr_rgb(&sub)?;
+                    let inv = f64::from(scale);
+                    // rec 置信度是 0..1，统一换成 0..100 与 tesseract 同量纲；
+                    // bbox 是**放大图**坐标，除以 scale 回到格内坐标，再平移格原点。
+                    // 同时过「实义字符 ≥2 且占比 ≥0.5」的碎片闸门。
                     Ok(lines_out
                         .into_iter()
-                        .filter(|ln| {
-                            ln.text.chars().filter(|c| is_text_char(*c)).count() >= 2
-                        })
+                        .filter(|ln| plausible_text(&ln.text))
                         .map(|ln| OcrHit {
                             frame_index: idx,
                             text: squeeze_cjk_spaces(&ln.text),
-                            bbox_x: x as i64 + ln.x.round() as i64,
-                            bbox_y: y as i64 + ln.y.round() as i64,
-                            bbox_w: ln.w.round() as i64,
-                            bbox_h: ln.h.round() as i64,
-                            confidence: 100.0,
+                            bbox_x: x as i64 + (f64::from(ln.x) / inv).round() as i64,
+                            bbox_y: y as i64 + (f64::from(ln.y) / inv).round() as i64,
+                            bbox_w: (f64::from(ln.w) / inv).round() as i64,
+                            bbox_h: (f64::from(ln.h) / inv).round() as i64,
+                            confidence: (ln.confidence as f64) * 100.0,
                         })
                         .collect())
                 })
                 .await
-                .unwrap_or_else(|e| Err(format!("win-ocr task failed: {e}")));
+                .unwrap_or_else(|e| Err(format!("ppocr task failed: {e}")));
                 match win {
                     Ok(v) => win_hits = v,
-                    Err(e) => tile_errs.push(format!("win-ocr: {e}")),
+                    Err(e) => tile_errs.push(format!("ppocr: {e}")),
                 }
             }
-            // 系统 OCR 可用 ⇒ 本格不再跑 tesseract。实测同一格 tesseract 只产碎片
+            // PP-OCRv5 可用 ⇒ 本格不再跑 tesseract。实测同一格 tesseract 只产碎片
             // （`_'厂~〔歹`里i【果氨E』弓居‖`），汉字占比够高也过不了语义关，混进来
-            // 只会把真候选淹掉并白烧 CPU。tesseract 只在**没有系统 OCR**时兜底。
-            if !winocr::available() {
+            // 只会把真候选淹掉并白烧 CPU。tesseract 只在**PP-OCRv5 不可用**时兜底。
+            if !ppocr::available() {
                 let crop = tokio::task::spawn_blocking(move || crop_tile_from(&sprite, rect, upsample, &png_crop)).await
                     .unwrap_or_else(|e| Err(format!("crop task failed: {e}")));
                 match crop {
@@ -548,7 +569,7 @@ async fn detect(Json(req): Json<DetectRequest>) -> Json<DetectResponse> {
 
 #[tokio::main]
 async fn main() {
-    // 能力自检入口：`--ocr-file <png>` 对单张图跑系统 OCR 并打印词级结果。
+    // 能力自检入口：`--ocr-file <png>` 对单张图跑 PP-OCRv5 并打印行级结果。
     // 用途是「同一张真实帧上对比后端能力」，不走 HTTP，不改任何状态。
     let argv: Vec<String> = std::env::args().collect();
     if let Some(pos) = argv.iter().position(|a| a == "--ocr-file") {
@@ -565,7 +586,7 @@ async fn main() {
     axum::serve(listener, app).await.expect("serve failed");
 }
 
-/// `--ocr-file` 的实现：打印每个识别词与汇总，供人工/判据核对后端能力。
+/// `--ocr-file` 的实现：打印每行识别文本与汇总，供人工/判据核对后端能力。
 fn ocr_file_report(path: &str) {
     let img = match image::open(path) {
         Ok(v) => v.to_rgb8(),
@@ -574,7 +595,7 @@ fn ocr_file_report(path: &str) {
             return
         }
     };
-    match winocr::ocr_rgb(&img) {
+    match ppocr::ocr_rgb(&img) {
         Ok(lines) => {
             let items: Vec<String> = lines
                 .iter()
@@ -590,14 +611,14 @@ fn ocr_file_report(path: &str) {
                 })
                 .collect();
             println!(
-                "{{\"ok\":true,\"engine\":\"windows-media-ocr\",\"size\":[{},{}],\"count\":{},\"lines\":[{}]}}",
+                "{{\"ok\":true,\"engine\":\"pp-ocrv5\",\"size\":[{},{}],\"count\":{},\"lines\":[{}]}}",
                 img.width(),
                 img.height(),
                 lines.len(),
                 items.join(",")
             );
         }
-        Err(e) => println!("{{\"ok\":false,\"engine\":\"windows-media-ocr\",\"error\":{}}}",
+        Err(e) => println!("{{\"ok\":false,\"engine\":\"pp-ocrv5\",\"error\":{}}}",
             serde_json::to_string(&e).unwrap_or_default()),
     }
 }
@@ -647,6 +668,20 @@ mod tests {
         assert_eq!(tile_rect(10, 10, 384, 216), Some((0, 216, 384, 216)));
         assert_eq!(tile_rect(13, 10, 384, 216), Some((3 * 384, 216, 384, 216)));
         assert_eq!(tile_rect(1, 0, 384, 216), None);
+    }
+
+    #[test]
+    fn ppocr_tile_scale_brings_small_tiles_up_to_640_short_side_bl8() {
+        // 雪碧图格 384×216：短边 216，×3 到 648 ≥ 640（实测 x3 读回 `黄豆短剧`）。
+        assert_eq!(ppocr_tile_scale(384, 216), 3);
+        // 短边已 ≥ 640 时不放大，避免无谓的 4 倍 det 开销。
+        assert_eq!(ppocr_tile_scale(1280, 720), 1);
+        assert_eq!(ppocr_tile_scale(640, 640), 1);
+        assert_eq!(ppocr_tile_scale(320, 180), 4);
+        // 有界：再小的格子也不超过 PPOCR_MAX_SCALE。
+        assert_eq!(ppocr_tile_scale(100, 56), PPOCR_MAX_SCALE);
+        // 退化输入不 panic、不返回 0（0 会让 bbox 除法炸掉）。
+        assert_eq!(ppocr_tile_scale(0, 0), 1);
     }
 
     #[test]

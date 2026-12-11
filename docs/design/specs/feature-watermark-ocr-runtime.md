@@ -169,6 +169,8 @@ daemon `restore_registry_plugins()` 按 provides 现读自动拉起。
 | `OR5` | OCR 输入分辨率是识别率根因：雪碧图每格 384×216、水印字 ~15px，tesseract 原尺寸 level5 零命中；裁格后放大 4×（钳 1..8）稳定读出 `yeguodj.com` / 「野果短剧」 | `orig-watermark-detect/src/main.rs::crop_tile_from`/`upsample_scale` | 2026-12-11 受控实验 + 真栈 100 格 |
 | `OR6` | bbox 必须按倍率回缩到原格坐标（`unscale_bbox`），否则同水印被拆成不同位置簇 | 同文件 `parse_tsv` | 聚类坐标一致性 |
 | `OR7` | 判据必须**验识别质量本身**（真实 tesseract 对比原尺寸 vs 放大后的特征串），不再用 mock 冒充 | `verify_watermark_ocr_upsample.cjs` L4 | 用户「mock 只验宿主链不验识别质量」 |
+| `OR8` | tesseract 是错引擎：20 余种预处理（灰度/BT.601/亮色通行/Otsu/通道差/3–8×/psm 6,7,11）全回碎片，属引擎上限；BL8 三引擎实测 PP-OCRv5 胜出，系统 OCR 也缺字。用户裁定「Paddle 好就移除系统的」 | `orig-watermark-detect/src/ppocr.rs`、`verify_watermark_ppocr_engine.cjs`、`feature-watermark-blacklist.md` §9 | 2026-12-11 用户 NG + 追问 + 裁定 |
+| `OR9` | OR5 的「放大 4×」方向对但倍数口径不对：PP-OCRv5 rec 输入高固定 48px，384 格的水印字高 ~12px 仍不够。按整数倍把小格放大到短边 ≥640（有界 ×6）后，768 格 ×2 仍能读回原文；同时把雪碧图默认 `tile_long` 384→768，bbox 仍按倍率回缩 | `main.rs::ppocr_tile_scale` / `routes.rs::MediaPreviewSettings::default` | 2026-12-11 同一帧 1920/960/768/640/512/384 逐级实测 |
 
 ### 已完成（本单闭环的部分）
 

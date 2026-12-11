@@ -169,13 +169,13 @@ ref: docs/standards/module-spec.md；docs/design/specs/feature-playback.md §6.1
 
 ### 4.11 媒体库预览图质量配置（BUG-1302 M2）
 
-- **设置键**：`media.preview.tile_long`（默认 384，256/384/512/768）、`media.preview.sprite_quality`（默认 4，2–6，越小越清晰）、`media.preview.poster_quality`（默认 88，75/88/92/95）、`media.preview.interval_min_secs`（默认 4，2–30）。
+- **设置键**：`media.preview.tile_long`（BL8 默认 768，256/384/512/768）、`media.preview.sprite_quality`（默认 4，2–6，越小越清晰）、`media.preview.poster_quality`（默认 88，75/88/92/95）、`media.preview.interval_min_secs`（默认 4，2–30）。
 - **端点**：
   - `GET /api/media/preview/settings` → `{ ffmpegEnabled, ffmpegAvailable, configurable, tileLong, spriteQuality, posterQuality, intervalMinSecs }`。
   - `PUT /api/media/preview/settings` 只接受上述四个数值键；未知键、越界值 ⇒ 422；`ffmpegEnabled=false` 或 ffmpeg 不可解析 ⇒ 409，原因原文返回。
 - **gate 真源**：`ffmpegEnabled` 读 `ffmpeg.enabled`，`ffmpegAvailable` 走 `resolve_ffmpeg_tool_from()` 同一解析链；配置页控件 `disabled={!configurable}` 且必须显示不可配置原因，禁止空灰开关。
 - **产物失效**：产物版本键 = `v4-<tile_long>-<sprite_quality>-<poster_quality>-<interval_min_secs>`，参与 jpg/json/poster.done 文件名；配置改变后旧产物不再命中，显式生成即换新版，不手动清缓存。
-- **默认行为**：缺省键继续使用 BUG-1301 的 384 / 4 / 88 / 4；配置只改变参数，不改变 M5「完成即存储」与产物消费者边界。
+- **默认行为**：缺省键 BL8 起为 768 / 4 / 88 / 4（BUG-1301 的 384 长边已被水印 OCR 分辨率门槛取代）。理由：同一张雪碧图格也是 PP-OCRv5 的输入，384×216 格把 `黄豆魔改短剧` 读成 `简豆隔改短期`，768×432 ffmpeg q4 真产物读回原文；768 是已允许档位中满足门槛的最小档。配置只改变参数，不改变 M5「完成即存储」与产物消费者边界；版本键随默认值变为 `v4-768-4-88-4`，旧 384 产物自然失效并重建。
 
 ### 4.12 浏览图优先、雪碧图随后（BUG-1302 M4）
 

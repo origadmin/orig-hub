@@ -370,6 +370,8 @@
 
 ## 二十九、2026-12-11：OCR 后端换系统 OCR（BL8，tesseract 判为错引擎）
 
+> **已被 §30 取代**：系统 OCR 实测仍缺字，用户裁定改 PP-OCRv5。本节保留为决策过程档案，不再是当前落点。
+
 用户复报同一句文案并追问「有没有更好的 ocr 工具? 或者更好的算法和方案? 当前AI可以识别内容,但是OCR连基础的都认不出来.」
 
 裁定：**不是参数问题，是引擎选错。** 证据（同一张带 `黄豆短剧` / `hddj41.com` 的真实 720p 帧）：
@@ -386,3 +388,31 @@
 
 判据：`verify_watermark_system_ocr.cjs` W1–W6 常态 6/6，`--teeth` 14/14（8 组反向必红）。
 规格 `feature-watermark-blacklist.md` BL8 台账 + §9 已收口。
+
+## 三十、2026-12-11：OCR 后端终局改 PP-OCRv5（BL8 收口）
+
+用户裁定原话：「如果Paddle好,那就移除系统的. 测一下才能决定.」按此做真实帧对照，不按文档偏好选边。
+
+**三引擎同帧实测**（同一张真实 720p 帧）：
+
+| 引擎 | `野果短剧` 帧 | `黄豆短剧` 帧 |
+|---|---|---|
+| tesseract 5 | 碎片 | 20 余种预处理全碎片 |
+| Windows.Media.Ocr | `》野《剧`（缺字） | `hddi41 工 0 m`（缺字） |
+| **PP-OCRv5** | **`野果短剧` 0.98** | **`黄豆魔改短剧` + `hddj30.com`** |
+
+**落地**：删 `src/winocr.rs`、Cargo 去 `Media_Ocr`/`windows-future`/`pollster`；新增 `src/ppocr.rs`
+（det → 连通域行框 → rec → CTC 贪心 + 18383 条字典），`ort = "=2.0.0-rc.9"` 静态链接 onnxruntime，
+模型 det 4.8MB + rec 16.6MB + dict 随仓库落 `download-engine/models/ppocr/`，运行时零 DLL。
+`tesseract` 仅在模型不可用时兜底；两者皆无返回真错误，不静默空候选。
+
+**第二个根因（同轮发现）**：换引擎后 384×216 雪碧图格仍把 `黄豆魔改短剧` 读成 `简豆隔改短期`。
+同帧逐级实测：1920/960/768 读出原文，640 错 1 字，512 漏 1 字，384 全乱。
+rec 输入高固定 48px，384 格字高只有 ~12px。故：
+① 小格按整数倍放大到短边 ≥640（有界 ×6），bbox 除以倍率还原格内坐标；
+② 雪碧图默认 `tile_long` 384→768（已允许档位中的最小达标档），旧 384 产物按版本键自然失效重建。
+
+**验证**：插件单测 9/9；`verify_watermark_ppocr_engine.cjs` P1–P9 常态 9/9、`--teeth` 18/18。
+真 ffmpeg q4 768 雪碧图直连真实插件 `/watermark/detect`，4/4 帧稳定给出 `黄豆魔改短剧`；
+4332 真实雪碧图给出 `野果短剧` 90.2 分。规格 `feature-watermark-blacklist.md` §9 + BL8、
+`feature-preview-frames.md` 默认值、`feature-watermark-ocr-runtime.md` OR8/OR9 已收口。

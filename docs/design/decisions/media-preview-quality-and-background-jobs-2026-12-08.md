@@ -41,7 +41,7 @@ ref: docs/design/specs/feature-preview-frames.md；docs/design/specs/feature-pla
 ## §3 质量配置（M2）
 
 - 设置键（`app_setting`）：
-  - `media.preview.tile_long`：默认 384，允许 256/384/512/768；
+  - `media.preview.tile_long`：BL8（2026-12-11）起默认 768，允许 256/384/512/768；384 档因水印 OCR 分辨率门槛被取代（详见 `../specs/feature-watermark-blacklist.md` §9）；
   - `media.preview.sprite_quality`：默认 4，允许 2–6（值越小越清晰）；
   - `media.preview.poster_quality`：默认 88，允许 75/88/92/95；
   - `media.preview.interval_min_secs`：默认 4，允许 2–30。

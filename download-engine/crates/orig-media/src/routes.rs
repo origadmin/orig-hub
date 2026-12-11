@@ -7324,7 +7324,13 @@ pub async fn sprite_dir(st: &AppState) -> std::path::PathBuf {
 
 // ---- BUG-1302：媒体库预览图质量配置（唯一真源） ----
 
-/// 媒体库预览图生成参数。默认值沿用 BUG-1301（384 / 4 / 88 / 4）。
+/// 媒体库预览图生成参数。默认值 BL8：768 / 4 / 88 / 4。
+///
+/// 为什么把长边从 BUG-1301 的 384 提到 768：水印检测插件读的是同一张雪碧图的格，
+/// 384×216 格里水印字高只有 ~12px，PP-OCRv5 的 rec 固定输入高 48px，要把 12px
+/// 拉到 48px 等于凭空造细节，实测 `黄豆魔改短剧` → `简豆隔改短期`。768×432 格
+/// （ffmpeg q4 真产物）实测读回 `黄豆魔改短剧` + `hddj30.com`。256/384/512/768
+/// 四个档位本来就是设置允许值，768 是其中唯一满足 OCR 的最小档。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MediaPreviewSettings {
     pub tile_long: u32,
@@ -7338,7 +7344,7 @@ pub struct MediaPreviewSettings {
 impl Default for MediaPreviewSettings {
     fn default() -> Self {
         Self {
-            tile_long: 384,
+            tile_long: 768,
             sprite_quality: 4,
             poster_quality: 88,
             interval_min_secs: 4,
@@ -7396,7 +7402,7 @@ pub async fn read_media_preview_settings(st: &AppState) -> MediaPreviewSettings 
     MediaPreviewSettings {
         tile_long: parse_u32_setting(
             st.store.get_setting("media.preview.tile_long").await.ok().flatten(),
-            384,
+            768,
         ),
         sprite_quality: parse_u8_setting(
             st.store.get_setting("media.preview.sprite_quality").await.ok().flatten(),
@@ -7951,8 +7957,10 @@ pub async fn ensure_sprite_manifest(
     let rows: u32 = count.div_ceil(cols);
 
     // ★ BUG-784：单格尺寸**按素材方向推出**，不再写死常量（旧值 160×90）。
-    // BUG-1301：长边提到 384 —— 竖版（1152×2048）⇒ 216×384，横版（1920×1080）⇒ 384×216：格子里画面占满，
-    // 不拉伸也不留无用的黑边（用户：「这是纵向视频」，预览却按 16:9 呈现）。
+    // BUG-1301：长边按素材方向推出 —— 竖版（1152×2048）⇒ 216×384，横版（1920×1080）⇒ 384×216：
+    // 格子里画面占满，不拉伸也不留无用的黑边（用户：「这是纵向视频」，预览却按 16:9 呈现）。
+    // BL8：默认档由 384 提到 768（横版 ⇒ 768×432）；同一张格也是水印 OCR 的输入，
+    // 384×216 的水印字高不足以让 PP-OCRv5 的 48px rec 认出中文（实测读成 `简豆隔改短期`）。
     // ffprobe 是可依赖（BUG-573）；缺失/失败时退回 16:9 常量，并由下面的
     // decrease + pad 兜底 —— **降级也绝不允许变形**。
     // BUG-1302 M4：与浏览图单帧共用同一 ffprobe → scale/pad 推导，禁止第二套变形逻辑。
@@ -17325,19 +17333,20 @@ mod tests {
         let rev = super::sprite_rev_of(&super::MediaPreviewSettings::default());
         assert_eq!(
             super::sprite_poster_marker(&dir, "hash-abc", &rev),
-            dir.join("hash-abc.v4-384-4-88-4.poster.done")
+            dir.join("hash-abc.v4-768-4-88-4.poster.done")
         );
         assert_eq!(super::sprite_poster_tile_index(1), 0);
         assert_eq!(super::sprite_poster_tile_index(10), 5);
         assert_eq!(super::sprite_poster_tile_index(11), 5);
     }
 
-    /// BUG-1301 + BUG-1302：默认仍是 384 / q:v 4 / JPEG 88 / rev v4；
-    /// 但四项参数已配置化并参与版本键，改配置必须换文件名。
+    /// BUG-1301 + BUG-1302 + BL8：默认 768 / q:v 4 / JPEG 88 / rev v4；
+    /// 四项参数已配置化并参与版本键，改配置必须换文件名。
+    /// BL8 把长边从 384 提到 768：384 格的水印字高不足以让 PP-OCRv5 认出中文。
     #[test]
     fn sprite_clarity_contract_bug1301_and_bug1302() {
         let src = include_str!("routes.rs");
-        assert!(src.contains("tile_long: 384,"), "default tile long edge must be 384");
+        assert!(src.contains("tile_long: 768,"), "default tile long edge must be 768 (BL8)");
         assert!(src.contains("sprite_quality: 4,"), "default mjpeg quality must be 4");
         assert!(src.contains("poster_quality: 88,"), "default poster JPEG quality must be 88");
         assert!(src.contains("pub const SPRITE_BASE_REV: &str = \"v4\""), "rev base must invalidate v3 files");

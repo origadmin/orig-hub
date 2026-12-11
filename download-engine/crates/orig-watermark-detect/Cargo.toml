@@ -2,7 +2,7 @@
 name = "orig-watermark-detect"
 version.workspace = true
 edition.workspace = true
-description = "Standalone watermark-detect plugin: OCR sprite tiles via Windows.Media.Ocr (primary) with tesseract CLI fallback (BUG-1250)"
+description = "Standalone watermark-detect plugin: OCR sprite tiles via PP-OCRv5 (PaddleOCR) with tesseract CLI fallback (BUG-1250)"
 
 [dependencies]
 serde = { workspace = true, features = ["derive"] }
@@ -13,12 +13,9 @@ image = { version = "0.25", default-features = false, features = ["jpeg", "png"]
 dirs = "6"
 tracing = "0.1"
 
-# 系统 OCR 只在 Windows 上存在（`Windows.Media.Ocr`）。放 target 段是为了
-# 非 Windows 的 `cargo check` 不被 windows crate 的 Windows-only 依赖拖死。
-[target.'cfg(windows)'.dependencies]
-windows = { version = "0.101.0", features = ["Media_Ocr", "Graphics_Imaging", "Storage_Streams", "Foundation", "Globalization", "Win32_System_WinRT"] }
-windows-future = { version = "0.101.0", features = ["std"] }
-pollster = "1.0.3"
+# PP-OCRv5：onnxruntime 由 ort 静态链接（download-binaries），运行时不带 DLL。
+# rc.9 是兼容本仓库 rustc 1.89 的最高版本（rc.13+ 要求 1.92）。
+ort = { version = "=2.0.0-rc.9", features = ["download-binaries"] }
 
 [dev-dependencies]
 tokio = { workspace = true }
