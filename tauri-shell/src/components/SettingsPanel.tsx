@@ -56,10 +56,16 @@ import {
   type TgTools,
 } from '../api/tg'
 import {
+  addBlacklist,
+  deleteBlacklist,
+  listBlacklist,
   loadMediaPreviewSettings,
+  patchWatermarkListState,
   saveMediaPreviewSettings,
   type MediaPreviewSettings,
   type MediaPreviewSettingsPatch,
+  type WatermarkBlacklistItem,
+  type WatermarkListRuleState,
 } from '../api/media'
 import { isTauri, copyToClipboard } from '../lib/env'
 import { openPathInSystem } from '../lib/reveal'
@@ -973,6 +979,49 @@ export function SettingsPanel({
   const [previewSettings, setPreviewSettings] = useState<MediaPreviewSettings | null>(null)
   const [previewErr, setPreviewErr] = useState<string | null>(null)
   const [previewSaving, setPreviewSaving] = useState(false)
+  // BL10：水印名单三态配置（黑/白/中间）。此前只有 API，设置页没有入口。
+  const [watermarkList, setWatermarkList] = useState<WatermarkBlacklistItem[]>([])
+  const [watermarkDraft, setWatermarkDraft] = useState('')
+  const [watermarkErr, setWatermarkErr] = useState<string | null>(null)
+  const [watermarkSaving, setWatermarkSaving] = useState(false)
+
+  const refreshWatermarkList = useCallback(() => {
+    listBlacklist()
+      .then((items) => {
+        setWatermarkList(items)
+        setWatermarkErr(null)
+      })
+      .catch((e) => setWatermarkErr(e instanceof Error ? e.message : String(e)))
+  }, [])
+
+  const addWatermarkRule = useCallback(() => {
+    const text = watermarkDraft.trim()
+    if (!text || watermarkSaving) return
+    setWatermarkSaving(true)
+    void addBlacklist(text, 'black')
+      .then(() => {
+        setWatermarkDraft('')
+        refreshWatermarkList()
+      })
+      .catch((e) => setWatermarkErr(e instanceof Error ? e.message : String(e)))
+      .finally(() => setWatermarkSaving(false))
+  }, [watermarkDraft, watermarkSaving, refreshWatermarkList])
+
+  const changeWatermarkState = useCallback((id: number, state: WatermarkListRuleState) => {
+    setWatermarkSaving(true)
+    void patchWatermarkListState(id, state)
+      .then(refreshWatermarkList)
+      .catch((e) => setWatermarkErr(e instanceof Error ? e.message : String(e)))
+      .finally(() => setWatermarkSaving(false))
+  }, [refreshWatermarkList])
+
+  const removeWatermarkRule = useCallback((id: number) => {
+    setWatermarkSaving(true)
+    void deleteBlacklist(id)
+      .then(refreshWatermarkList)
+      .catch((e) => setWatermarkErr(e instanceof Error ? e.message : String(e)))
+      .finally(() => setWatermarkSaving(false))
+  }, [refreshWatermarkList])
 
   useEffect(() => {
     loadClassify()
@@ -1089,6 +1138,16 @@ export function SettingsPanel({
       })
       .catch(() => {
         if (alive) setTgTools(null)
+      })
+    listBlacklist()
+      .then((items) => {
+        if (alive) {
+          setWatermarkList(items)
+          setWatermarkErr(null)
+        }
+      })
+      .catch((e) => {
+        if (alive) setWatermarkErr(e instanceof Error ? e.message : String(e))
       })
     loadMediaPreviewSettings()
       .then((s) => {
@@ -2963,6 +3022,95 @@ export function SettingsPanel({
                     {t('tools.mediaPreviewUnavailable')}
                     {previewErr ? ` ${previewErr}` : ''}
                   </p>
+                )}
+              </SectionCard>
+
+              {/* BL10：水印名单三态配置。此前只有 API，设置页零入口；
+                  探测结果里「登记」硬编码 black，白/中间态无处可选。 */}
+              <SectionCard data-testid="watermark-list-settings">
+                <p className="text-[13px] font-medium text-fg-strong">
+                  {t('tools.watermarkListTitle')}
+                  <InstantBadge />
+                </p>
+                <p className="mt-0.5 text-[11px] leading-relaxed text-muted">
+                  {t('tools.watermarkListHint')}
+                </p>
+                <div className="mt-3 flex gap-2">
+                  <Input
+                    className="h-8 flex-1 text-xs"
+                    value={watermarkDraft}
+                    onChange={(e) => setWatermarkDraft(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault()
+                        addWatermarkRule()
+                      }
+                    }}
+                    placeholder={t('tools.watermarkListPlaceholder')}
+                    data-testid="watermark-list-input"
+                  />
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    className="h-8 text-xs"
+                    disabled={!watermarkDraft.trim() || watermarkSaving}
+                    onClick={addWatermarkRule}
+                    data-testid="watermark-list-add"
+                  >
+                    {t('tools.watermarkListAdd')}
+                  </Button>
+                </div>
+                {watermarkErr ? (
+                  <p
+                    className="mt-2 rounded-md bg-danger/10 px-3 py-2 text-[11px] leading-relaxed text-danger"
+                    data-testid="watermark-list-error"
+                  >
+                    {t('tools.watermarkListError', { reason: watermarkErr })}
+                  </p>
+                ) : null}
+                {watermarkList.length === 0 ? (
+                  <p className="mt-2 text-[11px] text-muted" data-testid="watermark-list-empty">
+                    {t('tools.watermarkListEmpty')}
+                  </p>
+                ) : (
+                  <ul className="mt-2 space-y-1" data-testid="watermark-list-items">
+                    {watermarkList.map((item) => (
+                      <li
+                        key={item.id}
+                        className="flex items-center gap-2 rounded border border-border-subtle/50 bg-surface/30 px-2 py-1"
+                        data-testid="watermark-list-item"
+                        data-text={item.text}
+                        data-state={item.state}
+                      >
+                        <span className="min-w-0 flex-1 truncate text-[12px] text-fg-strong" title={item.text}>
+                          {item.text}
+                        </span>
+                        <NativeSelect
+                          className="w-28 shrink-0"
+                          value={item.state}
+                          disabled={watermarkSaving}
+                          onChange={(v) => changeWatermarkState(item.id, v as WatermarkListRuleState)}
+                          options={[
+                            { value: 'black', label: t('media.watermark.stateBlack') },
+                            { value: 'white', label: t('media.watermark.stateWhite') },
+                            { value: 'middle', label: t('media.watermark.stateMiddle') },
+                          ]}
+                          testId={`watermark-list-state-${item.id}`}
+                          ariaLabel={item.text}
+                        />
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          className="h-7 px-2 text-[11px]"
+                          disabled={watermarkSaving}
+                          onClick={() => removeWatermarkRule(item.id)}
+                          data-testid={`watermark-list-delete-${item.id}`}
+                        >
+                          {t('tools.watermarkListDelete')}
+                        </Button>
+                      </li>
+                    ))}
+                  </ul>
                 )}
               </SectionCard>
 

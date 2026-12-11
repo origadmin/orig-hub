@@ -208,6 +208,8 @@ function loadSettings(): AppSettings {
     episodePatterns: [],
     useBuiltinEpisodePatterns: true,
     enabledEpisodePatterns: BUILTIN_EPISODE_PATTERNS.map((p) => p.id),
+    // BL10：默认关闭，老配置缺字段时也为关；名单/探测只做提示，不自动拦截。
+    tgSkipWatermarkHit: false,
   }
   try {
     const raw = localStorage.getItem(SETTINGS_KEY)

@@ -37,6 +37,7 @@ ref: BUG-1250；docs/design/specs/feature-watermark-candidate-backend.md；docs/
 | `BL6` | 2026-12-11 用户 NG「识别了状态呢? 我要知道这个视频能不能入库啊，入库规则知道不知道?」+ 纠正 AI 自造门禁「黑!=不可入库，这是选择不是门禁；标记是可视化的、是识别的、不在于形式」。真需求 = **OCR 认出的水印文字必须可见 + 带名单态(new/黑/白/中间) + 可一键登记**；名单态是给人快速确认的可视化选择，不是拦截入库的门禁。probe `watermark` 加 `listStates`，前端探测结果区渲染识别文字+态+登记入口 | 本文件 §6；`verify_watermark_probe_recognized_texts.cjs` | 「识别了状态呢?」/「水印->入列表，黑名单检查」/「黑!=不可入库，这是选择不是门禁」 |
 | `BL7` | 2026-12-11 用户截图 NG：画面明显有 `2048ai.vip` / `观看完整视频` / `@MXvip5`，界面却显示「本帧未识别出水印文字」。判据：① OCR 必须真识别半透明亮水印，不得只靠放大；② 亮色通行（BT.601 灰度 − 局部高斯模糊）必须在**原生格尺寸**做，再以 psm6 OCR；③ 识别不出只能说「OCR 未读出文字（不代表无水印）」，不得断言无水印；④ 纯符号碎片不得当证据 | 本文件 §8；`verify_watermark_brightpass_preprocess.cjs` | 「明显的水印: 本帧未识别出水印文字 修复」 |
 | `BL8` | 2026-12-11 用户 NG 同一句文案并追问「有没有更好的 ocr 工具? 当前 AI 可以识别内容，但 OCR 连基础的都认不出来」，后裁定「如果 Paddle 好，那就移除系统的，测一下才能决定」。三引擎同帧实测：**tesseract 是错的引擎**（20 余种预处理全回碎片），Windows.Media.Ocr 缺字（`》野《剧` / `hddi41 工 0 m`），**PP-OCRv5 胜出**（`野果短剧` 0.98、`黄豆魔改短剧` + `hddj30.com`）。终局移除系统 OCR，主路径改进程内 det→行框→rec→CTC，模型随仓库；另查明分辨率门槛：384 格读成 `简豆隔改短期`、768 格读回原文，故小格按整数倍放大到短边 ≥640 并把雪碧图默认 `tile_long` 384→768 | 本文件 §9；`verify_watermark_ppocr_engine.cjs`；`feature-preview-frames.md` | 「有没有更好的ocr工具? 或者更好的算法和方案? 当前AI可以识别内容,但是OCR连基础的都认不出来.」/「如果Paddle好,那就移除系统的. 测一下才能决定.」 |
+| `BL10` | 2026-12-11 用户功能层 NG：识别已可用，但「针对单个视频、一组有多个视频」「识别组件占位太大」「配置里没有黑/白名单设置」「水印入哪里、下次直接失败规则从哪里来」。裁定：① 组内**全部** video 成员逐个探测，有界并发 3 路，verdict 取最脏、文字去重；② 主/副入口探测结果**默认折叠一行**，展开才渲染五帧与文字；③ 设置页补黑/白/中间名单配置，探测登记态可选；④ 新增**独立、默认关闭**的水印命中筛选规则，按集生效、可手动覆盖，规则来源=探测脏 verdict 或名单黑态，不推翻 BL6「黑 != 不可入库」 | 本文件 §11；`verify_watermark_group_probe.cjs` | 「一组有多个视频，且整个识别组件在卡片中占位太大…这些都是之前讨论确定的内容」/「探测组内全部视频（推荐）」/「默认折叠一行（推荐）」/「2,3 可以针对集做规则水印验证」 |
 
 ## 1. 模块定位与边界
 
@@ -208,3 +209,43 @@ provides / 超时 / 回环校验与 daemon 原实现逐条一致。
 daemon 回私有实现 / 缺 provider 静默 / 换注册表路径 / 放开非回环）。
 真栈复验以 `POST /api/tg/monitor/probe` 的 `watermark.ocrOk=true` 且 texts 含
 `黄豆魔改短剧` / `hddj42.com` 为准，不以「provider 字段非 None」冒充。
+
+## 11. 功能面补齐：组内多视频 / 折叠布局 / 名单配置 / 默认关闭规则（BL10，2026-12-11）
+
+用户在 OCR 可用后继续 NG：功能面仍是「针对单个视频」，一组多个视频只探第一条；
+识别组件把卡片撑高；配置页没有黑/白名单设置；「水印入哪里」「下次直接失败规则从哪里来」没有配置入口。
+裁定以用户三项选择为准：探测组内全部视频；名单仍是配置/提示，新增独立默认关闭的规则并按集验证；
+探测结果默认折叠一行。
+
+### 11.1 组内多视频探测
+- `probeTargetsOf()` 枚举单元内所有 `type === 'video'` 或 `mimeType` 为 video 的成员，
+  按 `channelId:messageId` 去重；没有视频的相册组退回第一成员，保持旧行为不倒退。
+- 有界并发 `PROBE_CONCURRENCY = 3`：批内 `Promise.all`、批间串行，避免大量视频一次打满 TG/Range。
+  旧 seq 在每批后校验，面板切走或重探时丢弃旧结果。
+- `mergeProbeOutcomes()` 组级聚合：verdict 取最脏（2 > 1 > 0）、OCR 文字与名单态按 text 去重、
+  status/frames/format 取第一条成功结果；单条视频走同一函数，行为不变。
+
+### 11.2 默认折叠
+- 主入口 `TgFilterPanel` 与副入口 `TgPanel` 的探测结果都默认折叠成一行摘要（探测视频数 / 识别文字数 / 展开）。
+- 五帧、识别文字、名单态与登记入口只在展开后渲染：`tg-filter-probe-toggle` /
+  `tg-filter-cache-probe-toggle` 的 `data-expanded` 是真源。
+- `verify_bug1341_precheck_frames_viewable.cjs` 的 L5 在读帧前先点一次展开：判据仍是五帧 1:1，
+  只是适配用户指定的折叠交互，不把「默认可见」写回判定。
+
+### 11.3 名单配置与登记
+- 设置页新增 `watermark-list-settings`：输入→加入→列表→黑/白/中间原位改态→删除，
+  全部复用既有 `GET/POST/PATCH/DELETE /api/media/watermark-blacklist`；不新造第二份名单真源。
+- 探测结果「加入名单」不再硬编码 black：每条文字旁可选 black/white/middle，
+  `addBlacklist(text, state)` 一次写入；写后按新态刷新徽标。
+
+### 11.4 默认关闭的按集规则
+- `AppSettings.tgSkipWatermarkHit?: boolean` 默认 false，老配置缺字段也按关闭；
+  开关在 TG 过滤工具栏（`tg-filter-skip-watermark`），与字节态/登记态开关正交。
+- 规则来源只有两处：`watermarkRuleHitOf()` 读该集探测 `verdict === 2`，或识别文字 `state === 'black'`。
+  不写 verdict、不改名单、不把名单变成全局门禁（BL6 语义保留）。
+- 开启后命中集自动从勾选态剔除、不进全选作用域，并显示 `tg-filter-watermark-skip` 计数与逐集标记；
+  用户仍可手动勾选覆盖该集。入库提交口径仍是「勾选 ∩ 可见」，规则不是不可拒绝的门禁。
+- 判据 `verify_watermark_group_probe.cjs`：A1–A3 组内探测、B1–B3 双入口折叠、C1–C3 名单配置、
+  D1–D8 默认关闭规则与提交口径；常态 17/17，`--teeth` 另有 16 组反向全红，合计静态 33/33；
+  `--live` 真浏览器再验默认折叠→展开五帧、规则开关持久化与设置页名单入口，22/22
+  （改坏后对应判据必 FAIL + exit 1）。

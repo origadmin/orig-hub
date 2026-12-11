@@ -41,6 +41,7 @@ import {
   addBlacklist,
   listBlacklist,
   type ContentType,
+  type WatermarkListRuleState,
   type WatermarkVerdict,
 } from '../api/media'
 import { TgHitDetail, TgHitRow } from './tg/TgHitUnit'
@@ -66,6 +67,7 @@ import type { EpisodeParseRules } from '../domains/tg/ingestLanding'
 import { guessBatchTitle, guessIngestTitle } from '../domains/tg/ingestTitle'
 import { useStore } from '../store/useStore'
 import { Button } from './ui/button'
+import { NativeSelect } from './ui/select'
 import { TOOLBAR_FIELD_HEIGHT } from './ui/clearable-input'
 import { TokenSearchInput } from './ui/token-search-input'
 // BUG-1341：预检五帧必须可目检。放大走**统一**图片灯箱，不新造第二套浮层。
@@ -386,6 +388,69 @@ interface HitUnit {
   members: TgMonitorFilterHit[]
 }
 
+/**
+ * BL10：一组多个视频必须逐个探测。大量视频要有界并发，禁止一次把整组打给 TG。
+ * 3 路并发是经验值：单条 probe 已在后端有进程内缓存 + 120s 预检客户端，
+ * 再高只会把同一频道的 Range 请求挤爆，识别质量不变。
+ */
+const PROBE_CONCURRENCY = 3
+
+type ProbeOutcome = { result: TgMediaProbeResult | null; error: string | null }
+
+/**
+ * 组级聚合：verdict 取最脏（2 > 1 > 0），OCR 文字与名单态按 text 去重，
+ * 帧/格式取第一条成功结果（折叠态默认不展示，展开时给人目检用）。
+ * 单条视频走同一函数但只有一个 outcome，行为与之前逐字一致。
+ */
+function mergeProbeOutcomes(outcomes: ProbeOutcome[]): ProbeOutcome {
+  const results = outcomes.map((o) => o.result).filter(Boolean) as TgMediaProbeResult[]
+  const errors = outcomes.map((o) => o.error).filter((e): e is string => !!e)
+  if (results.length === 0) return { result: null, error: errors.join('；') }
+  const texts: string[] = []
+  const states: TgProbeRecognizedText[] = []
+  let verdict: 0 | 1 | 2 = WATERMARK_VERDICT_UNKNOWN
+  let ocrOk = false
+  let reason: string | null = null
+  for (const r of results) {
+    const wm = r.watermark
+    if (!wm) continue
+    if (wm.ocrOk) ocrOk = true
+    if (!reason && wm.reason) reason = wm.reason
+    const v = wm.verdict ?? WATERMARK_VERDICT_UNKNOWN
+    if (v === WATERMARK_VERDICT_DIRTY) verdict = WATERMARK_VERDICT_DIRTY
+    else if (v === WATERMARK_VERDICT_ORIGINAL && verdict === WATERMARK_VERDICT_UNKNOWN) {
+      verdict = WATERMARK_VERDICT_ORIGINAL
+    }
+    for (const text of wm.texts ?? []) if (!texts.includes(text)) texts.push(text)
+    for (const s of wm.listStates ?? []) {
+      if (!states.some((x) => x.text === s.text)) states.push(s)
+    }
+  }
+  const first = results.find((r) => r.status === 'ok') ?? results[0]
+  const merged: TgMediaProbeResult = {
+    status: results.some((r) => r.status === 'ok') ? 'ok' : 'unknown',
+    reason: first.reason ?? null,
+    format: results.find((r) => r.format)?.format ?? null,
+    cached: results.every((r) => r.cached),
+    cancelled: results.some((r) => r.cancelled),
+    frames: first.frames ?? [],
+    watermark: { verdict, texts, listStates: states, reason, ocrOk },
+  }
+  return { result: merged, error: errors.length ? errors.join('；') : null }
+}
+
+/**
+ * BL10：水印命中规则的唯一判据（默认关闭、按集生效）。
+ * 来源只有两处：入库前探测的脏 verdict（2）与识别文字命中黑态名单。
+ * 不写 verdict、不改名单、不碰 BL5/6 全局语义；开启只做自动跳过，
+ * 用户仍可逐集手动勾选覆盖（黑 != 不可入库）。
+ */
+function watermarkRuleHitOf(u: HitUnit, mark?: TgMediaProbeResult['watermark']): boolean {
+  void u // 按集调用：受体是这一条/这一组，不跨集传播。
+  if (mark?.verdict === WATERMARK_VERDICT_DIRTY) return true
+  return (mark?.listStates ?? []).some((s) => s.state === 'black')
+}
+
 /** 把平铺命中收敛成单元（保序：后端保证同单元相邻，首次出现序即单元序）。 */
 function groupHits(hits: TgMonitorFilterHit[]): HitUnit[] {
   const out: HitUnit[] = []
@@ -468,6 +533,9 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
   const customEpisodePatterns = useStore((s) => s.settings.episodePatterns)
   const useBuiltinEpisodePatterns = useStore((s) => s.settings.useBuiltinEpisodePatterns)
   const enabledEpisodePatterns = useStore((s) => s.settings.enabledEpisodePatterns)
+  /** BL10：独立规则默认关闭；老配置缺字段也按关闭处理（名单仍只是配置/提示）。 */
+  const skipWatermarkHit = useStore((s) => s.settings.tgSkipWatermarkHit) === true
+  const updateSettings = useStore((s) => s.updateSettings)
   const episodeRules = useMemo<EpisodeParseRules>(
     () => ({
       patterns: customEpisodePatterns,
@@ -546,6 +614,8 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
     Record<string, { pending: boolean; result: TgMediaProbeResult | null; error: string | null }>
   >({})
   const probeSeqRef = useRef<Record<string, number>>({})
+  /** BL10：探测结果默认折叠成一行，卡片不再被 5 帧 + 文字列表撑高。 */
+  const [probeExpanded, setProbeExpanded] = useState<Record<string, boolean>>({})
   /**
    * BUG-1341：预检五帧的查看态。`items` 只收**真正有画面**的帧（unknown 帧不占位，
    * 免得灯箱翻到一张空白页）；`index` 是它在 `items` 里的序号，不是 10/30/50 的百分比。
@@ -566,34 +636,61 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
       u.members[0]
     )
   }, [])
+  /** BL10：组内全部 video 都是探测受体；同一消息重复出现只探一次。 */
+  const probeTargetsOf = useCallback((u: HitUnit) => {
+    const seen = new Set<string>()
+    const out: Array<{ channelId: number; messageId: number }> = []
+    for (const m of u.members) {
+      if (m.type !== 'video' && !m.mimeType?.startsWith('video/')) continue
+      const key = `${m.channelId}:${m.messageId}`
+      if (seen.has(key)) continue
+      seen.add(key)
+      out.push({ channelId: m.channelId, messageId: m.messageId })
+    }
+    // 兜底：没有 video 的相册组仍探第一个成员，保持旧行为不倒退。
+    if (out.length === 0) {
+      const first = u.members[0]
+      if (first) out.push({ channelId: first.channelId, messageId: first.messageId })
+    }
+    return out
+  }, [])
+
   const probeUnit = useCallback(
     (u: HitUnit) => {
-      const target = probeTargetOf(u)
-      if (!target) return
+      const targets = probeTargetsOf(u)
+      if (targets.length === 0) return
       const seq = (probeSeqRef.current[u.key] ?? 0) + 1
       probeSeqRef.current[u.key] = seq
       setProbes((prev) => ({
         ...prev,
         [u.key]: { pending: true, result: prev[u.key]?.result ?? null, error: null },
       }))
-      void probeTgHit(target.channelId, target.messageId)
-        .then((result) => {
+      // 有界并发：一批 3 条，批内 Promise.all，批间串行。大量视频不一次打满。
+      void (async () => {
+        const outcomes: ProbeOutcome[] = []
+        for (let i = 0; i < targets.length; i += PROBE_CONCURRENCY) {
+          const batch = targets.slice(i, i + PROBE_CONCURRENCY)
+          const got = await Promise.all(
+            batch.map(async (target): Promise<ProbeOutcome> => {
+              try {
+                return { result: await probeTgHit(target.channelId, target.messageId), error: null }
+              } catch (e) {
+                return { result: null, error: e instanceof Error ? e.message : String(e) }
+              }
+            }),
+          )
+          // 单元被重新探测 / 面板已切走：旧结果一律丢弃，不覆盖新状态。
           if (probeSeqRef.current[u.key] !== seq) return
-          setProbes((prev) => ({ ...prev, [u.key]: { pending: false, result, error: null } }))
-        })
-        .catch((e: unknown) => {
-          if (probeSeqRef.current[u.key] !== seq) return
-          setProbes((prev) => ({
-            ...prev,
-            [u.key]: {
-              pending: false,
-              result: null,
-              error: e instanceof Error ? e.message : String(e),
-            },
-          }))
-        })
+          outcomes.push(...got)
+        }
+        const merged = mergeProbeOutcomes(outcomes)
+        setProbes((prev) => ({
+          ...prev,
+          [u.key]: { pending: false, result: merged.result, error: merged.error },
+        }))
+      })()
     },
-    [probeTargetOf],
+    [probeTargetsOf],
   )
   /**
    * BUG-1194 / M3（§9.5）：筛选词 chip。首片来自规则的 keyword，可删除、可追加；
@@ -700,11 +797,14 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
    */
   const [registeredOverrides, setRegisteredOverrides] = useState<Record<string, string>>({})
   const [registeringText, setRegisteringText] = useState<string | null>(null)
+  /** BL10：登记态可选，不再硬编码 black。 */
+  const [registerStateByText, setRegisterStateByText] = useState<Record<string, WatermarkListRuleState>>({})
   const registerRecognizedText = useCallback(
     async (text: string) => {
       setRegisteringText(text)
       try {
-        await addBlacklist(text, 'black')
+        const state = registerStateByText[text] ?? 'black'
+        await addBlacklist(text, state)
         const list = await listBlacklist()
         const hit = list.find((b) => b.text === text)
         if (hit) setRegisteredOverrides((prev) => ({ ...prev, [text]: hit.state }))
@@ -712,7 +812,7 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
         setRegisteringText(null)
       }
     },
-    [],
+    [registerStateByText],
   )
   const recognizedTextsOf = useCallback(
     (result: TgMediaProbeResult | null | undefined): TgProbeRecognizedText[] => {
@@ -748,6 +848,26 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
     },
     [probes, watermarkVerdicts, unitRefs],
   )
+
+  /** BL10：按集计算规则命中；规则关闭时空集，不改变任何既有勾选/标记语义。 */
+  const skippedKeys = useMemo(
+    () => skipWatermarkHit
+      ? units.filter((u) => watermarkRuleHitOf(u, probes[u.key]?.result?.watermark)).map((u) => u.key)
+      : [],
+    [skipWatermarkHit, units, probes],
+  )
+  /** 探测是异步的：结果回来时要用最新开关，不能用旧闭包把用户新开的规则漏掉。 */
+  const skipWatermarkHitRef = useRef(skipWatermarkHit)
+  useEffect(() => { skipWatermarkHitRef.current = skipWatermarkHit }, [skipWatermarkHit])
+  useEffect(() => {
+    if (!skipWatermarkHitRef.current || skippedKeys.length === 0) return
+    const skipped = new Set(skippedKeys)
+    setSelected((prev) => {
+      const next = new Set(prev)
+      for (const k of prev) if (skipped.has(k)) next.delete(k)
+      return next.size === prev.size ? prev : next
+    })
+  }, [skippedKeys])
 
   /**
    * BUG-1168 / BUG-1263：dev-only 只读探针只暴露单元清单，不再暴露「登记态」。
@@ -958,9 +1078,11 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
     () => chipFilteredUnits.filter(
       (u) => visibleUnits.some((v) => v.key === u.key)
         && !submitted.has(u.key)
-        && u.members.some((m) => !m.downloaded),
+        && u.members.some((m) => !m.downloaded)
+        // BL10：规则开启时命中集不进全选作用域；手动勾选仍保留（逐集覆盖）。
+        && (!skipWatermarkHit || !watermarkRuleHitOf(u, probes[u.key]?.result?.watermark)),
     ),
-    [chipFilteredUnits, visibleUnits, submitted],
+    [chipFilteredUnits, visibleUnits, submitted, skipWatermarkHit, probes],
   )
 
   // BUG-1315：首屏默认不选。只在**首屏到位后执行一次**：不能随单元变化重跑——
@@ -1442,6 +1564,33 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
         >
           {t('tg.filterOnlyRegistered')}
         </button>
+        {/* BL10：独立规则，默认关闭。与字节态/登记态开关正交，不藏在设置页里。 */}
+        <button
+          type="button"
+          className={cn(
+            'shrink-0 rounded-md border px-2 py-0.5 text-[12px] transition-colors',
+            skipWatermarkHit
+              ? 'border-accent/60 bg-accent/10 text-accent'
+              : 'border-border-subtle text-fg-mid hover:border-accent/40 hover:text-fg-strong',
+          )}
+          onClick={() => updateSettings({ tgSkipWatermarkHit: !skipWatermarkHit })}
+          aria-pressed={skipWatermarkHit}
+          title={t('tg.filterSkipWatermarkHint')}
+          data-testid="tg-filter-skip-watermark"
+          data-active={skipWatermarkHit ? '1' : '0'}
+        >
+          {t('tg.filterSkipWatermark')}
+        </button>
+        {skipWatermarkHit ? (
+          <span
+            className="shrink-0 rounded-md border border-border-subtle px-2 py-0.5 text-[12px] tabular-nums text-fg-mid"
+            data-testid="tg-filter-watermark-skip"
+            data-skipped={skippedKeys.length}
+            title={t('tg.filterWatermarkRuleSource')}
+          >
+            {t('tg.filterWatermarkSkipped', { n: skippedKeys.length })}
+          </span>
+        ) : null}
         <span
           className="shrink-0 rounded-md border border-border-subtle px-2 py-0.5 text-[12px] tabular-nums text-fg-mid"
           data-testid="tg-filter-hit-count"
@@ -1572,6 +1721,16 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
                         {t(watermarkVerdictLabelKey(markVerdict))}
                       </span>
                     )}
+                    {/* BL10：按集标记「已被规则跳过」；手动勾选仍可覆盖，不是不可入库门禁。 */}
+                    {skipWatermarkHit && watermarkRuleHitOf(u, probes[k]?.result?.watermark) ? (
+                      <span
+                        className="text-[11px] text-muted"
+                        data-testid="tg-filter-watermark-skip-unit"
+                        data-unit-key={k}
+                      >
+                        {t('tg.filterWatermarkSkipped', { n: u.members.length })}
+                      </span>
+                    ) : null}
                     {/* BUG-485：不可勾有两种语义，不混成一个「已下载」——
                        本会话提交过 = 「已提交」（等后台落盘），整组已有字节 = 「已下载」。 */}
                     {submitted.has(k) ? (
@@ -1672,6 +1831,22 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
                         </div>
                         {res || p?.error ? (
                           <div className="mt-2 space-y-1" data-testid="tg-filter-probe-result">
+                            {/* BL10：默认一行摘要；展开态才渲染帧与文字，大量视频时不再撑爆卡片。 */}
+                            <button
+                              type="button"
+                              data-testid="tg-filter-probe-toggle"
+                              data-expanded={probeExpanded[u.key] === true}
+                              onClick={() => setProbeExpanded((prev) => ({ ...prev, [u.key]: !prev[u.key] }))}
+                              className="flex w-full items-center gap-2 rounded border border-border-subtle/50 bg-surface/30 px-2 py-1 text-left text-[12px] text-muted hover:ring-1 hover:ring-accent/50"
+                            >
+                              <span>{t('tg.probeSummaryVideos', { n: probeTargetsOf(u).length })}</span>
+                              <span>{t('tg.probeSummaryTexts', { n: recognizedTextsOf(res).length })}</span>
+                              <span className="ml-auto">
+                                {probeExpanded[u.key] === true ? t('tg.probeCollapse') : t('tg.probeExpand')}
+                              </span>
+                            </button>
+                            {probeExpanded[u.key] === true ? (
+                            <>
                             <p className="text-[12px] text-muted">
                               {p?.error
                                 ? t('tg.probeUnknown', { reason: p.error })
@@ -1777,16 +1952,35 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
                                           {stateLabel(item.state)}
                                         </span>
                                         {item.state === 'new' ? (
-                                          <Button
-                                            size="sm"
-                                            variant="secondary"
-                                            className="h-7 px-2 text-[12px]"
-                                            disabled={registeringText === item.text}
-                                            data-testid="tg-probe-register-text"
-                                            onClick={() => { void registerRecognizedText(item.text) }}
-                                          >
-                                            {registeringText === item.text ? '…' : t('tg.probeRegister')}
-                                          </Button>
+                                          <>
+                                            <NativeSelect
+                                              className="w-24 shrink-0"
+                                              value={registerStateByText[item.text] ?? 'black'}
+                                              onChange={(v) =>
+                                                setRegisterStateByText((prev) => ({
+                                                  ...prev,
+                                                  [item.text]: v as WatermarkListRuleState,
+                                                }))
+                                              }
+                                              options={[
+                                                { value: 'black', label: t('media.watermark.stateBlack') },
+                                                { value: 'white', label: t('media.watermark.stateWhite') },
+                                                { value: 'middle', label: t('media.watermark.stateMiddle') },
+                                              ]}
+                                              testId={`tg-probe-register-state-${item.text}`}
+                                              ariaLabel={item.text}
+                                            />
+                                            <Button
+                                              size="sm"
+                                              variant="secondary"
+                                              className="h-7 px-2 text-[12px]"
+                                              disabled={registeringText === item.text}
+                                              data-testid="tg-probe-register-text"
+                                              onClick={() => { void registerRecognizedText(item.text) }}
+                                            >
+                                              {registeringText === item.text ? '…' : t('tg.probeRegister')}
+                                            </Button>
+                                          </>
                                         ) : null}
                                       </li>
                                     ))}
@@ -1795,6 +1989,8 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
                               )
                             })()}
                             <p className="text-[12px] text-muted">{t('tg.probeFrames', { n: 5 })}</p>
+                            </>
+                            ) : null}
                           </div>
                         ) : null}
                       </div>

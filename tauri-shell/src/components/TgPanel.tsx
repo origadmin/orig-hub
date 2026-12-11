@@ -6056,6 +6056,8 @@ function FilterCacheDialog(props: {
     result: TgMediaProbeResult | null
     error: string | null
   }>({ pending: false, result: null, error: null })
+  /** BL10：副入口同样默认折叠成一行，展开后才占卡片高度。 */
+  const [cacheProbeExpanded, setCacheProbeExpanded] = useState(false)
   /**
    * BUG-1341：副入口五帧同样必须可放大看水印。64×48 缩略图看不清画面小字，
    * 与主入口共用统一灯箱；unknown 帧不占灯箱位，避免翻到空白页被读成「无水印」。
@@ -6742,6 +6744,20 @@ function FilterCacheDialog(props: {
             </div>
             {probe.result || probe.error ? (
               <div className="mt-2 space-y-1" data-testid="tg-filter-cache-probe-result">
+                <button
+                  type="button"
+                  data-testid="tg-filter-cache-probe-toggle"
+                  data-expanded={cacheProbeExpanded ? '1' : '0'}
+                  onClick={() => setCacheProbeExpanded((v) => !v)}
+                  className="flex w-full items-center gap-2 rounded border border-border-subtle/50 bg-surface/30 px-2 py-1 text-left text-[12px] text-muted hover:ring-1 hover:ring-accent/50"
+                >
+                  <span>{t('tg.probeSummaryTexts', { n: probe.result?.watermark?.texts?.length ?? 0 })}</span>
+                  <span className="ml-auto">
+                    {cacheProbeExpanded ? t('tg.probeCollapse') : t('tg.probeExpand')}
+                  </span>
+                </button>
+                {cacheProbeExpanded ? (
+                  <>
                 <p className="text-[12px] text-muted">
                   {probe.error
                     ? t('tg.probeUnknown', { reason: probe.error })
@@ -6807,6 +6823,8 @@ function FilterCacheDialog(props: {
                   })()}
                 </div>
                 <p className="text-[12px] text-muted">{t('tg.probeFrames', { n: 5 })}</p>
+                  </>
+                ) : null}
               </div>
             ) : null}
           </div>

@@ -217,6 +217,13 @@ async function main() {
       { timeout: 120000 },
     )
     await sleep(800)
+    // BL10：探测结果默认折叠成一行（用户裁定卡片不许被五帧撑高）。
+    // 五帧判据不变，只是先点一次展开入口再看真实 DOM —— 判的是展开后的 1:1 渲染。
+    await page.evaluate(() => {
+      const b = document.querySelector('[data-testid="tg-filter-probe-toggle"]')
+      if (b && b.getAttribute('data-expanded') !== 'true') b.click()
+    })
+    await sleep(500)
 
     const dom = await page.evaluate(() => {
       const tiles = [...document.querySelectorAll('[data-testid="tg-filter-probe-frame"]')]

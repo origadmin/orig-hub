@@ -801,6 +801,12 @@ export interface AppSettings {
   useBuiltinEpisodePatterns?: boolean
   /** BUG-1192：勾选启用的内置集号规则 id；缺省 = 全部启用。 */
   enabledEpisodePatterns?: string[]
+  /**
+   * BL10：独立、默认关闭的水印命中筛选规则。
+   * 开启后，探测 verdict=脏或识别文字命中黑态的集自动从勾选态剔除；
+   * 名单仍是配置/提示，用户可逐集手动勾选覆盖，不写 verdict、不进全局门禁。
+   */
+  tgSkipWatermarkHit?: boolean
 }
 
 /** 全局播放器条目（模块无关）：调用方把媒体归一化后交给 MediaViewer 渲染 */
