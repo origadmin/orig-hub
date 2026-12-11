@@ -5,7 +5,7 @@ module: engine+shell
 date: 2026-12-09
 decided-by: 用户裁定（2026-12-09「检查出的视频帧水印带上标识,是否是黑名单列表中的. 入库筛选看标识快速确认」；2026-12-11「识别->登记列表->配置黑/白/中间态名单，新->标识提示，旧->标注黑」；2026-12-11 终局 #38–#40「两处都要 / 标记一条，配置名单不是一条 / 只有脏水印标记和正常标记」）
 decided-at: 2026-12-09 / 2026-12-11
-landed-in: 2026-12-09（BUG-1250 黑名单标识）；2026-12-11 扩为三态名单；2026-12-11 终局标记改 verdict 真源（BL5）；2026-12-11 半透明水印 OCR 能力修复（BL7）
+landed-in: 2026-12-09（BUG-1250 黑名单标识）；2026-12-11 扩为三态名单；2026-12-11 终局标记改 verdict 真源（BL5）；2026-12-11 半透明水印 OCR 能力修复（BL7）；2026-12-11 OCR 后端换系统 OCR（BL8）
 superseded-by: BL4 的「new/黑/白/中间 分类徽标作为标记」部分由 BL5 取代（名单**配置**三态继续有效）
 scope: ① 行级水印标记（verdict 0/1/2，脏水印/正常）——入库前探测帧 OCR 与入库后 detect 同源，单条与组同路径；② 水印候选文字三态名单（黑/白/中间）作为**配置**：可编辑文字列表 + 候选面板注释。标记与名单正交，不把判定权交给机器
 enforced-by: 规格先行于代码；行级标记唯一真源 = watermark_verdict（BL5）；名单命中只是配置注释不写 verdict；原厂/第三方裁定权 100% 在人（WM6 不推翻）
@@ -36,6 +36,7 @@ ref: BUG-1250；docs/design/specs/feature-watermark-candidate-backend.md；docs/
 | `BL5` | 2026-12-11 终局裁定：用户连报「标记没有、一个都没实现，初始空名单」后明确——① OCR 识别**入库前+入库后两处都要**；② 识别出的结果是**一条标记**，配置名单不是标记；③ **只有脏水印标记(verdict=2)和正常标记(verdict=1)**，没有 new/old/黑/白/中间分类标记。标记唯一真源 = `media_item.watermark_verdict`（与 BUG-1085 同源）；名单三态退为**配置**，与标记正交。空名单/未入库也必须出标记（来自探测帧 OCR） | 本文件 §1/§2/§5/§6；`verify_watermark_verdict_mark.cjs`（supersede BL4 的分类徽标） | #38「两处都要」/ #39「标记一条，配置名单不是一条」/ #40「哪里来的新/旧标记? 只有脏水印标记…和正常标记」 |
 | `BL6` | 2026-12-11 用户 NG「识别了状态呢? 我要知道这个视频能不能入库啊，入库规则知道不知道?」+ 纠正 AI 自造门禁「黑!=不可入库，这是选择不是门禁；标记是可视化的、是识别的、不在于形式」。真需求 = **OCR 认出的水印文字必须可见 + 带名单态(new/黑/白/中间) + 可一键登记**；名单态是给人快速确认的可视化选择，不是拦截入库的门禁。probe `watermark` 加 `listStates`，前端探测结果区渲染识别文字+态+登记入口 | 本文件 §6；`verify_watermark_probe_recognized_texts.cjs` | 「识别了状态呢?」/「水印->入列表，黑名单检查」/「黑!=不可入库，这是选择不是门禁」 |
 | `BL7` | 2026-12-11 用户截图 NG：画面明显有 `2048ai.vip` / `观看完整视频` / `@MXvip5`，界面却显示「本帧未识别出水印文字」。判据：① OCR 必须真识别半透明亮水印，不得只靠放大；② 亮色通行（BT.601 灰度 − 局部高斯模糊）必须在**原生格尺寸**做，再以 psm6 OCR；③ 识别不出只能说「OCR 未读出文字（不代表无水印）」，不得断言无水印；④ 纯符号碎片不得当证据 | 本文件 §8；`verify_watermark_brightpass_preprocess.cjs` | 「明显的水印: 本帧未识别出水印文字 修复」 |
+| `BL8` | 2026-12-11 用户 NG 同一句文案并追问「有没有更好的 ocr 工具? 当前 AI 可以识别内容，但 OCR 连基础的都认不出来」。结论：**tesseract 是错的引擎**，不是参数问题——同一张真实 720p 帧上 20 余种预处理（灰度/BT.601/亮色通行 r2–r40/暗描边/Otsu/自适应阈值/单通道与通道差/颜色距离掩膜/3–8 倍放大/psm 6/7/11）全部只回碎片。改 `Windows.Media.Ocr`（系统 OCR，语言包随系统，零下载）作**主后端**：真实帧读出 `野《剧` + `yeguodj.com` + 整行字幕，真实 5 帧雪碧图第 1/2/3/4 帧稳定给出 `野果短剧` / `yeguodj.com`。tesseract 降为「系统 OCR 无结果」兜底；行级输出 + 中文逐字空格压缩；原生格尺寸送识别（放大反而掉识别率） | 本文件 §9；`verify_watermark_system_ocr.cjs` | 「有没有更好的ocr工具? 或者更好的算法和方案? 当前AI可以识别内容,但是OCR连基础的都认不出来.」 |
 
 ## 1. 模块定位与边界
 
@@ -136,3 +137,30 @@ CREATE TABLE IF NOT EXISTS watermark_blacklist (
 - 文案落点：`tg.probeNoText` 中/英都必须表达「OCR 未读出文字，**不代表无水印**，请看上方抽样帧」；禁止「未识别出水印文字」这类等价于「没水印」的绝对化表述（判据 P5a/P5b）。
 
 判据：`verify_watermark_brightpass_preprocess.cjs` 常态 13/13 + 9 组反向证伪，`--teeth` 合计 22/22。L4 真栈用用户实际帧经真实发布插件 `/watermark/detect` 复验：frame0 从 29 条（含大量纯符号碎片）降到 8 条候选，保留 `观肴完堕砚颊`（观看完整视频）与 `侧xv童p5`（@MXvip5）。
+
+## 9. OCR 后端选型（BL8，2026-12-11 取代 §8 的引擎假设）
+
+§8 的结论「调参数就能读」被后续真实帧证伪：同一张带 `黄豆短剧` / `hddj41.com` 的帧，
+tesseract 在 20 余种预处理组合下**全部**只回碎片；8 倍放大后仍读不出，说明瓶颈是
+**信息量 + 引擎先验**，不是尺寸或对比度。因此换引擎，不换参数。
+
+| 后端 | 真实 720p 帧表现 | 依赖 |
+|---|---|---|
+| tesseract 5 + `chi_sim+eng` | 碎片（`蓄{` / `\‘U` / `手`） | 需 installer 落 tesseract |
+| **`Windows.Media.Ocr`（zh-Hans）** | `野《剧` + `yeguodj.com` + 整行字幕 | **随系统**（`%SystemRoot%\OCR\zh-cn`） |
+
+实现落点：
+
+- `src/winocr.rs`：`OcrEngine::TryCreateFromLanguage("zh-Hans")` → `RecognizeAsync`；
+  PNG 走 `InMemoryRandomAccessStream` + `BitmapDecoder`（避免自拼 BGRA buffer）；
+  WinRT 对象与公寓绑定，全流程用 `pollster::block_on` 在同一线程内完成，不跨 await 迁移。
+- **行级输出**：系统 OCR 对中文逐字成词（`野`/`剧` 各一词），按词过滤会把中文水印整条丢掉；
+  改为遍历 `Lines()` 取行文本 + 行 bbox（各词 bbox 并集）。
+- **中文空格压缩**：`野 果 短 剧` → `野果短剧`（只压与汉字相邻的空格，保留 `HD 黄豆瓣短剧` 的词间隙）。
+- **原生格尺寸送识别**：实测 2278×978 回 0 行、1139×489 能读出域名——放大反而掉识别率。
+- **降级**：`available()` 用 `OnceLock` 只探一次；非 Windows 有同接口空实现（`cfg(not(windows))`），
+  系统 OCR 无结果时回落 §8 的 tesseract 两路（原放大 psm11 + 原生亮色通行 psm6）。
+
+判据：`verify_watermark_system_ocr.cjs` W1–W6 常态 6/6，`--teeth` 合计 14/14（8 组反向：
+删模块 / 不调 Windows.Media.Ocr / 缺 `Media_Ocr` feature / 去掉「系统 OCR 空才兜底」守卫 /
+只遍历 Words / 删空格压缩 / 系统 OCR 先放大 / 删非 Windows 降级桩）。

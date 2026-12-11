@@ -367,3 +367,22 @@
 | 文案 | 中文「本帧未识别出水印文字」 | 中/英均改「OCR 未读出文字（**不代表无水印**，请看上方抽样帧）」 | OK（P5a/P5b） |
 
 > 判据：`verify_watermark_brightpass_preprocess.cjs` 常态 13/13、`--teeth` 22/22（9 组反向证伪，含 BT.709 回退 / psm11 回退 / 放大图口径回退 / 倍率错位 / 删碎片过滤 / 文案回退）；插件单测 7/7；水印判据全集除需真栈 CDP 的 `verify_bug1310_pre_download_precheck` 外全绿。规格 `feature-watermark-blacklist.md` BL7 台账与 §8 已收口。
+
+## 二十九、2026-12-11：OCR 后端换系统 OCR（BL8，tesseract 判为错引擎）
+
+用户复报同一句文案并追问「有没有更好的 ocr 工具? 或者更好的算法和方案? 当前AI可以识别内容,但是OCR连基础的都认不出来.」
+
+裁定：**不是参数问题，是引擎选错。** 证据（同一张带 `黄豆短剧` / `hddj41.com` 的真实 720p 帧）：
+
+- tesseract 5 + `chi_sim+eng`：灰度 / BT.601 / 亮色通行 r2–r40（多组 gain/base）/ 暗描边 /
+  Otsu / 自适应阈值 / 单通道与通道差 / 颜色距离掩膜 / 3–8 倍放大 / psm 6/7/11，**20 余种组合全部只回碎片**；
+  连 8 倍放大后仍读不出，说明瓶颈是信息量 + 引擎先验。
+- `Windows.Media.Ocr`（zh-Hans，语言包随系统 `%SystemRoot%\OCR\zh-cn`）：真实帧读出
+  `野《剧` + `yeguodj.com` + 整行字幕；真实 5 帧雪碧图第 1/2/3/4 帧稳定给出 `野果短剧` / `yeguodj.com`。
+
+落地：系统 OCR 作主后端（`src/winocr.rs`），tesseract 降为「系统 OCR 无结果」兜底；
+行级输出（中文逐字成词，按词过滤会丢整条）、中文空格压缩、原生格尺寸送识别（放大反而掉识别率）、
+无语言包/非 Windows 优雅降级。
+
+判据：`verify_watermark_system_ocr.cjs` W1–W6 常态 6/6，`--teeth` 14/14（8 组反向必红）。
+规格 `feature-watermark-blacklist.md` BL8 台账 + §9 已收口。

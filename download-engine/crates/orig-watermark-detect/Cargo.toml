@@ -2,7 +2,7 @@
 name = "orig-watermark-detect"
 version.workspace = true
 edition.workspace = true
-description = "Standalone watermark-detect plugin: crop sprite tiles and OCR them via tesseract CLI (BUG-1250)"
+description = "Standalone watermark-detect plugin: OCR sprite tiles via Windows.Media.Ocr (primary) with tesseract CLI fallback (BUG-1250)"
 
 [dependencies]
 serde = { workspace = true, features = ["derive"] }
@@ -12,6 +12,13 @@ axum = "0.7"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
 dirs = "6"
 tracing = "0.1"
+
+# 系统 OCR 只在 Windows 上存在（`Windows.Media.Ocr`）。放 target 段是为了
+# 非 Windows 的 `cargo check` 不被 windows crate 的 Windows-only 依赖拖死。
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.101.0", features = ["Media_Ocr", "Graphics_Imaging", "Storage_Streams", "Foundation", "Globalization", "Win32_System_WinRT"] }
+windows-future = { version = "0.101.0", features = ["std"] }
+pollster = "1.0.3"
 
 [dev-dependencies]
 tokio = { workspace = true }

@@ -100,12 +100,15 @@ function check(src = PLUGIN, zh = ZH, en = EN) {
   ok('P5b 英文文案标注不代表无水印',
     /not.{0,20}without|does not mean|not.{0,10}no watermark/i.test(en))
 
-  // P6: 纯符号碎片不能进 hits。
+  // P6: 纯符号碎片不能进 hits。口径可以是「数个数 <2」也可以是「占比闸门」
+  // （`plausible_text`），两者都满足「‖/「/标点碎片被挡掉」，不锁死某一种写法。
+  const gate = /filter\(\|c\|\s*is_text_char\(\*c\)\)\.count\(\)\s*<\s*2/.test(src)
+    || (/fn\s+plausible_text/.test(src) && /plausible_text\(/.test(src))
   ok('P6 只保留至少 2 个字母/数字/汉字的词，过滤 ‖/「/标点碎片',
     /fn\s+is_text_char/.test(src)
     && /is_ascii_alphanumeric/.test(src)
     && /4e00/.test(src)
-    && /filter\(\|c\|\s*is_text_char\(\*c\)\)\.count\(\)\s*<\s*2/.test(src))
+    && gate)
 }
 
 check()
@@ -134,9 +137,13 @@ if (process.argv.includes('--teeth')) {
   const noEnv = PLUGIN.replace(/ORIG_WATERMARK_BRIGHTPASS_RADIUS/g, 'X')
   ok('L3 牙齿：删半径环境覆盖 ⇒ P3a 必红',
     noEnv !== PLUGIN && !/ORIG_WATERMARK_BRIGHTPASS_RADIUS/.test(noEnv))
-  // 去掉碎片过滤 ⇒ P6 必红（纯符号重新变成水印证据）。
-  const noFilter = PLUGIN.replace(/        if text\.chars\(\)\.filter\(\|c\|\s*is_text_char\(\*c\)\)\.count\(\) < 2 \{\n            continue\n        \}\n/, '')
-  ok('L3 牙齿：删碎片过滤 ⇒ P6 必红', noFilter !== PLUGIN && !/filter\(\|c\|\s*is_text_char\(\*c\)\)\.count\(\)\s*<\s*2/.test(noFilter))
+  // 去掉碎片过滤 ⇒ P6 必红（纯符号重新变成水印证据）。定义与调用一起改名，
+  // 才算真的没有这道闸门。
+  const noFilter = PLUGIN.replace(/plausible_text/g, 'identity_pass')
+  ok('L3 牙齿：删碎片过滤 ⇒ P6 必红',
+    noFilter !== PLUGIN
+    && !/plausible_text/.test(noFilter)
+    && !/filter\(\|c\|\s*is_text_char\(\*c\)\)\.count\(\)\s*<\s*2/.test(noFilter))
   const oldZh = ZH.replace(/"tg.probeNoText":\s*"[^"]*"/, '"tg.probeNoText": "本帧未识别出水印文字"')
   ok('L3 牙齿：文案回退绝对化 ⇒ P5a 必红',
     oldZh !== ZH && /本帧未识别出水印文字/.test(oldZh) && !(/OCR\s*未读出|未读出/.test(oldZh)))

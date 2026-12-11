@@ -14,6 +14,29 @@ use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+#[cfg(windows)]
+mod winocr;
+/// 非 Windows 平台没有 `Windows.Media.Ocr`：能力恒为不可用，识别恒返回错误，
+/// 调用方自动落到 tesseract 两路。保留同名接口是为了让主流程零 cfg 分支。
+#[cfg(not(windows))]
+mod winocr {
+    pub struct WinLine {
+        pub text: String,
+        pub x: f32,
+        pub y: f32,
+        pub w: f32,
+        pub h: f32,
+    }
+
+    pub fn available() -> bool {
+        false
+    }
+
+    pub fn ocr_rgb(_img: &image::RgbImage) -> Result<Vec<WinLine>, String> {
+        Err("windows-media-ocr unavailable on this platform".to_string())
+    }
+}
+
 /// BUG-1340：同时跑的 tesseract 进程数上界。实测单帧 ~1.3s，93 帧串行会撞上
 /// 插件 120s 超时；4 路并发把总耗时压到约 1/4，又不把 CPU/进程表打满。
 const OCR_CONCURRENCY: usize = 4;
@@ -76,6 +99,41 @@ fn is_text_char(c: char) -> bool {
     c.is_ascii_alphanumeric() || ('\u{4e00}'..='\u{9fff}').contains(&c)
 }
 
+fn is_cjk(c: char) -> bool {
+    ('\u{4e00}'..='\u{9fff}').contains(&c)
+}
+
+/// 文本可信度闸门：实义字符（字母/数字/汉字）≥2 且占比 ≥0.5。
+///
+/// 只数个数不够——`'、-t′薯)【'` 也有 2 个实义字符，但 8 个字符里 6 个是标点，
+/// 是 OCR 碎片而不是水印文字。按占比一刀切掉，才不会把垃圾当候选推到界面上。
+fn plausible_text(s: &str) -> bool {
+    let total = s.chars().filter(|c| !c.is_whitespace()).count();
+    if total == 0 {
+        return false
+    }
+    let good = s.chars().filter(|c| is_text_char(*c)).count();
+    good >= 2 && good * 2 >= total
+}
+
+/// 系统 OCR 会在中文逐字之间插空格（`野 《 剧`）。这里去掉**与汉字相邻**的空格，
+/// 保留拉丁词之间的空格（`HD 黄豆瓣短剧` 仍是两段），否则中文水印永远匹配不上名单。
+fn squeeze_cjk_spaces(s: &str) -> String {
+    let chars: Vec<char> = s.chars().collect();
+    let mut out = String::with_capacity(s.len());
+    for (i, c) in chars.iter().enumerate() {
+        if *c == ' ' || *c == '\u{3000}' {
+            let prev = i.checked_sub(1).and_then(|p| chars.get(p)).copied();
+            let next = chars.get(i + 1).copied();
+            if prev.map(is_cjk).unwrap_or(false) || next.map(is_cjk).unwrap_or(false) {
+                continue
+            }
+        }
+        out.push(*c);
+    }
+    out.trim().to_string()
+}
+
 /// 解析 tesseract `--psm 11 tsv` 输出。只取 level=5 的词行；bbox 是**格内**坐标，
 /// 调用方按 tile 原点平移成整图坐标。置信度低于阈值的噪声直接丢（WM5：只列候选，
 /// 不把低置信噪声伪造成候选）。
@@ -102,8 +160,8 @@ fn parse_tsv(tsv: &str, frame_index: u32, dx: i64, dy: i64, min_conf: f64, scale
         let text = cell(&cols, i_text).trim().to_string();
         // 纯符号（‖ / 「 / '_' / 逗号）是 tesseract 在纹理背景上的常见碎片，
         // 不能当水印证据送进 probe.texts（否则 UI 会显示一堆乱码标记）。
-        // 只保留至少 2 个字母/数字/汉字的词，与 media 侧 watermark_text_key 同口径。
-        if text.chars().filter(|c| is_text_char(*c)).count() < 2 {
+        // 口径与系统 OCR 路径一致：实义字符 ≥2 且占比 ≥0.5。
+        if !plausible_text(&text) {
             continue
         }
         let conf: f64 = cell(&cols, i_conf).parse().unwrap_or(0.0);
@@ -382,44 +440,89 @@ async fn detect(Json(req): Json<DetectRequest>) -> Json<DetectResponse> {
             // 每路 TSV 自带自己的 bbox 倍率：放大图 scale=upsample，亮色通行 scale=1。
             let mut tsvs: Vec<(String, u32)> = Vec::new();
             let mut tile_errs: Vec<String> = Vec::new();
-            let crop = tokio::task::spawn_blocking(move || crop_tile_from(&sprite, rect, upsample, &png_crop)).await
-                .unwrap_or_else(|e| Err(format!("crop task failed: {e}")));
-            match crop {
-                Ok(()) => match ocr_tile(&png, 11).await {
-                    Ok(t) => tsvs.push((t, upsample)),
-                    Err(e) => tile_errs.push(e),
-                },
-                Err(e) => tile_errs.push(e),
-            }
-            let native = tokio::task::spawn_blocking(move || crop_tile_from(&sprite_native, rect, 1, &native_crop)).await
-                .unwrap_or_else(|e| Err(format!("native crop task failed: {e}")));
-            match native {
-                Ok(()) => {
-                    let bright = tokio::task::spawn_blocking(move || {
-                        let original = image::open(&native_for_bright).map_err(|e| format!("reopen native tile failed: {e}"))?;
-                        bright_pass_tile(&original, &bright_crop)
-                    }).await.unwrap_or_else(|e| Err(format!("bright-pass task failed: {e}")));
-                    match bright {
-                        Ok(()) => match ocr_tile(&png_bright, BRIGHT_PASS_PSM).await {
-                            Ok(t) => tsvs.push((t, 1)),
-                            Err(e) => tile_errs.push(format!("bright-pass ocr: {e}")),
-                        },
-                        Err(e) => tile_errs.push(format!("bright-pass: {e}")),
+            // 主路径：Windows 系统 OCR（`Windows.Media.Ocr`）。整格**原生尺寸**送识别——
+            // 实测放大反而掉识别率（2278×978 回 0 词，1139×489 能读出域名）。
+            // 无语言包时 `available()` 为 false，直接跳过，由 tesseract 两路兜底。
+            let mut win_hits: Vec<OcrHit> = Vec::new();
+            if winocr::available() {
+                let sprite_win = Arc::clone(&sprite);
+                let win = tokio::task::spawn_blocking(move || -> Result<Vec<OcrHit>, String> {
+                    let img = sprite_win.to_rgb8();
+                    let (x, y, w, h) = rect;
+                    if x + w > img.width() || y + h > img.height() {
+                        return Err("tile outside sprite".to_string())
                     }
+                    let sub = image::imageops::crop_imm(&img, x, y, w, h).to_image();
+                    let lines_out = winocr::ocr_rgb(&sub)?;
+                    // 系统 OCR 无逐词置信度 ⇒ 记 100 分（不参与 min_conf 过滤），
+                    // 但同样要过「≥2 个实义字符」的碎片闸门（单字/纯标点一律丢）。
+                    Ok(lines_out
+                        .into_iter()
+                        .filter(|ln| {
+                            ln.text.chars().filter(|c| is_text_char(*c)).count() >= 2
+                        })
+                        .map(|ln| OcrHit {
+                            frame_index: idx,
+                            text: squeeze_cjk_spaces(&ln.text),
+                            bbox_x: x as i64 + ln.x.round() as i64,
+                            bbox_y: y as i64 + ln.y.round() as i64,
+                            bbox_w: ln.w.round() as i64,
+                            bbox_h: ln.h.round() as i64,
+                            confidence: 100.0,
+                        })
+                        .collect())
+                })
+                .await
+                .unwrap_or_else(|e| Err(format!("win-ocr task failed: {e}")));
+                match win {
+                    Ok(v) => win_hits = v,
+                    Err(e) => tile_errs.push(format!("win-ocr: {e}")),
                 }
-                Err(e) => tile_errs.push(e),
+            }
+            // 系统 OCR 可用 ⇒ 本格不再跑 tesseract。实测同一格 tesseract 只产碎片
+            // （`_'厂~〔歹`里i【果氨E』弓居‖`），汉字占比够高也过不了语义关，混进来
+            // 只会把真候选淹掉并白烧 CPU。tesseract 只在**没有系统 OCR**时兜底。
+            if !winocr::available() {
+                let crop = tokio::task::spawn_blocking(move || crop_tile_from(&sprite, rect, upsample, &png_crop)).await
+                    .unwrap_or_else(|e| Err(format!("crop task failed: {e}")));
+                match crop {
+                    Ok(()) => match ocr_tile(&png, 11).await {
+                        Ok(t) => tsvs.push((t, upsample)),
+                        Err(e) => tile_errs.push(e),
+                    },
+                    Err(e) => tile_errs.push(e),
+                }
+                let native = tokio::task::spawn_blocking(move || crop_tile_from(&sprite_native, rect, 1, &native_crop)).await
+                    .unwrap_or_else(|e| Err(format!("native crop task failed: {e}")));
+                match native {
+                    Ok(()) => {
+                        let bright = tokio::task::spawn_blocking(move || {
+                            let original = image::open(&native_for_bright).map_err(|e| format!("reopen native tile failed: {e}"))?;
+                            bright_pass_tile(&original, &bright_crop)
+                        }).await.unwrap_or_else(|e| Err(format!("bright-pass task failed: {e}")));
+                        match bright {
+                            Ok(()) => match ocr_tile(&png_bright, BRIGHT_PASS_PSM).await {
+                                Ok(t) => tsvs.push((t, 1)),
+                                Err(e) => tile_errs.push(format!("bright-pass ocr: {e}")),
+                            },
+                            Err(e) => tile_errs.push(format!("bright-pass: {e}")),
+                        }
+                    }
+                    Err(e) => tile_errs.push(e),
+                }
             }
             let _ = tokio::fs::remove_file(&png).await;
             let _ = tokio::fs::remove_file(&png_native).await;
             let _ = tokio::fs::remove_file(&png_bright).await;
-            (idx, rect, tsvs, tile_errs)
+            (idx, rect, win_hits, tsvs, tile_errs)
         });
     }
     let mut hits = Vec::new();
     let mut errs = Vec::new();
     while let Some(joined) = tasks.join_next().await {
         match joined {
-            Ok((idx, rect, tsvs, tile_errs)) => {
+            Ok((idx, rect, win_hits, tsvs, tile_errs)) => {
+                hits.extend(win_hits);
                 for (tsv, scale) in &tsvs {
                     hits.extend(parse_tsv(tsv, idx, rect.0 as i64, rect.1 as i64, min_conf, *scale));
                 }
@@ -445,6 +548,14 @@ async fn detect(Json(req): Json<DetectRequest>) -> Json<DetectResponse> {
 
 #[tokio::main]
 async fn main() {
+    // 能力自检入口：`--ocr-file <png>` 对单张图跑系统 OCR 并打印词级结果。
+    // 用途是「同一张真实帧上对比后端能力」，不走 HTTP，不改任何状态。
+    let argv: Vec<String> = std::env::args().collect();
+    if let Some(pos) = argv.iter().position(|a| a == "--ocr-file") {
+        let path = argv.get(pos + 1).cloned().unwrap_or_default();
+        ocr_file_report(&path);
+        return
+    }
     let port: u16 = std::env::var("ORIG_PLUGIN_PORT")
         .ok().and_then(|v| v.parse().ok()).unwrap_or(19832);
     let app = Router::new().route("/watermark/detect", post(detect));
@@ -452,6 +563,43 @@ async fn main() {
         .await
         .expect("bind loopback failed");
     axum::serve(listener, app).await.expect("serve failed");
+}
+
+/// `--ocr-file` 的实现：打印每个识别词与汇总，供人工/判据核对后端能力。
+fn ocr_file_report(path: &str) {
+    let img = match image::open(path) {
+        Ok(v) => v.to_rgb8(),
+        Err(e) => {
+            println!("{{\"ok\":false,\"error\":\"open failed: {e}\"}}");
+            return
+        }
+    };
+    match winocr::ocr_rgb(&img) {
+        Ok(lines) => {
+            let items: Vec<String> = lines
+                .iter()
+                .map(|w| {
+                    format!(
+                        "{{\"text\":{},\"x\":{:.0},\"y\":{:.0},\"w\":{:.0},\"h\":{:.0}}}",
+                        serde_json::to_string(&squeeze_cjk_spaces(&w.text)).unwrap_or_default(),
+                        w.x,
+                        w.y,
+                        w.w,
+                        w.h
+                    )
+                })
+                .collect();
+            println!(
+                "{{\"ok\":true,\"engine\":\"windows-media-ocr\",\"size\":[{},{}],\"count\":{},\"lines\":[{}]}}",
+                img.width(),
+                img.height(),
+                lines.len(),
+                items.join(",")
+            );
+        }
+        Err(e) => println!("{{\"ok\":false,\"engine\":\"windows-media-ocr\",\"error\":{}}}",
+            serde_json::to_string(&e).unwrap_or_default()),
+    }
 }
 
 #[cfg(test)]
@@ -478,6 +626,19 @@ mod tests {
         assert!(wire.get("frameIndex").is_some());
         assert!(wire.get("bboxX").is_some());
         assert!(wire.get("bbox_x").is_none());
+    }
+
+    /// 系统 OCR 的中文逐字空格必须压掉，否则「野 果 短 剧」永远匹配不上名单里的
+    /// 「野果短剧」；拉丁词之间的空格要保留（`HD 黄豆瓣短剧` 仍是两段）。
+    #[test]
+    fn squeeze_cjk_spaces_keeps_latin_word_gaps() {
+        assert_eq!(squeeze_cjk_spaces("野 果 短 剧"), "野果短剧");
+        assert_eq!(squeeze_cjk_spaces("》 野 《 剧"), "》野《剧");
+        assert_eq!(squeeze_cjk_spaces("HD 黄豆瓣短剧"), "HD黄豆瓣短剧");
+        assert_eq!(squeeze_cjk_spaces("yeguodj.com"), "yeguodj.com");
+        // 拉丁词之间的空格保留（`0 m` 不动）；只压与汉字相邻的空格。
+        assert_eq!(squeeze_cjk_spaces("hddi41 工 0 m"), "hddi41工0 m");
+        assert_eq!(squeeze_cjk_spaces("  "), "");
     }
 
     #[test]
