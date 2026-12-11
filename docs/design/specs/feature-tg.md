@@ -378,6 +378,31 @@ flowchart LR
 
 **已拍板 A + 悬停放大**（2026-12-09 用户「就按 A 来，悬停放大当前帧」），实现与判据的规格主落 `feature-play-interval-toggle.md §9`（本域只留裁定链接，不复制两份规格）。
 
+## 9.10 干净源择优：精确筛选 → 同集对比 → verdict 选主（BUG-1350，2026-12-11）
+
+> 需求主体（用户口述）：「集还需要评估视频是否干净，部分视频是加入了脏水印的视频，但是高清的，在没有更好的资源的情况下可以使用，但是如果有干净的视频，这些不要」。裁定见 `tg-clean-source-preference-design-2026-12-11.md §11`：未标居中（干净 > 未标 > 脏）、本轮全做 S1–S4、owner=TG 域产品负责人（按岗位核定）/ 每 stage ≤2 工作日 / 全部完成后原子验收。
+
+### 9.10.1 判据与边界
+- 三档只读 `media_item.watermark_verdict`：`1=干净` 优先、`0=未标` 居中、`2=脏水印` 靠后但**永不淘汰**；取不到不等于没有，禁止把 `0` 当干净、也禁止过滤 `2`。机器只列候选，不写 verdict、不自动切主。
+- 同档第二判据 = `height` 降序；`width`/`bitrate`/`quality_label` 不参与自动选主（实测非单调/命中率低）；用户显式指定恒为最高优先级。
+- 用户勾选与人工裁定权不可自动化替代；本域只加证据与排序，不改变入库提交口径（仍是勾选 ∩ 可见、默认不选）。
+
+### 9.10.2 剧集聚合条（第三栏内部，紧凑单行）
+- 位置：命中工作台 chip **之下**、命中列表之上；`data-testid="tg-filter-episode-bar"`，单行不换行、不占第二控件行，不恢复已 NG 的「关键字+集号+季号常驻条」。
+- 口径：与 chip 共用 `parseEpisodeRange`（`domains/tg/ingestLanding.ts`），显示 `E<n>(<单元数>)`；点 `data-testid="tg-filter-episode-E<n>"` 设置 `episodeChip`，与 chip 取 AND。点 E6 的结果必须恰好等于 chip 输入「第六集」的结果；独立解析实现必红。
+- 不碰 chip 既有语义（点框即光标/输入即搜索/回车固化/caption-only/上限12）与互斥开关语义；聚合条只新增一个筛选维度，不另造提交出口。
+
+### 9.10.3 同集来源对比区
+- 位置：选中 `episodeChip` 后在聚合条下展开，`data-testid="tg-filter-episode-compare"`；仅展示证据，不在此写入 verdict。
+- 取数：跨 `onlyMissing` / `onlyRegistered` 互斥开关取该集**全部**来源；已入库干净版与缺字节脏版必须同屏，沿用互斥只取一半必红。
+- 每行字段：`干净/未标/脏` 徽标（只读 verdict）+ `height×width`（无数据显示如实 `?`）+ 体积 + 时长 + 入库/字节态；比较区行保持只读，标记动作走既有来源行功能标记入口。
+
+### 9.10.4 选主接入与五道闸
+- `media_episode` 增 `primary_locked`（默认 0）、`quality_label`（可空），只走 `migrate()` 的 ALTER 补齐，不进建表批（旧库→新代码路径必须可迁移）。
+- 新增 `auto_pick_primary(ep)`：按「干净 > 未标 > 脏」分档、档内 `height` 降序；只在写路径重算；`primary_locked=1` 时整体短路；相等不切；切换留痕可撤销；脏版永不从 `media_episode_source` 删除。
+- 人工 `POST /api/media/episodes/:id/sources/primary` 置 `primary_locked=1`；摘除到源表空时重置 0；批处理禁写标题、修正归属只改归属不写标题。
+- 判据 V1–V7 见 `tg-clean-source-preference-handoff-2026-12-11.md §5.3`，与代码同批落 `tauri-shell/verify/`，反向变异必 FAIL + exit 1；verdict 读写真栈回读，stub 不算。
+
 ## 讨论节点台账
 
 | 代号 | 原话 / 时机 | 结论 | 落点 |
@@ -402,4 +427,5 @@ flowchart LR
 | `M25` | 2026-12-09 00:14 用户「收集规则点击后的默认全选问题,这里之前提过,默认是不选. 因为抽取内容是千分之1~10」 | **推翻 BUG-327 在本域的默认全选**：收集规则命中首屏零勾选，用户主动挑选；全选按钮保留 | 本文件 §9.5/§9.6；`TgFilterPanel.tsx` 首屏 effect；`verify_bug1315_filter_default_unselected.cjs`；git-bug BUG-1315 |
 | `M26` | 2026-12-09 用户 bin 反馈「入库预检出错,水印检测呢? 我记得筛选逻辑之前就定下了吧. : 未知：502 Bad Gateway: orig-tg unreachable at http://127.0.0.1:19787/api/tg/monitor/probe」 | **推翻「一律 unreachable」**：预检单独 120s 客户端、超时与连接失败分型；水印抽帧首帧从头部字节真解、跨时间裸字节如实 unknown，格式探测补尾部 moov 兜底；筛选逻辑（默认不选/chip）不动 | 本文件 §9.7；`orig-daemon/src/state.rs::build_probe_client` / `routes.rs::forward_tg_probe`；`orig-media/src/routes.rs::probe_tg_media_inner`；`verify_bug1316_probe_timeout_and_frames.cjs`；git-bug BUG-1316 `7b94cc3` |
 | `M27` | 2026-12-09 用户 bin 反馈「400 Bad Request [DELETE .../sources/4177?deleteLocal=1]，来源被下后，次来源内容删除失败」 | **推翻裸 bool query**：后端收字符串自行解析 1/0/true/false，非法值 422；BUG-1087 的引用计数与删字节纪律不动 | 本文件 §9.8；`orig-media/src/routes.rs::parse_delete_local/detach_episode_source`；`verify_bug1317_delete_local_query.cjs`；git-bug BUG-1317 `6a0d557` |
+| `M29` | 2026-12-11 用户「需求实现不完整」+ 移交档 §4 三项拍板 | 干净 > 未标 > 脏（未标居中）、本轮全做 S1–S4（单一 BUG-1350 原子验收）、owner/时限按建议值；第三栏内部只加剧集聚合条与同集对比区，chip/互斥/默认不选/第一栏/收集规则零改动 | 本文件 §9.10；`tg-clean-source-preference-design-2026-12-11.md` §11；`tg-clean-source-preference-handoff-2026-12-11.md` §4/§9 |
 | `M28` | 2026-12-09 用户截图 +「媒体库详情编辑这样不行啊.图片也看不清,点击也无法确认起始/终点. 我的设想是绿条按照比率上面显示雪碧图,就和播放的进度条一样. 你觉得呢?」；随后裁定「就按 A 来，悬停放大当前帧」 | 采用方案 A：帧按 sec/D 铺到绿条、绿带半透明覆盖、手柄保留、格子网格移除、悬停放大、端点可见。**已实现**（属播放区间域，规格主落在 `feature-play-interval-toggle.md §9`） | `feature-play-interval-toggle.md` §9 / M18；`SkipSegmentEditor.tsx`；`verify_bug1318_sprite_on_track.cjs` / `verify_bug1318_live_geometry.cjs`；git-bug BUG-1318 `0a8cae0` |
