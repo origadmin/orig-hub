@@ -2238,5 +2238,12 @@
   "tg.filterSkipWatermarkHint": "规则来源：入库前探测的脏水印标记，或识别文字命中黑态名单。默认关闭；开启后命中的集自动取消勾选，仍可逐集手动勾选覆盖。",
   "tg.filterWatermarkSkipped": "按水印规则跳过 {n} 集",
   "tg.filterWatermarkRuleSource": "规则来源：探测 verdict=脏 或 名单态=黑；手动勾选可覆盖本集。",
+  "tg.filterEpisodeBarLabel": "剧集",
+  "tg.filterEpisodeClear": "取消按集",
+  "tg.filterEpisodeCompareTitle": "第 {n} 集 · {total} 个来源",
+  "tg.filterEpisodeCompareSource": "来源：跨缺失/已入库全集；仅作对比，不改变勾选。",
+  "tg.filterEpisodeCompareEmpty": "这一集暂无可对比来源。",
+  "tg.filterEpisodeCompareRegistered": "已入库",
+  "tg.filterEpisodeCompareMissing": "未入库",
   "tg.probeNoText": "OCR 未读出文字（不代表无水印，请看上方抽样帧）"
 }

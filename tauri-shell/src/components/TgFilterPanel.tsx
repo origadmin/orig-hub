@@ -336,6 +336,22 @@ export function chipMatchesUnit(
   return chips.every((chip) => text.includes(foldAscii(chip)))
 }
 
+/**
+ * BUG-1350：剧集聚合条与 chip 共用 `parseEpisodeRange` 真源。
+ * 只读 caption（chip 的 caption-only 口径），区间展开成每个集号，按升序去重；
+ * 不读 fileName，避免聚合条与 chip 对同一条命中给出不同集。
+ */
+function episodeNumbersOfUnit(u: HitUnit, rules: EpisodeParseRules): number[] {
+  const slots = new Set<number>()
+  for (const m of u.members) {
+    const { hint, hintEnd } = parseEpisodeRange(m.caption, rules)
+    if (hint == null) continue
+    const end = hintEnd != null && hintEnd > hint ? Math.min(hintEnd, hint + 999) : hint
+    for (let n = hint; n <= end; n += 1) slots.add(n)
+  }
+  return [...slots].sort((a, b) => a - b)
+}
+
 /** 一次输入拆多片：中英文逗号/换行分隔，空片与重复片丢弃，上限 12 片。 */
 export function parseKeywordChips(raw: string | null | undefined): string[] {
   const out: string[] = []
@@ -545,6 +561,8 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
     [customEpisodePatterns, useBuiltinEpisodePatterns, enabledEpisodePatterns],
   )
   const [hits, setHits] = useState<TgMonitorFilterHit[]>([])
+  /** BUG-1350：同集对比区专用全集，显式绕开 onlyRegistered 服务端过滤。 */
+  const [compareHits, setCompareHits] = useState<TgMonitorFilterHit[]>([])
   const [loading, setLoading] = useState(true)
   const [loadingMore, setLoadingMore] = useState(false)
   /** 还有没有下一页（满一页单元才可能有；短页 = 到底） */
@@ -699,9 +717,12 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
   const [keywordChips, setKeywordChips] = useState<string[]>(() => parseKeywordChips(filter.keyword))
   /** M21：输入框常驻；草稿本身即搜索词，回车才固化为标签。 */
   const [chipDraft, setChipDraft] = useState('')
+  /** BUG-1350：剧集聚合条选中的集号；null = 不按集收敛（与 chip 取 AND）。 */
+  const [episodeChip, setEpisodeChip] = useState<number | null>(null)
   useEffect(() => {
     setKeywordChips(parseKeywordChips(filter.keyword))
     setChipDraft('')
+    setEpisodeChip(null)
   }, [filter.id, filter.keyword])
 
   /** 草稿参与实时 AND 过滤：输入即搜索，不等回车（M21）。 */
@@ -710,9 +731,39 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
     return draft && !keywordChips.includes(draft) ? [...keywordChips, draft] : keywordChips
   }, [keywordChips, chipDraft])
 
+  /** BUG-1350：聚合条计数与 chip 同一份已加载单元，同一 `parseEpisodeRange` 真源。 */
+  const episodeBarEntries = useMemo(() => {
+    const counts = new Map<number, number>()
+    for (const u of units) {
+      for (const n of episodeNumbersOfUnit(u, episodeRules)) counts.set(n, (counts.get(n) ?? 0) + 1)
+    }
+    return [...counts.entries()].sort((a, b) => a[0] - b[0]).map(([n, count]) => ({ n, count }))
+  }, [units, episodeRules])
+
   const chipFilteredUnits = useMemo(
-    () => units.filter((u) => chipMatchesUnit(effectiveChips, u.members)),
-    [units, effectiveChips],
+    () => units.filter((u) => chipMatchesUnit(effectiveChips, u.members)
+      && (episodeChip === null || episodeNumbersOfUnit(u, episodeRules).includes(episodeChip))),
+    [units, effectiveChips, episodeChip, episodeRules],
+  )
+
+  /** BUG-1350：选中集后另取一条不带 onlyRegistered 的首屏，跨互斥开关取全集做对比。 */
+  useEffect(() => {
+    if (episodeChip === null) {
+      setCompareHits([])
+      return
+    }
+    let alive = true
+    void listTgMonitorFilterMessages(filter.id, PAGE_SIZE, undefined, { onlyRegistered: false })
+      .then((items) => { if (alive) setCompareHits(items) })
+      .catch(() => { if (alive) setCompareHits([]) })
+    return () => { alive = false }
+  }, [episodeChip, filter.id])
+
+  const compareUnits = useMemo(
+    () => episodeChip === null
+      ? []
+      : groupHits(compareHits).filter((u) => episodeNumbersOfUnit(u, episodeRules).includes(episodeChip)),
+    [compareHits, episodeChip, episodeRules],
   )
 
   const addKeywordChips = useCallback((raw: string) => {
@@ -1604,6 +1655,86 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
         </span>
       </header>
 
+      {/* BUG-1350：剧集聚合条。chip 之下的紧凑单行，横向滚动，不占第二控件行。 */}
+      {episodeBarEntries.length > 0 ? (
+        <div className="shrink-0 border-b border-border-subtle/60 px-3 py-1" data-testid="tg-filter-episode-bar">
+          <div className="flex items-center gap-1.5 overflow-x-auto whitespace-nowrap">
+            <span className="shrink-0 text-[11px] text-muted">{t('tg.filterEpisodeBarLabel')}</span>
+            {episodeBarEntries.map(({ n, count }) => (
+              <button
+                key={n}
+                type="button"
+                data-testid={`tg-filter-episode-E${n}`}
+                data-active={episodeChip === n ? '1' : '0'}
+                onClick={() => setEpisodeChip((prev) => (prev === n ? null : n))}
+                className={cn(
+                  'shrink-0 rounded border px-1.5 py-0.5 text-[11px] tabular-nums transition-colors',
+                  episodeChip === n
+                    ? 'border-accent/60 bg-accent/10 text-accent'
+                    : 'border-border-subtle/60 text-fg-mid hover:border-accent/40 hover:text-fg-strong',
+                )}
+              >
+                E{n}({count})
+              </button>
+            ))}
+            {episodeChip !== null ? (
+              <button
+                type="button"
+                data-testid="tg-filter-episode-clear"
+                onClick={() => setEpisodeChip(null)}
+                className="shrink-0 rounded border border-border-subtle/60 px-1.5 py-0.5 text-[11px] text-muted hover:text-fg-strong"
+              >
+                {t('tg.filterEpisodeClear')}
+              </button>
+            ) : null}
+          </div>
+        </div>
+      ) : null}
+
+      {/* BUG-1350：同集来源对比区。跨互斥开关取全集，只读展示证据，不写 verdict。 */}
+      {episodeChip !== null ? (
+        <div className="shrink-0 border-b border-border-subtle/60 bg-surface/20 px-3 py-1.5" data-testid="tg-filter-episode-compare">
+          <p className="text-[11px] text-muted">
+            {t('tg.filterEpisodeCompareTitle', { n: episodeChip, total: compareUnits.length })}
+            <span className="ml-2">{t('tg.filterEpisodeCompareSource')}</span>
+          </p>
+          {compareUnits.length === 0 ? (
+            <p className="mt-1 text-[11px] text-muted" data-testid="tg-filter-episode-compare-empty">
+              {t('tg.filterEpisodeCompareEmpty')}
+            </p>
+          ) : (
+            <div className="mt-1 space-y-0.5">
+              {compareUnits.map((u) => {
+                const m = u.members.find((x) => x.type === 'video' || x.type === 'photo') ?? u.members[0]
+                const v = watermarkMarkVerdict(u)
+                return (
+                  <div
+                    key={u.key}
+                    data-testid="tg-filter-episode-compare-row"
+                    data-unit-key={u.key}
+                    data-verdict={v}
+                    className="flex items-center gap-2 rounded border border-border-subtle/40 bg-surface/30 px-2 py-0.5 text-[11px] text-fg-mid"
+                  >
+                    <span className={v === WATERMARK_VERDICT_DIRTY ? 'text-danger' : v === WATERMARK_VERDICT_ORIGINAL ? 'text-success' : 'text-muted'}>
+                      {t(watermarkVerdictLabelKey(v))}
+                    </span>
+                    <span className="min-w-0 flex-1 truncate" title={m?.caption ?? ''}>
+                      {unitRawTitle(u)}
+                    </span>
+                    <span className="shrink-0 tabular-nums">{m?.width && m?.height ? `${m.width}×${m.height}` : '?'}</span>
+                    <span className="shrink-0 tabular-nums">{m?.size ? `${Math.round(m.size / 1024)} KB` : '?'}</span>
+                    <span className="shrink-0 tabular-nums">{m?.duration ? `${m.duration}s` : '?'}</span>
+                    <span className="shrink-0 text-muted">
+                      {m?.registered === true ? t('tg.filterEpisodeCompareRegistered') : t('tg.filterEpisodeCompareMissing')}
+                    </span>
+                  </div>
+                )
+              })}
+            </div>
+          )}
+        </div>
+      ) : null}
+
       {/* M17：旧后端（TG sidecar 进程未随 bin 更新）不返回 registered 字段 ⇒
           显式提示，禁止把 undefined 当 false 静默筛空。 */}
       {registeredUnsupported ? (
@@ -1666,6 +1797,7 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
               <div
                 key={k}
                 data-testid={isAlbum ? 'tg-filter-group' : 'tg-filter-hit'}
+                data-unit-key={k}
                 // BUG-437：会话内新到的命中标出来（用户要「新数据用其他颜色标识」）。
                 // 只是标记、不改变可用性 —— 它照样能勾、能入库，与老命中的差别只在眼睛。
                 data-new-hit={isNew ? '1' : undefined}

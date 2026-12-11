@@ -2238,5 +2238,12 @@
   "tg.filterSkipWatermarkHint": "Rule source: a dirty watermark verdict from pre-ingest probing, or recognized text in the black state of the watermark list. Off by default; matched sets are auto-deselected and can still be re-checked per set.",
   "tg.filterWatermarkSkipped": "Skipped {n} set(s) by watermark rule",
   "tg.filterWatermarkRuleSource": "Rule source: verdict=dirty or list state=black; manual check overrides this set.",
+  "tg.filterEpisodeBarLabel": "Episodes",
+  "tg.filterEpisodeClear": "Clear episode",
+  "tg.filterEpisodeCompareTitle": "Episode {n} · {total} source(s)",
+  "tg.filterEpisodeCompareSource": "Source: full set across missing/ingested; comparison only, selection unchanged.",
+  "tg.filterEpisodeCompareEmpty": "No comparable sources for this episode.",
+  "tg.filterEpisodeCompareRegistered": "Ingested",
+  "tg.filterEpisodeCompareMissing": "Not ingested",
   "tg.probeNoText": "OCR did not read any text (this does not mean there is no watermark; check the sampled frames above)"
 }

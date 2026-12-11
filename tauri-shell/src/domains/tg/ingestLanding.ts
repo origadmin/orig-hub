@@ -124,13 +124,44 @@ export interface EpisodeParseRules {
   enabledBuiltin?: readonly string[]
 }
 
+/**
+ * BUG-1350：中文数字集号归一到阿拉伯数字（`第六集` → `第6集`）。
+ * 只处理 `第…集/话/期/回`，不改字幕/正文里的其他数字，也不改变既有数字规则优先级；
+ * 与剧集聚合条共用同一真源，保证点 E6 与 chip 输入「第六集」得到同一结果集。
+ */
+const CN_DIGIT: Record<string, number> = {
+  零: 0, 〇: 0, 一: 1, 二: 2, 两: 2, 三: 3, 四: 4, 五: 5,
+  六: 6, 七: 7, 八: 8, 九: 9,
+}
+function cnNumberValue(raw: string): number | null {
+  if (!raw) return null
+  if (raw === '十') return 10
+  if (raw.includes('十')) {
+    const [a, b] = raw.split('十')
+    const tens = a === '' ? 1 : CN_DIGIT[a]
+    const ones = b === '' ? 0 : CN_DIGIT[b]
+    if (tens === undefined || ones === undefined) return null
+    return tens * 10 + ones
+  }
+  if (raw.length === 1) return CN_DIGIT[raw] ?? null
+  const digits = [...raw].map((c) => CN_DIGIT[c])
+  if (digits.some((d) => d === undefined)) return null
+  return Number(digits.join(''))
+}
+function normalizeCnEpisodeText(text: string): string {
+  return text.replace(/第([零〇一二两三四五六七八九十]+)([集话期回])/g, (whole, raw: string, suffix: string) => {
+    const n = cnNumberValue(raw)
+    return n == null ? whole : `第${n}${suffix}`
+  })
+}
+
 /** 从标题解析集号 + 区间终点。兼容 `S..E..`、裸区间与单号；自定义规则优先。 */
 export function parseEpisodeRange(
   text?: string | null,
   rules: EpisodeParseRules = {},
 ): { hint: number | null; hintEnd: number | null } {
   if (!text) return { hint: null, hintEnd: null }
-  const s = text.replace(/\s+/g, '')
+  const s = normalizeCnEpisodeText(text.replace(/\s+/g, ''))
   const enabled = rules.enabledBuiltin
   const builtin = rules.useBuiltin === false
     ? []
