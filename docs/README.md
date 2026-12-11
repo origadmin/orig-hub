@@ -402,6 +402,7 @@
 | `docs/design/decisions/sprite-frame-clarity-2026-12-08.md` | media-library | engine+shell | decided | 2026-12-08 | 否 | BUG-1301；单格背景百分比映射 + 单格长边 384 + JPEG 高质量编码 + SPRITE_REV v4 |
 | `docs/design/decisions/stream-ingest-plugin-2026-11-19.md` | governance | engine+shell | decided | 2026-11-19 | 否 | projects/orig-hub-stream-ingest（独立插件项目）；hub 侧零改动（复用 `/api/media/ohc`、`/ohc/meta`、`/ohc/segment` 与声明式 `PluginPage`） |
 | `docs/design/decisions/tg-clean-source-preference-design-2026-12-11.md` | tg | engine+shell | draft | 2026-12-11 | 否 | 本档（设计与评估，不改产品代码、不新建 BUG） |
+| `docs/design/decisions/tg-clean-source-preference-handoff-2026-12-11.md` | tg | engine+shell | draft | 2026-12-11 | 否 | 设计文档 + 移交说明，零产品代码改动、未新建 BUG |
 | `docs/design/decisions/tg-core-action-and-image-basics-2026-11-24.md` | tg | shell | decided | 2026-11-24 | 否 | tauri-shell/src/components/tg/TgCardSpec.tsx（viewMedia/primaryAction）、tauri-shell/src/components/tg/TgMediaCard.tsx（onMediaActivate/primaryAction）、tauri-shell/src/components/TgPanel.tsx（入库主位/相册单层网格/服务消息弱化）、docs/rules/tg-card-standard.md §5、tauri-shell/verify/verify_tg_card_standard.cjs（+2 牙） |
 | `docs/design/decisions/tg-data-flow-and-monitor-assessment-2026-12-03.md` | tg | engine+shell | decided | 2026-12-03 | 否 | 已实施（BUG-1251 ①②③；判据 verify_bug1251_tg_data_flow.cjs） |
 | `docs/design/decisions/tg-db-capability-and-plugin-security-review-2026-11-26.md` | tg | engine+shell | draft | 2026-11-26 | 否 | 无（本轮只出文档） |
