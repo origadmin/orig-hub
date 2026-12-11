@@ -2245,5 +2245,12 @@
   "tg.filterEpisodeCompareEmpty": "No comparable sources for this episode.",
   "tg.filterEpisodeCompareRegistered": "Ingested",
   "tg.filterEpisodeCompareMissing": "Not ingested",
-  "tg.probeNoText": "OCR did not read any text (this does not mean there is no watermark; check the sampled frames above)"
+  "tg.probeNoText": "OCR did not read any text (this does not mean there is no watermark; check the sampled frames above)",
+  "tg.watermarkColor.black": "Black (suspected third-party watermark)",
+  "tg.watermarkColor.white": "White (confirmed clean)",
+  "tg.watermarkColor.unconfirmed": "Unconfirmed (not yet judged)",
+  "tg.watermarkIngestConfirmTitle": "Confirm whether to accept this watermark",
+  "tg.watermarkIngestConfirmBody": "Watermark marks were detected on the following {n} item(s). Confirm before ingesting.",
+  "tg.watermarkIngestAccept": "Accept and ingest",
+  "tg.watermarkIngestCancel": "Cancel, do not ingest"
 }

@@ -218,6 +218,20 @@ export function watermarkVerdictLabelKey(v?: number | null): string {
       : 'media.watermark.unknown'
 }
 
+/**
+ * BL11 / BUG-1351：水印颜色的三态语义（用户 2026-12-11 "颜色代表黑/白/未确认"）。
+ * 这是 verdict 的**展示语义**，不写库、不改 verdict 唯一真源：
+ *   - 疑似第三方脏水印（verdict=2）→ black
+ *   - 确认原厂/干净（verdict=1）→ white
+ *   - 未判定/未标注（verdict=0）→ unconfirmed（必须可见，不得当成"没有水印"）
+ * 三态都返回值，调用方据此渲染 `data-color`，未确认态不再隐藏徽标。
+ */
+export function watermarkColorOf(v?: number | null): 'black' | 'white' | 'unconfirmed' {
+  if (v === WATERMARK_VERDICT_DIRTY) return 'black'
+  if (v === WATERMARK_VERDICT_ORIGINAL) return 'white'
+  return 'unconfirmed'
+}
+
 /** 内容类型 → i18n 键；未知值绝不透出原串（同 `kindLabelKey` 的 BUG-258 纪律）。 */
 export function contentTypeLabelKey(ct?: string | null): string {
   return CONTENT_TYPES.includes(ct as ContentType)

@@ -38,6 +38,7 @@ import {
   WATERMARK_VERDICT_ORIGINAL,
   WATERMARK_VERDICT_UNKNOWN,
   watermarkVerdictLabelKey,
+  watermarkColorOf,
   addBlacklist,
   listBlacklist,
   type ContentType,
@@ -67,6 +68,7 @@ import type { EpisodeParseRules } from '../domains/tg/ingestLanding'
 import { guessBatchTitle, guessIngestTitle } from '../domains/tg/ingestTitle'
 import { useStore } from '../store/useStore'
 import { Button } from './ui/button'
+import { DialogShell } from './ui/dialog'
 import { NativeSelect } from './ui/select'
 import { TOOLBAR_FIELD_HEIGHT } from './ui/clearable-input'
 import { TokenSearchInput } from './ui/token-search-input'
@@ -900,6 +902,46 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
     [probes, watermarkVerdicts, unitRefs],
   )
 
+  /* ---- BL11 / BUG-1351：颜色三态语义 + 水印文字内容标识 + 入库接受确认闸门 ---- */
+
+  /**
+   * 该单元的水印文字原文（"是什么水印"的内容标识）。只来自探测 OCR 文字，
+   * 与展开区 `recognizedTextsOf()` 同源；没有文字返回空串，徽标显示"未识别"。
+   */
+  function watermarkTextOf(u: (typeof units)[number]): string {
+    return (probes[u.key]?.result?.watermark?.texts ?? [])
+      .filter((x) => typeof x === 'string' && x.trim().length > 0)
+      .join(' ')
+  }
+
+  /**
+   * 该单元是否带"可确认的水印标识"：有 OCR 水印文字，或已入库有明确黑/白判定。
+   * verdict=0 且无文字 = 完全没识别出水印 ⇒ 不弹确认（无内容可确认）。
+   * 这是入库闸门的作用域，不是判定门禁：黑 != 不可入库，确认后照样入队。
+   */
+  const watermarkConfirmTargetsOf = useCallback((u: (typeof units)[number]): boolean => {
+    const wm = probes[u.key]?.result?.watermark
+    if ((wm?.texts ?? []).some((x) => typeof x === 'string' && x.trim().length > 0)) return true
+    for (const { ref } of unitRefs(u)) {
+      const v = watermarkVerdicts[ref]
+      if (v === WATERMARK_VERDICT_DIRTY || v === WATERMARK_VERDICT_ORIGINAL) return true
+    }
+    return false
+  }, [probes, watermarkVerdicts, unitRefs])
+
+  /**
+   * 入库前的会话确认闸门：目标非空时挂起 Promise，用户点「接受并入库」resolve(true)，
+   * 点取消 / ✕ / Esc（DialogShell onClose）resolve(false)。不持久化、不写 verdict、不改名单。
+   */
+  const [ingestWatermarkConfirm, setIngestWatermarkConfirm] = useState<{
+    targets: string[]
+    resolve: (accepted: boolean) => void
+  } | null>(null)
+  const confirmWatermarkAccept = useCallback((targetKeys: string[]): Promise<boolean> => {
+    if (targetKeys.length === 0) return Promise.resolve(true)
+    return new Promise((resolve) => setIngestWatermarkConfirm({ targets: targetKeys, resolve }))
+  }, [])
+
   /** BL10：按集计算规则命中；规则关闭时空集，不改变任何既有勾选/标记语义。 */
   const skippedKeys = useMemo(
     () => skipWatermarkHit
@@ -1268,6 +1310,12 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
       ? await onChooseIngestTitle(defaultTitle, picked.length, groupDescs)
       : { title: defaultTitle }
     if (!choice) return
+    // BL11 / BUG-1351：入库前"是否接受该水印"确认闸门。只对带水印标识的选中项弹确认；
+    // 取消 ⇒ 整批不入队（无"一半入队"中间态）；确认 ⇒ 继续原入队流程。
+    // 闸门是会话态：不写 verdict、不改名单、不改 selected，只拦截/放行 enqueueCacheTask。
+    const wmTargets = picked.filter((u) => watermarkConfirmTargetsOf(u)).map((u) => u.key)
+    const accepted = await confirmWatermarkAccept(wmTargets)
+    if (!accepted) return
     setIngesting(true)
     setNotice(null)
     let queued = 0
@@ -1369,7 +1417,8 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
     }
     setNotice(queued === 0 ? t('tg.filterIngestNone') : t('tg.filterIngestDone', { n: queued }))
     onIngested?.(queued)
-  }, [onIngested, t])
+    // BL11：闸门函数必须进依赖，否则 submitIngest 闭包捕获首次渲染的空 probes ⇒ 永不弹确认。
+  }, [onIngested, t, watermarkConfirmTargetsOf, confirmWatermarkAccept])
 
   const ingest = useCallback(async () => {
     // BUG-1194 / M3：被 chip/开关隐藏但仍勾选的单元不下发，杜绝「看不见却被入库」。
@@ -1837,22 +1886,36 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
                   albumN={isAlbum ? u.members.length : undefined}
                   status={
                     <>
-                    {markVerdict === WATERMARK_VERDICT_UNKNOWN ? null : (
-                      <span
-                        className={
-                          markVerdict === WATERMARK_VERDICT_DIRTY
-                            ? 'text-danger'
-                            : markVerdict === WATERMARK_VERDICT_ORIGINAL
-                              ? 'text-success'
-                              : 'text-muted'
-                        }
-                        title={t(watermarkVerdictLabelKey(markVerdict))}
-                        data-testid="tg-filter-watermark-mark"
-                        data-verdict={markVerdict}
-                      >
-                        {t(watermarkVerdictLabelKey(markVerdict))}
-                      </span>
-                    )}
+                    {/* BL11：三态色语义（黑/白/未确认）+ 水印文字内容标识。
+                        未确认态（verdict=0）也必须可见 —— 旧版 null 隐藏会被误读成"没有水印"。 */}
+                    {(() => {
+                      const wmColor = watermarkColorOf(markVerdict)
+                      const wmText = watermarkTextOf(u)
+                      return (
+                        <span
+                          className={cn(
+                            'inline-flex items-center gap-1',
+                            wmColor === 'black'
+                              ? 'text-danger'
+                              : wmColor === 'white'
+                                ? 'text-success'
+                                : 'text-muted',
+                          )}
+                          title={t(watermarkVerdictLabelKey(markVerdict))}
+                          data-testid="tg-filter-watermark-mark"
+                          data-verdict={markVerdict}
+                          data-color={wmColor}
+                          data-watermark-text={wmText}
+                        >
+                          <span>{t(watermarkVerdictLabelKey(markVerdict))}</span>
+                          {wmText ? (
+                            <span className="font-medium" data-testid="tg-filter-watermark-text">
+                              {wmText}
+                            </span>
+                          ) : null}
+                        </span>
+                      )
+                    })()}
                     {/* BL10：按集标记「已被规则跳过」；手动勾选仍可覆盖，不是不可入库门禁。 */}
                     {skipWatermarkHit && watermarkRuleHitOf(u, probes[k]?.result?.watermark) ? (
                       <span
@@ -2326,6 +2389,88 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
           onIndexChange={(i) => setFrameViewer((v) => (v ? { ...v, index: i } : v))}
           onClose={() => setFrameViewer(null)}
         />
+      ) : null}
+
+      {/* BL11 / BUG-1351：入库前"是否接受该水印"确认闸门。列出带标识项的水印文字与颜色语义，
+          取消/✕/Esc 都 resolve(false) 不入队；只有显式接受才 resolve(true) 继续入队。 */}
+      {ingestWatermarkConfirm ? (
+        <DialogShell
+          title={t('tg.watermarkIngestConfirmTitle')}
+          testId="tg-watermark-ingest-confirm"
+          panelTestId="tg-watermark-ingest-confirm-panel"
+          onClose={() => {
+            ingestWatermarkConfirm.resolve(false)
+            setIngestWatermarkConfirm(null)
+          }}
+        >
+          <div className="w-full rounded-lg border border-border-subtle bg-surface p-5 shadow-2xl">
+            <h2 className="pr-8 text-sm font-semibold text-fg-strong">
+              {t('tg.watermarkIngestConfirmTitle')}
+            </h2>
+            <p className="mt-2 text-[12px] leading-relaxed text-fg-mid">
+              {t('tg.watermarkIngestConfirmBody', { n: ingestWatermarkConfirm.targets.length })}
+            </p>
+            <ul className="mt-3 max-h-48 space-y-1 overflow-y-auto" data-testid="tg-watermark-ingest-targets">
+              {units
+                .filter((u) => ingestWatermarkConfirm.targets.includes(u.key))
+                .map((u) => {
+                  const v = watermarkMarkVerdict(u)
+                  const color = watermarkColorOf(v)
+                  const wmText = watermarkTextOf(u)
+                  return (
+                    <li
+                      key={u.key}
+                      className="flex items-center gap-2 rounded border border-border-subtle/50 bg-surface/40 px-2 py-1 text-[12px]"
+                      data-color={color}
+                    >
+                      <span
+                        className={cn(
+                          'shrink-0',
+                          color === 'black'
+                            ? 'text-danger'
+                            : color === 'white'
+                              ? 'text-success'
+                              : 'text-muted',
+                        )}
+                      >
+                        {t(`tg.watermarkColor.${color}`)}
+                      </span>
+                      <span className="min-w-0 flex-1 truncate text-fg-mid" title={unitRawTitle(u)}>
+                        {unitRawTitle(u)}
+                      </span>
+                      <span className="shrink-0 font-medium text-fg-strong">
+                        {wmText || t('tg.probeNoText')}
+                      </span>
+                    </li>
+                  )
+                })}
+            </ul>
+            <div className="mt-4 flex items-center justify-end gap-2">
+              <Button
+                variant="secondary"
+                size="sm"
+                data-testid="tg-watermark-ingest-cancel"
+                onClick={() => {
+                  ingestWatermarkConfirm.resolve(false)
+                  setIngestWatermarkConfirm(null)
+                }}
+              >
+                {t('tg.watermarkIngestCancel')}
+              </Button>
+              <Button
+                variant="default"
+                size="sm"
+                data-testid="tg-watermark-ingest-accept"
+                onClick={() => {
+                  ingestWatermarkConfirm.resolve(true)
+                  setIngestWatermarkConfirm(null)
+                }}
+              >
+                {t('tg.watermarkIngestAccept')}
+              </Button>
+            </div>
+          </div>
+        </DialogShell>
       ) : null}
 
       {/* BUG-1168：不再有第二弹窗。目标剧集弹窗提交后直接落位。 */}

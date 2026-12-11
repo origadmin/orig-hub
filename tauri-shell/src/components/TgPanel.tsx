@@ -93,6 +93,7 @@ import {
   findMediaItemsByRefs,
   moveItemToSlot,
   attachEpisodeImages,
+  watermarkColorOf,
 } from '../api/media'
 import type { MediaSeries, ContentType } from '../api/media'
 import { loadSeriesCatalog } from '../lib/seriesCatalog'
@@ -6059,6 +6060,18 @@ function FilterCacheDialog(props: {
   /** BL10：副入口同样默认折叠成一行，展开后才占卡片高度。 */
   const [cacheProbeExpanded, setCacheProbeExpanded] = useState(false)
   /**
+   * BL11 / BUG-1351：副入口入库前"是否接受该水印"确认闸门（会话态）。
+   * 探测拿到水印文字/黑白判定时，提交前先弹确认；取消 ⇒ props.onSubmit 不调用。
+   */
+  const [cacheWmConfirm, setCacheWmConfirm] = useState<{ resolve: (ok: boolean) => void } | null>(null)
+  const confirmCacheWatermark = useCallback((): Promise<boolean> => {
+    const wm = probe.result?.watermark
+    const hasMark = (wm?.texts ?? []).some((x) => x && x.trim())
+      || wm?.verdict === 2 || wm?.verdict === 1
+    if (!hasMark) return Promise.resolve(true)
+    return new Promise((resolve) => setCacheWmConfirm({ resolve }))
+  }, [probe.result])
+  /**
    * BUG-1341：副入口五帧同样必须可放大看水印。64×48 缩略图看不清画面小字，
    * 与主入口共用统一灯箱；unknown 帧不占灯箱位，避免翻到空白页被读成「无水印」。
    */
@@ -6592,7 +6605,7 @@ function FilterCacheDialog(props: {
   const backendNumberingMode =
     effectiveNumbering === 'byTitle' ? 'fromStart' : effectiveNumbering
 
-  const submit = () => {
+  const submit = async () => {
     // BUG-1219：目标季已有集号在异步读取中时，epMaxInSeason=0 只是占位，
     // 不能拿它静默推断并落库——那正是「显示 EP18、实际应接 EP17」的源头。
     if (chosen != null && seasonRows == null && !seasonRowsErr) {
@@ -6608,6 +6621,8 @@ function FilterCacheDialog(props: {
       )
       return
     }
+    // BL11：入库前"是否接受该水印"确认闸门（有水印标识才弹；取消整批不提交）。
+    if (!(await confirmCacheWatermark())) return
     trace('ingest.dialog.submit', { chosen: chosen != null, numbered: landingRows.length, mode: effectiveNumbering })
     /**
      * ★ BUG-1051：落位真源 = landingRows（逐行 EP 编辑 / 上下移 / 编号设置都写它）。
@@ -6752,6 +6767,29 @@ function FilterCacheDialog(props: {
                   className="flex w-full items-center gap-2 rounded border border-border-subtle/50 bg-surface/30 px-2 py-1 text-left text-[12px] text-muted hover:ring-1 hover:ring-accent/50"
                 >
                   <span>{t('tg.probeSummaryTexts', { n: probe.result?.watermark?.texts?.length ?? 0 })}</span>
+                  {/* BL11：副入口同样显示水印颜色三态 + 文字内容标识，与主入口同口径。 */}
+                  {probe.result?.watermark ? (
+                    <span
+                      className={cn(
+                        'inline-flex items-center gap-1',
+                        watermarkColorOf(probe.result.watermark.verdict) === 'black'
+                          ? 'text-danger'
+                          : watermarkColorOf(probe.result.watermark.verdict) === 'white'
+                            ? 'text-success'
+                            : 'text-muted',
+                      )}
+                      data-testid="tg-filter-cache-watermark-mark"
+                      data-color={watermarkColorOf(probe.result.watermark.verdict)}
+                      data-watermark-text={(probe.result.watermark.texts ?? []).join(' ')}
+                    >
+                      {t(`tg.watermarkColor.${watermarkColorOf(probe.result.watermark.verdict)}`)}
+                      {(probe.result.watermark.texts ?? []).length > 0 ? (
+                        <span className="font-medium">
+                          {probe.result.watermark.texts.join(' ')}
+                        </span>
+                      ) : null}
+                    </span>
+                  ) : null}
                   <span className="ml-auto">
                     {cacheProbeExpanded ? t('tg.probeCollapse') : t('tg.probeExpand')}
                   </span>
@@ -7756,6 +7794,35 @@ function FilterCacheDialog(props: {
         </>
         ) : null}
         </div>
+
+        {/* BL11：入库前"是否接受该水印"确认条（会话态，内联不另弹 modal）。取消 ⇒ 不提交。 */}
+        {cacheWmConfirm ? (
+          <div
+            className="mt-3 shrink-0 rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2"
+            data-testid="tg-watermark-ingest-confirm"
+          >
+            <p className="text-[12px] text-fg-mid">{t('tg.watermarkIngestConfirmBody', { n: 1 })}</p>
+            <div className="mt-2 flex items-center justify-end gap-2">
+              <Button
+                variant="outline"
+                size="sm"
+                className="h-7 px-3 text-[12px]"
+                data-testid="tg-watermark-ingest-cancel"
+                onClick={() => { cacheWmConfirm.resolve(false); setCacheWmConfirm(null) }}
+              >
+                {t('tg.watermarkIngestCancel')}
+              </Button>
+              <Button
+                size="sm"
+                className="h-7 px-3 text-[12px]"
+                data-testid="tg-watermark-ingest-accept"
+                onClick={() => { cacheWmConfirm.resolve(true); setCacheWmConfirm(null) }}
+              >
+                {t('tg.watermarkIngestAccept')}
+              </Button>
+            </div>
+          </div>
+        ) : null}
 
         {/* BUG-900：操作区独立于滚动体，shrink-0 保证内容再长也恒定可达。 */}
         <div

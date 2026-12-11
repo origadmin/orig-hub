@@ -2245,5 +2245,12 @@
   "tg.filterEpisodeCompareEmpty": "这一集暂无可对比来源。",
   "tg.filterEpisodeCompareRegistered": "已入库",
   "tg.filterEpisodeCompareMissing": "未入库",
-  "tg.probeNoText": "OCR 未读出文字（不代表无水印，请看上方抽样帧）"
+  "tg.probeNoText": "OCR 未读出文字（不代表无水印，请看上方抽样帧）",
+  "tg.watermarkColor.black": "黑（疑似第三方水印）",
+  "tg.watermarkColor.white": "白（确认干净）",
+  "tg.watermarkColor.unconfirmed": "未确认（未判定）",
+  "tg.watermarkIngestConfirmTitle": "确认是否接受该水印",
+  "tg.watermarkIngestConfirmBody": "以下 {n} 项检测到了水印标识，请确认是否接受后再入库。",
+  "tg.watermarkIngestAccept": "接受并入库",
+  "tg.watermarkIngestCancel": "取消，不入库"
 }
