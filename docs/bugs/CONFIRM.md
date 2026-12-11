@@ -461,3 +461,8 @@ daemon 与 orig-tg 共用同一实现；`data_root_from_db_path()` 从 `<root>/t
 
 **请求**：请按四项分别回 OK / NG：① 组内多视频全部探测；② 默认折叠一行；
 ③ 设置页名单三态 + 探测登记可选态；④ 默认关闭的按集水印跳过规则。
+
+**建档 / 交付回填**：git-bug `BUG-1349`（`/_/issues/c3692d2`，OPEN，待用户按四项确认）；源码提交 `18dbd448`；
+`bash scripts/deliver.sh --engine` 已把前端与引擎送到 `bin/`（22:25，check-delivery PASS，sidecars 三副本一致）；
+交付后真栈复验：BL10 `--live` 22/22、BL9 接线 `--teeth` 15/15、daemon `POST /api/tg/monitor/probe(81366)` 回
+`ocrOk=true / verdict=2`，texts 含 `hddj48.com`。
