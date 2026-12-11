@@ -490,5 +490,9 @@ daemon 与 orig-tg 共用同一实现；`data_root_from_db_path()` 从 `<root>/t
 `smoke.cjs` PASS；`verify_watermark_group_probe.cjs` 17/17+33/33；
 `verify_bug1341_precheck_frames_viewable.cjs --live` 13 PASS / 1 有理由 SKIP / 0 FAIL。
 
+**交付证据**：源码提交 `88507c01`；`python scripts/hub.py release build` 成功，
+`bin/` 与 `target/release/` 五个产物逐字节一致；`python scripts/check-delivery.py` PASS
+（`orig-hub.exe` 2026-12-11 23:42:12、`orig-daemon.exe` 23:36:55、`orig-tg.exe` 23:36:47，均新于源码）。
+
 **请求**：请按 `BUG-1350` 原子验收回 OK / NG：① 剧集聚合条与同集对比是否就是第三栏内的两处增量；
 ② 干净 > 未标 > 脏、同档按高度、脏版永不淘汰是否符合预期；③ 人工切主锁定后自动选主是否应继续短路。
