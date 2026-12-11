@@ -68,3 +68,28 @@ orig-tg (...release\orig-tg.exe) exited without listening on 127.0.0.1:19787 (ex
 - Rust 编译、`orig-daemon` 相关单测、判据绿测、负例与 release 正例、证据落盘全部齐备后才允许 `scripts/hub.py release build/run` 出 bin。
 - `fixed` ≠ `closed`：本单只推进到 `stage:验证 + WAIT:USER`，用户按 BUG-1311 编号确认后才 close。
 - 证据放 `.workbuddy-ai/exec/BUG-1311/evidence/`，不写 `docs/bugs/BUG-1311.md`。
+
+## 7. 根因补齐：`Store::open` 等待窗口短于迁移窗口（2026-12-12 复报）
+
+**新增真栈证据**：`%APPDATA%\com.origadmin.orighub\logs\daemon.console.log` 在 1814~1823 条 blob 的真实库上记录
+`+17035ms` / `+18155ms` / `+22590ms schema migrations done`；同一日志里 TG 反复报
+`exited ... (exit status: Some(5)); launch=[ORIG_TG_DB=..., ORIG_TG_SESSION=..., ORIG_TG_PORT=19787]; stderr=<empty>`。
+`src/main.rs:211` 确认 exit 5 = `EXIT_STORE_FAILED`，即 `orig_media::store::Store::open()` 返回 Err。
+而 `Store::open()` 设的 `PRAGMA busy_timeout=5000` 只有 5s，短于实测迁移窗口；dev 与 release 两个 daemon
+按 `scripts/dev/dev_stack.py` **刻意共用同一数据根**，启动期并发打开同一 `media_library.db` 时，
+后到者等不到写锁即失败，且失败时子进程 stderr 尚未产出任何字节（故 `stderr=<empty>` 是结果，不是「无错」）。
+
+**契约（不动既有诊断契约）**：
+1. `Store::open()` 的 `busy_timeout` 必须 ≥60s，有界覆盖实测最坏迁移窗口并留余量；仍是有界等待，禁无限重试。
+2. `PRAGMA journal_mode=WAL` 必须保留：读不被写阻塞，`busy_timeout` 只兜残余写-写竞争。
+3. WAL/busy 设置失败仍只 `warn` 不阻断启动（内存库 `:memory:` 测试夹具继续可用）。
+4. orig-tg 对 `Store::open` 失败仍硬退出（exit 5），**不静默回落空库**；BUG-805/D2-B「daemon 自有库」语义不变。
+5. daemon 的失败诊断仍同时带本次真实注入的 `ORIG_TG_DB` / `ORIG_TG_SESSION` / `ORIG_TG_PORT` 与 stderr 尾部（§3 C2/C3、§4 不变量）。
+
+**判据**：`tauri-shell/verify/verify_bug1311_store_open_busy.cjs` B1–B5（超时候选、WAL、warn 不阻断、硬退出、诊断字段）+ 牙齿四组（超时改回 5000 / 去 WAL / 去 exit 5 / 去诊断 stderr）必红且 exit 1；旧实现先跑 4 passed / 1 failed + exit 1，修复后 9/9。
+
+**真栈限制（如实，非实现缺陷）**：本机 agent 沙箱把 `orig-hub.exe` 放进受 job 约束的环境，
+shell 的 `spawn_detached()` 拉起 daemon 后约 930ms 即收到 exit code 5，而同一 daemon.exe
+从交互式 shell 手工运行可正常走完 `config loaded → bound → media store opened`（有界 8s 观察）。
+故 §5 L5 的 release 正例在本沙箱不可复现，不能拿它判产品实现红；判据以 B1–B5 + 牙齿 + 全量单测 +
+`check-delivery` PASS 为准，用户双击 `bin/orig-hub.exe` 的可见结果按 BUG-1311 确认表核。

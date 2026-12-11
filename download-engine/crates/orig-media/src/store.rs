@@ -1378,9 +1378,15 @@ impl Store {
         // 每条目要写十几次 ⇒ 播放侧的读请求落在这个窗口里就等。WAL 让读不再被写阻塞，
         // 并把每提交的独占/fsync 语义降为「追加日志」。`busy_timeout` 兜住残余的写-写
         // 竞争（libsql 单连接下仍有并发调用），避免直接返回 SQLITE_BUSY。
+        // BUG-1311：原值 5000ms 短于真栈实测的 schema 迁移窗口（`daemon.console.log`
+        // 在 1814~1823 条 blob 的库上记 +17s~+23s `schema migrations done`）。dev 与
+        // release 两个 daemon 刻意共用同一数据根（dev_stack.py 判据），同时打开时
+        // 后到者等写锁 5s 就 Err → orig-tg `exit 5 = EXIT_STORE_FAILED` → 用户看到
+        // 「来源服务未连接」。提到 60s（覆盖最坏迁移窗口并留余量），仍是有界等待，
+        // 不改变 WAL 语义、不静默回落空库。
         // 幂等：WAL 是库文件的持久属性，重复设置在已 WAL 的库上是空操作。
         // 失败不阻断启动（内存库 `:memory:` 不支持 WAL，测试夹具会走到这里）。
-        if let Err(e) = conn.execute_batch("PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000;").await {
+        if let Err(e) = conn.execute_batch("PRAGMA journal_mode=WAL; PRAGMA busy_timeout=60000;").await {
             tracing::warn!(target: "orig_tg::store", "WAL pragma failed (continuing in default journal mode): {e}");
         }
         conn.execute_batch(

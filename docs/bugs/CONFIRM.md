@@ -639,4 +639,25 @@ BUG-1357 P2=OK
 ```text
 BUG-1358 P3=OK
 ```
+
+## 三十九、2026-12-12 TG 来源服务未连接根因补齐（BUG-1311 复报，实现待验收）
+
+用户原话：「来源服务未连接（TG）：库内内容照常可播可管理，仅「重新缓存」暂不可用。插件启动有问题,可能插件本身启动时间存在问题(这是之前发现的).」
+
+**已核实事实**：`daemon.console.log` 在 1814~1823 条 blob 的真实库上记录 schema 迁移耗时 +17s / +18s / +23s；而 `orig-media::store::Store::open()` 设 `busy_timeout=5000`（5s），短于迁移窗口。dev 与 release 按 `scripts/dev/dev_stack.py` 刻意共用同一数据根，启动期并发打开同一 `media_library.db` 时，后到者等不到写锁即 Err → orig-tg `exit 5 = EXIT_STORE_FAILED`，用户看到「来源服务未连接」。失败时子进程 stderr 尚无字节，故 `stderr=<empty>` 是结果、不是「没有错误」。这不是插件启动窗口长度问题（BUG-1336 的 120s 已修）。
+
+**处置**：`download-engine/crates/orig-media/src/store.rs` 把 `busy_timeout` 5000 → 60000（有界覆盖最坏迁移窗口并留余量）；保留 WAL（读不被写阻塞）、WAL 设置失败只 warn 不阻断、orig-tg 失败仍硬退出不回落空库、daemon 诊断带本次注入的 DB/SESSION/PORT 与 stderr。规格 `release-child-spawn-diagnostics.md §7`。
+
+**验收证据**：`verify_bug1311_store_open_busy.cjs` 旧实现 4 passed / 1 failed + exit 1，修复后 9/9（含 4 组牙齿）；全量单测与交付验收见本轮交付回执。
+
+**限制（如实）**：本机 agent 沙箱把 `orig-hub.exe` 置于 job 约束内，shell 拉起 daemon 后约 930ms 收到 exit code 5；同一 daemon.exe 从交互式 shell 手工运行可正常启动。因此沙箱里无法复现 release 正例（19787 真监听），不用它判产品红。请按你双击 `bin/orig-hub.exe` 的可见结果填写。
+
+| 填写位 | 你核对的用户可见结果 | AI 侧判据（不用你填） | 请填 |
+|---|---|---|---|
+| G1 | 双击 bin 启动后，左侧「来源服务（TG）」显示已连接；库内内容照常可播可管理，且「重新缓存」可用 | `verify_bug1311_store_open_busy.cjs` B1–B5 + teeth 4 组；`bin/` 交付 PASS | `OK` 或 `NG: ...` |
+| G2 | 若仍显示未连接，状态区的错误说明能指出具体失败原因（含 DB / 会话 / 端口路径），不再只有一句「未能启动」 | `release-child-spawn-diagnostics.md §2/§3/§4` 与 `verify_bug1311_release_child_spawn.cjs` C2/C3 | `OK` 或 `NG: ...` |
+
+```text
+BUG-1311 G1=OK G2=OK
+```
 ```
