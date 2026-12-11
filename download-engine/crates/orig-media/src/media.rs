@@ -43,6 +43,173 @@ fn now_secs() -> i64 {
         .unwrap_or(0)
 }
 
+/// BUG-1350：同集择优的干净度档位。真源只有 `media_item.watermark_verdict`，
+/// 机器不写 verdict；`0 未标` 独立居中，绝不并入干净档，脏版永不淘汰。
+pub const CLEAN_TIER_CLEAN: u8 = 0;
+pub const CLEAN_TIER_UNKNOWN: u8 = 1;
+pub const CLEAN_TIER_DIRTY: u8 = 2;
+
+pub fn clean_source_tier(verdict: i64) -> u8 {
+    match verdict {
+        1 => CLEAN_TIER_CLEAN,
+        2 => CLEAN_TIER_DIRTY,
+        _ => CLEAN_TIER_UNKNOWN,
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CleanSourceCandidate {
+    pub item_id: i64,
+    pub verdict: i64,
+    pub height: i64,
+    pub created_at: i64,
+}
+
+/// 档位升序、同档高度降序；created_at / item_id 只做确定性兜底，
+/// 不参与「是否更优」判定（相等不切）。
+fn clean_source_key(c: &CleanSourceCandidate) -> (u8, i64, i64, i64) {
+    (clean_source_tier(c.verdict), -c.height.max(0), c.created_at, c.item_id)
+}
+
+pub fn choose_clean_primary(candidates: &[CleanSourceCandidate]) -> Option<i64> {
+    candidates.iter().min_by_key(|c| clean_source_key(c)).map(|c| c.item_id)
+}
+
+/// 只有严格更优才切主：档位更小（更干净），或同档 `height` 更高；相等一律不切。
+pub fn clean_source_strictly_better(a: &CleanSourceCandidate, b: &CleanSourceCandidate) -> bool {
+    let (ta, tb) = (clean_source_tier(a.verdict), clean_source_tier(b.verdict));
+    ta < tb || (ta == tb && a.height.max(0) > b.height.max(0))
+}
+
+/// 自动选主：locked=1 整体短路；只在写路径调用；旧主留成备用源（留痕可撤销），
+/// 脏版只是排后面，绝不从这里删除。
+pub async fn auto_pick_primary_on(conn: &Connection, episode_id: i64) -> libsql::Result<bool> {
+    let locked: i64 = match conn
+        .query(
+            "SELECT COALESCE(primary_locked, 0) FROM media_episode WHERE id = ?1",
+            params![episode_id],
+        )
+        .await?
+        .next()
+        .await?
+    {
+        Some(r) => r.get(0)?,
+        None => return Ok(false),
+    };
+    if locked == 1 {
+        return Ok(false)
+    }
+
+    let stmt = conn
+        .prepare(
+            "SELECT s.item_id, COALESCE(i.watermark_verdict, 0), COALESCE(i.height, 0), s.created_at
+               FROM (
+                 SELECT item_id, 0 AS created_at FROM media_episode WHERE id = ?1
+                 UNION ALL
+                 SELECT item_id, created_at FROM media_episode_source WHERE episode_id = ?1
+               ) s
+               JOIN media_item i ON i.id = s.item_id",
+        )
+        .await?;
+    let mut rows = stmt.query(params![episode_id]).await?;
+    let mut candidates = Vec::new();
+    while let Some(r) = rows.next().await? {
+        candidates.push(CleanSourceCandidate {
+            item_id: r.get(0)?,
+            verdict: r.get(1)?,
+            height: r.get(2)?,
+            created_at: r.get(3)?,
+        });
+    }
+    let current_id: i64 = match conn
+        .query(
+            "SELECT item_id FROM media_episode WHERE id = ?1",
+            params![episode_id],
+        )
+        .await?
+        .next()
+        .await?
+    {
+        Some(r) => r.get(0)?,
+        None => return Ok(false),
+    };
+    let best = candidates
+        .iter()
+        .find(|c| Some(c.item_id) == choose_clean_primary(&candidates))
+        .copied();
+    let current = candidates.iter().find(|c| c.item_id == current_id).copied()
+        .unwrap_or(CleanSourceCandidate { item_id: current_id, verdict: 0, height: 0, created_at: 0 });
+    let Some(best) = best else { return Ok(false) };
+    if best.item_id == current_id || !clean_source_strictly_better(&best, &current) {
+        return Ok(false)
+    }
+
+    conn.execute("BEGIN IMMEDIATE", ()).await?;
+    let res = async {
+        // 删新主的备用行 → 清旧主在别处的残留挂位 → 旧主转备用 → 主位换新。
+        conn.execute(
+            "DELETE FROM media_episode_source WHERE episode_id = ?1 AND item_id = ?2",
+            params![episode_id, best.item_id],
+        ).await?;
+        conn.execute(
+            "DELETE FROM media_episode_source WHERE item_id = ?1",
+            params![current_id],
+        ).await?;
+        conn.execute(
+            "INSERT INTO media_episode_source (episode_id, item_id, created_at) VALUES (?1, ?2, ?3)",
+            params![episode_id, current_id, now_secs()],
+        ).await?;
+        conn.execute(
+            "UPDATE media_episode SET item_id = ?2 WHERE id = ?1",
+            params![episode_id, best.item_id],
+        ).await?;
+        Ok::<(), libsql::Error>(())
+    }.await;
+    match res {
+        Ok(()) => match conn.execute("COMMIT", ()).await {
+            Ok(_) => Ok(true),
+            Err(e) => { let _ = conn.execute("ROLLBACK", ()).await; Err(e) }
+        },
+        Err(e) => { let _ = conn.execute("ROLLBACK", ()).await; Err(e) }
+    }
+}
+
+impl Store {
+    /// BUG-1350：写路径重算入口。读路径、列表、对比区一律不许调用。
+    pub async fn auto_pick_primary(&self, episode_id: i64) -> libsql::Result<bool> {
+        auto_pick_primary_on(&self.conn, episode_id).await
+    }
+
+    /// 条目作为主源或备用源出现过的集（verdict/height 变更后的重算范围）。
+    pub async fn episode_ids_using_item(&self, item_id: i64) -> libsql::Result<Vec<i64>> {
+        let stmt = self
+            .conn
+            .prepare(
+                "SELECT id FROM media_episode WHERE item_id = ?1
+                 UNION
+                 SELECT episode_id FROM media_episode_source WHERE item_id = ?1",
+            )
+            .await?;
+        let mut rows = stmt.query(params![item_id]).await?;
+        let mut out = Vec::new();
+        while let Some(r) = rows.next().await? {
+            out.push(r.get(0)?);
+        }
+        Ok(out)
+    }
+
+    /// 标脏 / 改分辨率后，只重算真正引用该条目的集；locked 集由底层短路。
+    pub async fn auto_pick_primary_for_item(&self, item_id: i64) -> libsql::Result<usize> {
+        let mut picked = 0;
+        for ep in self.episode_ids_using_item(item_id).await? {
+            if self.auto_pick_primary(ep).await? {
+                picked += 1;
+            }
+        }
+        Ok(picked)
+    }
+}
+
 /// BUG-1124 根源避免：**跨频道剧集实体去重键**（与 `episodic_group_key` 分离）。
 ///
 /// `source_key` 含 `chat_id`，同一内容被 N 个频道入库就建 N 条实体（实测
@@ -2157,6 +2324,10 @@ pub async fn migrate(conn: &Connection) -> libsql::Result<()> {
         // 合集范围（BUG-039）：一个文件含多集（如「1-2集合集」）时，
         // 记录占用区间的终点；NULL = 单集。槽位身份仍是起点 episode_no。
         ("episode_no_end", "INTEGER"),
+        // BUG-1350：用户显式指定主版本后自动选主整体短路；quality_label 只展示不参与选主。
+        // 只走 migrate 的 ALTER，不进建表批（旧库→新代码必须可迁移）。
+        ("primary_locked", "INTEGER NOT NULL DEFAULT 0"),
+        ("quality_label", "TEXT"),
     ] {
         let probe = conn
             .prepare(&format!(
@@ -10317,9 +10488,11 @@ impl Store {
                     params![episode_id, primary, now_secs()],
                 )
                 .await?;
+            // BUG-1350：用户显式切主 = 最高优先级；同事务落锁，自动选主整体短路。
+            // 原主仍在备用源表，随时可再切回（留痕可撤销）。
             self.conn
                 .execute(
-                    "UPDATE media_episode SET item_id = ?2 WHERE id = ?1",
+                    "UPDATE media_episode SET item_id = ?2, primary_locked = 1 WHERE id = ?1",
                     params![episode_id, item_id],
                 )
                 .await?;
@@ -10347,12 +10520,34 @@ impl Store {
 
     /// 摘除备用源（只删关联行；条目本身保留在资料库，可再次挂到别集或当散片）。
     pub async fn detach_episode_source(&self, episode_id: i64, item_id: i64) -> libsql::Result<()> {
-        self.conn
+        let changed = self
+            .conn
             .execute(
                 "DELETE FROM media_episode_source WHERE episode_id = ?1 AND item_id = ?2",
                 params![episode_id, item_id],
             )
             .await?;
+        // BUG-1350：摘到备用源表为空，人工锁失去可撤销对象 ⇒ 复位，自动选主恢复。
+        if changed > 0 {
+            let remaining: i64 = match self
+                .row_opt(
+                    "SELECT COUNT(*) AS n FROM media_episode_source WHERE episode_id = ?1",
+                    params![episode_id],
+                )
+                .await?
+            {
+                Some(r) => r.get(0)?,
+                None => 0,
+            };
+            if remaining == 0 {
+                self.conn
+                    .execute(
+                        "UPDATE media_episode SET primary_locked = 0 WHERE id = ?1",
+                        params![episode_id],
+                    )
+                    .await?;
+            }
+        }
         Ok(())
     }
 
@@ -11027,6 +11222,17 @@ impl Store {
                     }
                 }
             }
+        }
+        // BUG-1350：批量归档是写路径，收尾按 verdict/height 重算被触及的集。
+        // 只在全部写入完成后调用，避免在其它事务中途嵌套 `BEGIN IMMEDIATE`。
+        let mut touched = HashSet::new();
+        for &item_id in item_ids {
+            for ep in self.episode_ids_using_item(item_id).await? {
+                touched.insert(ep);
+            }
+        }
+        for ep in touched {
+            let _ = self.auto_pick_primary(ep).await?;
         }
         Ok((created, attached))
     }
@@ -17552,6 +17758,105 @@ mod tests {
         s.detach_episode_source(ep, a).await.unwrap();
         let detail = s.get_series(sid).await.unwrap().unwrap();
         assert!(detail.episodes[0].sources.is_empty());
+    }
+
+    /// BUG-1350：三档映射与「只有严格更优才切」。未标独立居中，绝不当干净。
+    #[test]
+    fn clean_source_tier_and_choice_bug1350() {
+        let clean720 = CleanSourceCandidate { item_id: 1, verdict: 1, height: 720, created_at: 1 };
+        let clean1080 = CleanSourceCandidate { item_id: 2, verdict: 1, height: 1080, created_at: 2 };
+        let unknown1920 = CleanSourceCandidate { item_id: 3, verdict: 0, height: 1920, created_at: 3 };
+        let dirty2160 = CleanSourceCandidate { item_id: 4, verdict: 2, height: 2160, created_at: 4 };
+        assert_eq!(clean_source_tier(1), CLEAN_TIER_CLEAN);
+        assert_eq!(clean_source_tier(0), CLEAN_TIER_UNKNOWN);
+        assert_eq!(clean_source_tier(2), CLEAN_TIER_DIRTY);
+        assert_eq!(choose_clean_primary(&[dirty2160, unknown1920, clean720]), Some(1));
+        assert_eq!(choose_clean_primary(&[clean720, clean1080]), Some(2));
+        assert!(clean_source_strictly_better(&clean720, &unknown1920));
+        assert!(clean_source_strictly_better(&unknown1920, &dirty2160));
+        assert!(!clean_source_strictly_better(&dirty2160, &clean720));
+        assert!(clean_source_strictly_better(&clean1080, &clean720), "同档更高清才严格更优");
+        assert!(!clean_source_strictly_better(&clean720, &clean1080), "同档低清不算严格更优");
+        assert!(!clean_source_strictly_better(&clean720, &clean720),
+            "同档同高必须不切");
+    }
+
+    /// BUG-1350：真库写路径重算。干净低清压过脏高清；脏版永不删除，旧主留备用可撤销。
+    #[tokio::test]
+    async fn auto_pick_primary_on_switches_by_verdict_bug1350() {
+        let s = Store::open(tmp_db("bug1350_auto_pick")).await.unwrap();
+        let sid = s.create_series("择优剧", None, "series", None, None).await.unwrap();
+        let dirty_hi = s.upsert_media_item("tg", "b:2160", "脏高清", "video", None, None, None, None)
+            .await.unwrap();
+        let dirty_low = s.upsert_media_item("tg", "b:1080", "脏次清", "video", None, None, None, None)
+            .await.unwrap();
+        let clean_low = s.upsert_media_item("tg", "c:720", "干净低清", "video", None, None, None, None)
+            .await.unwrap();
+        let unknown_hi = s.upsert_media_item("tg", "u:1920", "未标高清", "video", None, None, None, None)
+            .await.unwrap();
+        for (id, verdict, height) in [
+            (dirty_hi, WATERMARK_VERDICT_DIRTY, 2160i64),
+            (dirty_low, WATERMARK_VERDICT_DIRTY, 1080),
+            (clean_low, WATERMARK_VERDICT_ORIGINAL, 720),
+            (unknown_hi, WATERMARK_VERDICT_UNKNOWN, 1920),
+        ] {
+            s.conn.execute(
+                "UPDATE media_item SET watermark_verdict = ?1, height = ?2 WHERE id = ?3",
+                params![verdict, height, id],
+            ).await.unwrap();
+        }
+        let ep = s.add_episode(sid, dirty_hi, 1, 1).await.unwrap();
+        assert!(s.attach_episode_source(ep, dirty_low).await.unwrap());
+        assert!(s.attach_episode_source(ep, clean_low).await.unwrap());
+        assert!(s.attach_episode_source(ep, unknown_hi).await.unwrap());
+
+        assert!(auto_pick_primary_on(&s.conn, ep).await.unwrap(), "应切到干净低清");
+        let detail = s.get_series(sid).await.unwrap().unwrap();
+        let e = &detail.episodes[0];
+        assert_eq!(e.item_id, clean_low);
+        let sources: Vec<i64> = e.sources.iter().map(|x| x.item_id).collect();
+        assert_eq!(sources.len(), 3, "旧主与另外两个脏/未标版本都必须留作备用");
+        assert!(sources.contains(&dirty_hi), "脏高清永不淘汰");
+        assert!(sources.contains(&dirty_low));
+        assert!(sources.contains(&unknown_hi));
+    }
+
+    /// BUG-1350：相等不切 + 人工锁定短路；摘到备用表空自动解锁。
+    #[tokio::test]
+    async fn auto_pick_primary_lock_and_equals_bug1350() {
+        let s = Store::open(tmp_db("bug1350_locked")).await.unwrap();
+        let sid = s.create_series("锁定剧", None, "series", None, None).await.unwrap();
+        let main = s.upsert_media_item("tg", "lock:main", "主", "video", None, None, None, None)
+            .await.unwrap();
+        let alt = s.upsert_media_item("tg", "lock:alt", "备", "video", None, None, None, None)
+            .await.unwrap();
+        for id in [main, alt] {
+            s.conn.execute(
+                "UPDATE media_item SET watermark_verdict = 1, height = 1080 WHERE id = ?1",
+                params![id],
+            ).await.unwrap();
+        }
+        let ep = s.add_episode(sid, main, 1, 1).await.unwrap();
+        assert!(s.attach_episode_source(ep, alt).await.unwrap());
+        assert!(!auto_pick_primary_on(&s.conn, ep).await.unwrap(), "同档同高不切");
+        assert_eq!(s.get_series(sid).await.unwrap().unwrap().episodes[0].item_id, main);
+
+        // 人工切主后落锁；即使备用源变得严格更优，自动选主也必须短路。
+        s.switch_episode_source(ep, alt).await.unwrap();
+        let locked: i64 = s.row_opt("SELECT primary_locked FROM media_episode WHERE id = ?1", params![ep])
+            .await.unwrap().unwrap().get(0).unwrap();
+        assert_eq!(locked, 1, "人工切主必须落锁");
+        s.conn.execute(
+            "UPDATE media_item SET watermark_verdict = 1, height = 4320 WHERE id = ?1",
+            params![main],
+        ).await.unwrap();
+        assert!(!auto_pick_primary_on(&s.conn, ep).await.unwrap(), "locked=1 必须整体短路");
+        assert_eq!(s.get_series(sid).await.unwrap().unwrap().episodes[0].item_id, alt);
+
+        s.detach_episode_source(ep, main).await.unwrap();
+        let locked: i64 = s.row_opt("SELECT primary_locked FROM media_episode WHERE id = ?1", params![ep])
+            .await.unwrap().unwrap().get(0).unwrap();
+        assert_eq!(locked, 0, "摘到备用源表为空应解锁");
     }
 
     /// BUG-261 下发步（验收①）：备用源的 `SourceRef` 必须带全缓存坐标 ——

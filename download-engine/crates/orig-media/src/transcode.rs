@@ -1509,7 +1509,14 @@ async fn supervise(
             // 详情看不到正确源）。身份用源 item_id→episode，不用 content_hash ——
             // 转码产物字节与源不同，hash 必然不等，BUG-810 的 hash 归并对它不可达。
             let attached = match st.store.main_episode_id_of_item(item_id).await {
-                Ok(Some(ep)) => st.store.attach_episode_source(ep, i).await.unwrap_or(false),
+                Ok(Some(ep)) => {
+                    let attached = st.store.attach_episode_source(ep, i).await.unwrap_or(false);
+                    if attached {
+                        // BUG-1350：转码产物挂回是写路径；产物未标 verdict，既有干净主不会被它挤掉。
+                        let _ = st.store.auto_pick_primary(ep).await;
+                    }
+                    attached
+                }
                 _ => false,
             };
             if !attached {

@@ -466,3 +466,29 @@ daemon 与 orig-tg 共用同一实现；`data_root_from_db_path()` 从 `<root>/t
 `bash scripts/deliver.sh --engine` 已把前端与引擎送到 `bin/`（22:25，check-delivery PASS，sidecars 三副本一致）；
 交付后真栈复验：BL10 `--live` 22/22、BL9 接线 `--teeth` 15/15、daemon `POST /api/tg/monitor/probe(81366)` 回
 `ocrOk=true / verdict=2`，texts 含 `hddj48.com`。
+
+## 三十三、2026-12-11：TG 干净源择优 S1–S4（BUG-1350，待原子验收）
+
+用户 NG「需求实现不完整，看下 `tg-clean-source-preference-handoff-2026-12-11.md` 一起评估」，
+三项裁定：**干净 > 未标 > 脏（未标居中）** / **本轮全做 S1–S4** / **owner 与时限按建议值**。
+
+**现象与根因**：BL10 只补水印支；第三栏没有按集聚合与同集来源对比，库内也没有把
+`watermark_verdict` 接到选主：真实库 157 组同集多源仍按旧主/挂源顺序决定主版本，
+脏水印高清版可能压住干净低清版。
+
+**处置**：
+- 第三栏只增两处：chip 下单行剧集聚合条（`E<n>(count)`，与 chip 共用 `parseEpisodeRange`
+  且中文集号归一），点选后展开同集来源对比区，跨 `onlyMissing`/`onlyRegistered` 取全集只读展示。
+- 后端新增 `auto_pick_primary_on()`：三档只读 `media_item.watermark_verdict`，同档 `height` 降序，
+  脏版只排后不删除；`primary_locked=1` 整体短路，严格更优才切，事务内旧主转备用留痕可撤销。
+- 写路径收尾重算：手动挂源、TG 入库撞号并入、批量归档、转码产物挂回、用户改 verdict/height；
+  人工切主置 `primary_locked=1`，摘到备用源表为空复位 0。机器不写 verdict。
+
+**验收证据**：Rust 单测 `cargo test -p orig-media --lib` 560/560（有界并发 4），
+其中本轮新增 3/3；`verify_tg_clean_source.cjs` 静态 6/6、`--teeth` 21/21、`--live` 15/15
+（含 V7 真 API 回读与证据落盘 `verify_shots/bug1350/clean_source_live.json`，ignored）；
+`smoke.cjs` PASS；`verify_watermark_group_probe.cjs` 17/17+33/33；
+`verify_bug1341_precheck_frames_viewable.cjs --live` 13 PASS / 1 有理由 SKIP / 0 FAIL。
+
+**请求**：请按 `BUG-1350` 原子验收回 OK / NG：① 剧集聚合条与同集对比是否就是第三栏内的两处增量；
+② 干净 > 未标 > 脏、同档按高度、脏版永不淘汰是否符合预期；③ 人工切主锁定后自动选主是否应继续短路。

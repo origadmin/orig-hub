@@ -4181,8 +4181,15 @@ impl IngestCtx {
                     // 槽位已有主条目 ⇒ 并入（备用源）。幂等：已是备用源则不动。
                     match st.store.attach_episode_source(ep_id, item_id).await {
                         Ok(_) => {
+                            // BUG-1350：并入即写路径，收尾按 verdict/height 重算一次；
+                            // 显式锁主由底层短路，日志如实报出是否切主。
+                            let picked = st
+                                .store
+                                .auto_pick_primary(ep_id)
+                                .await
+                                .unwrap_or(false);
                             st.push_log(&format!(
-                                "cache task {}: item {item_id} merged into S{season}E{no} (episode {ep_id})",
+                                "cache task {}: item {item_id} merged into S{season}E{no} (episode {ep_id}, primaryPicked={picked})",
                                 self.task_id
                             ));
                             self.series_fresh = false;
@@ -6701,7 +6708,18 @@ pub async fn patch_media_item(
     if !ok {
         return Err(ApiError::new(StatusCode::NOT_FOUND, "media item not found"));
     }
-    Ok(Json(json!({"ok": true})))
+    // BUG-1350：verdict / height 是选主输入；变更后只重算引用该条目的集。
+    // 人工标记本身绝不写主位之外的状态，locked 集由底层短路。
+    let mut body_out = json!({"ok": true});
+    if body.watermark_verdict.is_some() || body.height.is_some() {
+        let picked = st
+            .store
+            .auto_pick_primary_for_item(id)
+            .await
+            .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()))?;
+        body_out["primaryPicked"] = json!(picked);
+    }
+    Ok(Json(body_out))
 }
 
 /// `DELETE /api/media/items/:id` — 从资料库移除（唯一清理链：**连字节一起删**）。
@@ -16614,7 +16632,17 @@ pub async fn attach_episode_source(
         .attach_episode_source(id, body.item_id)
         .await
         .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()))?;
-    Ok(Json(json!({"ok": true, "attached": attached})))
+    // BUG-1350：挂源是写路径，收尾按 verdict/height 重算一次；人工锁定集由底层短路。
+    let primary_picked = st
+        .store
+        .auto_pick_primary(id)
+        .await
+        .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()))?;
+    Ok(Json(json!({
+        "ok": true,
+        "attached": attached,
+        "primaryPicked": primary_picked,
+    })))
 }
 
 /// `POST /api/media/episodes/:id/sources/primary` — 主备切换（item 必须已是备用源）。
