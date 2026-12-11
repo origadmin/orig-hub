@@ -34,6 +34,10 @@ export interface DeckFrame {
   src: string
   /** 底部渐变条文案（可选，如集号） */
   label?: string
+  /** BUG-1357：坏图兜底时的摘除动作（只摘关联，不删字节） */
+  onRemove?: () => void
+  /** 摘除按钮文案 */
+  removeLabel?: string
 }
 
 /**
@@ -175,23 +179,23 @@ export function Deck(props: {
           data-deck-count={`${n}`}
         >
           {frames.map((f, i) => (
-            <button
+            <div
               key={`${f.src}-${i}`}
-              type="button"
+              role={onOpenFrame ? 'button' : undefined}
+              tabIndex={onOpenFrame ? 0 : undefined}
               onClick={() => onOpenFrame?.(i)}
-              disabled={!onOpenFrame}
-              className="relative overflow-hidden rounded-lg bg-surface-3 shadow-[0_2px_6px_rgba(16,24,40,.16),0_1px_2px_rgba(16,24,40,.1)] disabled:cursor-default"
+              className="relative overflow-hidden rounded-lg bg-surface-3 shadow-[0_2px_6px_rgba(16,24,40,.16),0_1px_2px_rgba(16,24,40,.1)]"
               style={{ width: w, height: h }}
               data-testid="episode-deck-flat-tile"
               title={f.label}
             >
-              <DeckImage src={f.src} alt="" />
+              <DeckImage src={f.src} alt="" onRemove={f.onRemove} removeLabel={f.removeLabel} />
               {f.label ? (
                 <span className="absolute inset-x-0 bottom-0 truncate bg-gradient-to-t from-black/60 to-transparent px-1.5 pb-1 pt-3 font-mono text-[10.5px] text-white">
                   {f.label}
                 </span>
               ) : null}
-            </button>
+            </div>
           ))}
         </div>
       </div>
@@ -211,15 +215,20 @@ export function Deck(props: {
           data-testid={testId ?? 'episode-deck'}
           data-deck-mode="single"
         >
-          <img
-            src={f.src}
-            alt=""
-            loading="lazy"
-            draggable={false}
+          <div
+            className={onOpenFrame ? 'cursor-zoom-in rounded-lg' : 'rounded-lg'}
+            style={{ width: w, height: h }}
             onClick={() => onOpenFrame?.(0)}
-            className={onOpenFrame ? 'max-w-full cursor-zoom-in rounded-lg' : 'max-w-full rounded-lg'}
-            style={{ width: w, height: 'auto' }}
-          />
+          >
+            <DeckImage
+              src={f.src}
+              alt=""
+              onRemove={f.onRemove}
+              removeLabel={f.removeLabel}
+              className="h-full w-full object-contain"
+              style={{ background: '#0f1115' }}
+            />
+          </div>
           {onOpenFrame ? (
             <button
               type="button"
@@ -274,7 +283,7 @@ export function Deck(props: {
               filter: rel === 0 ? 'none' : `brightness(${1 - Math.min(rel, 3) * 0.06})`,
             }}
           >
-            <DeckImage src={f.src} alt="" />
+            <DeckImage src={f.src} alt="" onRemove={f.onRemove} removeLabel={f.removeLabel} />
             {f.label ? (
               <span className="absolute inset-x-0 bottom-0 truncate bg-gradient-to-t from-black/60 to-transparent px-1.5 pb-1 pt-3 font-mono text-[10.5px] text-white">
                 {f.label}
@@ -312,20 +321,58 @@ export function Deck(props: {
  * 「任何固定单向框形必伤一半」：真实库竖 8 / 横 46）。
  * 方向由源图实际尺寸判定（onLoad），与 CoverImage 同一兜底思想。
  */
-function DeckImage(props: { src: string; alt?: string }) {
+function DeckImage(props: {
+  src: string
+  alt?: string
+  onRemove?: () => void
+  removeLabel?: string
+  className?: string
+  style?: React.CSSProperties
+}) {
   const [portrait, setPortrait] = useState(false)
+  const [failed, setFailed] = useState(false)
+  /*
+   * BUG-1357：图片字节缺失/URL 失效时不能再把浏览器碎图摆在「本集图组」里，
+   * 也不许点开灯箱看同一张坏图。给中性占位 + 摘除入口（只摘集级关联，不删字节）。
+   */
+  if (failed) {
+    return (
+      <div
+        className="flex h-full w-full flex-col items-center justify-center gap-1 bg-surface-2/80 px-2 text-center"
+        data-testid="episode-deck-broken"
+        data-src={props.src}
+        onClick={(e) => e.stopPropagation()}
+      >
+        <span className="text-[11px] text-muted">图片不可用</span>
+        {props.onRemove ? (
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation()
+              props.onRemove?.()
+            }}
+            data-testid="episode-deck-remove"
+            className="rounded border border-border-subtle px-1.5 py-0.5 text-[11px] text-fg-mid hover:border-accent/40 hover:text-fg-strong"
+          >
+            {props.removeLabel ?? '移除此图'}
+          </button>
+        ) : null}
+      </div>
+    )
+  }
   return (
     <img
       src={props.src}
       alt={props.alt ?? ''}
       loading="lazy"
       draggable={false}
+      onError={() => setFailed(true)}
       onLoad={(e) => {
         const img = e.currentTarget
         setPortrait(img.naturalHeight > img.naturalWidth)
       }}
-      className={`h-full w-full ${portrait ? 'object-contain' : 'object-cover'}`}
-      style={portrait ? { background: '#0f1115' } : undefined}
+      className={props.className ?? `h-full w-full ${portrait ? 'object-contain' : 'object-cover'}`}
+      style={props.style ?? (portrait ? { background: '#0f1115' } : undefined)}
     />
   )
 }

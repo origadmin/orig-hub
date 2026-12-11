@@ -357,6 +357,21 @@ M5 裁定后的收敛（2026-11-30）：三项不再当作独立 UI 补丁，而
 - 约束：按钮仍是全宽底部贴片（不改成独立外部按钮，保持「动作受体就是这张图」的既有裁定）；圆角由按钮自己承担，父容器 `overflow-hidden rounded-lg` 继续作为第二道裁切。
 - 判据：`verify_poster_pick_geometry.cjs` 静态断言唯一组件、`rounded-b-lg`、无 `backdrop-blur`、两个 testid 都走组件；反向变异去掉 `rounded-b-lg` 或装回 `backdrop-blur` 必 FAIL。
 
+## 11. 坏图兜底：本集图组错误图片可摘除（BUG-1357，2026-12-12）
+
+**用户报障**（附截图）：「大量错误图片,无法删除,没有回退保底」。
+
+**根因**：`Deck.tsx` 的图片直接把 `src` 交给 `<img>`，加载失败时浏览器显示碎图；点击仍进灯箱，用户既看不到「这张图不可用」的说明，也没有从本集图组摘除该挂图的出口。挂图来自 `SeriesDetail.tsx::focusFrames`，此前只传 `src`，没有 `onRemove` 链。
+
+**契约**：
+1. `DeckImage` 加 `failed` 态：`onError` 切失败态，渲染中性占位 `episode-deck-broken`（文案「图片不可用」），不再展示碎图、不点开灯箱。
+2. 占位必须带 `episode-deck-remove` 按钮；点击 `stopPropagation()` 后调 `props.onRemove?.()`，只摘这一张挂图。
+3. `flat` / `single` / `stack` 三种排布都走同一个 `DeckImage`，兜底不得只覆盖其中一种。
+4. `SeriesDetail.tsx::focusFrames` 给每张挂图接 `onRemove: () => detachImage(cur.id, img.itemId)`，沿用既有摘除动作，不新增后端端点或状态字段。
+5. 双语 i18n `media.episode.deckRemoveBroken` 必须同时存在于 `zh-CN` 与 `en-US`。
+
+**判据**：`verify_bug1357_deck_broken_fallback.cjs` 静态 S1–S4 + `--teeth` 四组变异（删 `onError` / 删占位 testid / 删摘除按钮 / 断 `detachImage` 接线）必红且 exit 1。
+
 ## 讨论节点台账
 
 | 代号 | 原话 / 时机 | 结论 | 落点 |

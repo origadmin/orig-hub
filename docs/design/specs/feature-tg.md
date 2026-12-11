@@ -403,6 +403,23 @@ flowchart LR
 - 人工 `POST /api/media/episodes/:id/sources/primary` 置 `primary_locked=1`；摘除到源表空时重置 0；批处理禁写标题、修正归属只改归属不写标题。
 - 判据 V1–V7 见 `tg-clean-source-preference-handoff-2026-12-11.md §5.3`，与代码同批落 `tauri-shell/verify/`，反向变异必 FAIL + exit 1；verdict 读写真栈回读，stub 不算。
 
+## 9.11 收集规则绿标动态置顶、已读行保留（BUG-1353，2026-12-12）
+
+- 用户裁定「需要考虑是否会出现 点击->当前条目消失」：**推翻 BUG-1286 的「进入时排序快照只建一次」**。绿标（`newHits>0`）从 0 变 >0 就实时浮到活动列表顶部，运行中不再靠进入时的快照。
+- 点击已读只清 `newHits`，但该行保留在绿标之后的第二档（`readFilterIds`），直到用户离开面板；不得因排名下沉而从可视区消失或跳到列表外。
+- 只有一套排序真源：活动列表按「未读绿标 → 本次挂载已读 → 其余」三档实时派生，档内按 id 稳定；`ruleOrderRef` 快照与按快照 index 排序的实现禁止并存。
+- `newHits` 仍由后端游标派生，前端不写回；绿标徽标 `data-count` 必须读 `newHits`，不读 `hits`。
+- 判据 `verify_green_badge_dynamic_top.cjs`：G1/G2/G3 静态 + 4 组反向证伪；`--live` 真栈只读比对真 API 绿标集合与 DOM 前 N 行（不点已读、不改后端游标，避免判据污染真实数据）。
+
+## 9.12 季维度 / 批量水印检查 / 对比区动作（BUG-1354，2026-12-12）
+
+用户裁定：季维度 A、批量入口 A，并要处理「是否需要配合选择处理」；明确 NG 当前对比区「对比什么? 对作用? 当前操作空间是入库, 对比没有对应,没有操作,这是一个完全脱离整体空假实现」。
+
+- **季维度**：聚合键从裸集号改为 `season:episode`，按钮显示 `S<n>E<m>(count)`；季信号来自 caption 的 `S2E3` / `第2季第3集` / `Season 2 EP3`，无季归第 1 季（不凭空造季）。集号仍与 chip 共用 `parseEpisodeRange`，不读 fileName；S1E1 与 S2E1 不并成一条。
+- **批量探测入口**：标题栏新增「探测当前筛选」。有勾选 ⇒ 只探测「勾选 ∩ 当前可见」，零勾选 ⇒ 探测当前筛选全集；两种口径复用单条探测链与同一有界并发，不另造后端。入口带 `data-scope`（selected/all）与 `data-size` 便于真栈核对。
+- **对比区动作**：每行给「选此来源」按钮，写入该单元勾选并收起对比区，回到卡片执行空间继续入库；不在对比区里复制第二套入库流程。只读展示不再是终点。
+- 判据 `verify_tg_season_batch_compare.cjs`：S1–S5 真跑季解析纯函数 + D2a/b/c 数据流 + 4 组牙齿 = 12/12；`--live` 真栈 11/11（入口存在、点槽位展开、动作收起对比区）。`verify_tg_clean_source.cjs` V1/V2/L5 同步按季槽位改写，静态 6/6 + 牙齿 22/22 + 真栈 16/16。
+
 ## 讨论节点台账
 
 | 代号 | 原话 / 时机 | 结论 | 落点 |
@@ -428,4 +445,6 @@ flowchart LR
 | `M26` | 2026-12-09 用户 bin 反馈「入库预检出错,水印检测呢? 我记得筛选逻辑之前就定下了吧. : 未知：502 Bad Gateway: orig-tg unreachable at http://127.0.0.1:19787/api/tg/monitor/probe」 | **推翻「一律 unreachable」**：预检单独 120s 客户端、超时与连接失败分型；水印抽帧首帧从头部字节真解、跨时间裸字节如实 unknown，格式探测补尾部 moov 兜底；筛选逻辑（默认不选/chip）不动 | 本文件 §9.7；`orig-daemon/src/state.rs::build_probe_client` / `routes.rs::forward_tg_probe`；`orig-media/src/routes.rs::probe_tg_media_inner`；`verify_bug1316_probe_timeout_and_frames.cjs`；git-bug BUG-1316 `7b94cc3` |
 | `M27` | 2026-12-09 用户 bin 反馈「400 Bad Request [DELETE .../sources/4177?deleteLocal=1]，来源被下后，次来源内容删除失败」 | **推翻裸 bool query**：后端收字符串自行解析 1/0/true/false，非法值 422；BUG-1087 的引用计数与删字节纪律不动 | 本文件 §9.8；`orig-media/src/routes.rs::parse_delete_local/detach_episode_source`；`verify_bug1317_delete_local_query.cjs`；git-bug BUG-1317 `6a0d557` |
 | `M29` | 2026-12-11 用户「需求实现不完整」+ 移交档 §4 三项拍板 | 干净 > 未标 > 脏（未标居中）、本轮全做 S1–S4（单一 BUG-1350 原子验收）、owner/时限按建议值；第三栏内部只加剧集聚合条与同集对比区，chip/互斥/默认不选/第一栏/收集规则零改动 | 本文件 §9.10；`tg-clean-source-preference-design-2026-12-11.md` §11；`tg-clean-source-preference-handoff-2026-12-11.md` §4/§9 |
+| `M31` | 2026-12-12 用户 D2「季 A / 批量 A（是否需要配合选择处理?）」+「对比区 问题很大…完全脱离整体空假实现」 | 聚合键带季（`S<n>E<m>`，无季归 S1）；标题栏批量探测按勾选∩可见 / 零勾选按筛选全集；对比区每行「选此来源」写入勾选并收起，回到卡片入库动作空间，禁止只读空实现 | 本文件 §9.12；`TgFilterPanel.tsx`；`episodeSlot.ts`；`verify_tg_season_batch_compare.cjs`；git-bug BUG-1354 `a25d088` |
+| `M30` | 2026-12-12 用户「收集规则 的最新绿标的优先展示好像回退了」+「D3 需要考虑是否会出现 点击->当前条目消失」 | **推翻 BUG-1286 快照排序**：绿标动态置顶；已读行留在绿标后第二档不消失；排序真源只一处（`TgPanel.tsx::shownRules` 实时派生） | 本文件 §9.11；`TgPanel.tsx`；`verify_green_badge_dynamic_top.cjs`；git-bug BUG-1353 `434cc87` |
 | `M28` | 2026-12-09 用户截图 +「媒体库详情编辑这样不行啊.图片也看不清,点击也无法确认起始/终点. 我的设想是绿条按照比率上面显示雪碧图,就和播放的进度条一样. 你觉得呢?」；随后裁定「就按 A 来，悬停放大当前帧」 | 采用方案 A：帧按 sec/D 铺到绿条、绿带半透明覆盖、手柄保留、格子网格移除、悬停放大、端点可见。**已实现**（属播放区间域，规格主落在 `feature-play-interval-toggle.md §9`） | `feature-play-interval-toggle.md` §9 / M18；`SkipSegmentEditor.tsx`；`verify_bug1318_sprite_on_track.cjs` / `verify_bug1318_live_geometry.cjs`；git-bug BUG-1318 `0a8cae0` |

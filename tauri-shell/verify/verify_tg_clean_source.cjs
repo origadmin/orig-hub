@@ -41,19 +41,23 @@ const detachSection = (s = S) => section(s.MEDIA, 'pub async fn detach_episode_s
 const fileSection = (s = S) => section(s.MEDIA, 'pub async fn file_items_into_series', '/// 找出**零认领**')
 
 // V1 聚合条：与 chip 同一集号真源，点 E<n> 进入 episodeChip 并参与 AND 过滤
-const v1 = (s = S) => /parseEpisodeRange[\s\S]{0,200}episodeRules/.test(s.FILTER)
-  && /function episodeNumbersOfUnit\(/.test(s.FILTER)
-  && /const \[episodeChip, setEpisodeChip\] = useState<number \| null>\(null\)/.test(s.FILTER)
-  && /data-testid=\{`tg-filter-episode-E\$\{n\}`\}/.test(s.FILTER)
-  && /episodeChip === null \|\| episodeNumbersOfUnit\(u, episodeRules\)\.includes\(episodeChip\)/.test(s.FILTER)
+const v1 = (s = S) => /parseEpisodeRange[\s\S]{0,300}episodeRules/.test(s.FILTER)
+  && /function episodeSlotsOfUnit\(/.test(s.FILTER)
+  && /parseSeasonOf\(m\.caption\)/.test(s.FILTER)
+  && /episodeSlotKey\(season, n\)/.test(s.FILTER)
+  && /const \[episodeChip, setEpisodeChip\] = useState<string \| null>\(null\)/.test(s.FILTER)
+  && /data-testid=\{`tg-filter-episode-S\$\{season\}E\$\{n\}`\}/.test(s.FILTER)
+  && /\|\| episodeSlotsOfUnit\(u, episodeRules\)\.some\(\(s\) => episodeSlotKey\(s\.season, s\.n\) === episodeChip\)/.test(s.FILTER)
   && /function normalizeCnEpisodeText\(/.test(s.LANDING)
   && /normalizeCnEpisodeText\(/.test(s.LANDING.slice(s.LANDING.indexOf('export function parseEpisodeRange')))
 
-// V2 对比区：显式跨互斥取全集；只展示 verdict/分辨率/体积/时长，不写 verdict
+// V2 对比区：显式跨互斥取全集；展示 verdict/分辨率/体积/时长，不写 verdict；
+//    D2 起每行带「选此来源」动作，把来源带回入库勾选空间（只读摆设已判 NG）。
 const v2 = (s = S) => /const \[compareHits, setCompareHits\]/.test(s.FILTER)
   && /listTgMonitorFilterMessages\(filter\.id,[\s\S]{0,160}onlyRegistered: false/.test(s.FILTER)
   && /data-testid="tg-filter-episode-compare"/.test(s.FILTER)
   && /data-testid="tg-filter-episode-compare-row"/.test(s.FILTER)
+  && /data-testid="tg-filter-episode-compare-pick"/.test(s.FILTER)
   && /const v = watermarkMarkVerdict\(u\)/.test(s.FILTER)
   && /data-verdict=\{v\}/.test(s.FILTER)
   && /compareUnits/.test(s.FILTER)
@@ -125,10 +129,11 @@ if (process.argv.includes('--teeth')) {
     const next = { ...S, [key]: S[key].replace(from, to) }
     ok(`牙齿 ${label}`, next[key] !== S[key] && !check(next), '改坏未让判据变红')
   }
-  mutant('FILTER', /const \[episodeChip, setEpisodeChip\] = useState<number \| null>\(null\)/,
-    'const [episodeChip, setEpisodeChip] = useState<number | null>(6)', v1, 'V1 默认锁死 E6')
-  mutant('FILTER', /episodeChip === null \|\| episodeNumbersOfUnit\(u, episodeRules\)\.includes\(episodeChip\)/,
-    'true', v1, 'V1 聚合条不参与过滤')
+  mutant('FILTER', /const \[episodeChip, setEpisodeChip\] = useState<string \| null>\(null\)/,
+    'const [episodeChip, setEpisodeChip] = useState<string | null>("1:6")', v1, 'V1 默认锁死 S1E6')
+  mutant('FILTER', /\.some\(\(s\) => episodeSlotKey\(s\.season, s\.n\) === episodeChip\)/,
+    '.some((s) => true)', v1, 'V1 聚合条不参与过滤')
+  mutant('FILTER', /parseSeasonOf\(m\.caption\)/, '1', v1, 'V1 季维度被抹掉')
   mutant('LANDING', /function normalizeCnEpisodeText\(/, 'function oldCnEpisodeText(', v1, 'V1 中文集号归一被删')
   mutant('FILTER', /onlyRegistered: false/, 'onlyRegistered: true', v2, 'V2 对比沿用互斥开关')
   mutant('FILTER', /data-testid="tg-filter-episode-compare"/, 'data-testid="gone"', v2, 'V2 对比区消失')
@@ -186,22 +191,22 @@ async function liveGates() {
     )
     const bar = await page.evaluate(() => {
       const el = document.querySelector('[data-testid="tg-filter-episode-bar"]')
-      const btns = [...el.querySelectorAll('[data-testid^="tg-filter-episode-E"]')]
+      const btns = [...el.querySelectorAll('[data-testid^="tg-filter-episode-S"]')]
       const tops = btns.map((b) => Math.round(b.getBoundingClientRect().top))
       return { count: btns.length, height: Math.round(el.getBoundingClientRect().height),
         tops: [...new Set(tops)] }
     })
     ok('L5a 剧集聚合条单行紧凑', bar.count > 0 && bar.height <= 60 && bar.tops.length <= 1,
       JSON.stringify(bar))
-    const n = await page.evaluate(() => {
-      const rows = [...document.querySelectorAll('[data-testid^="tg-filter-episode-E"]')]
+    const slot = await page.evaluate(() => {
+      const rows = [...document.querySelectorAll('[data-testid^="tg-filter-episode-S"]')]
       const best = rows.map((b) => ({ b, n: Number((b.innerText.match(/\((\d+)\)/) || [])[1] || 0) }))
         .sort((a, b) => b.n - a.n)[0]
       if (!best) return null
       best.b.click()
-      return Number((best.b.getAttribute('data-testid') || '').replace(/\D/g, ''))
+      return best.b.getAttribute('data-testid')
     })
-    if (!n) { ok('L5b 可点集号', false, '聚合条没有可点集号'); return }
+    if (!slot) { ok('L5b 可点季集槽位', false, '聚合条没有可点槽位'); return }
     await page.waitForFunction(
       () => !!document.querySelector('[data-testid="tg-filter-episode-compare"]'),
       { timeout: 30000 },
@@ -211,31 +216,31 @@ async function liveGates() {
       { timeout: 30000 },
     ).catch(() => {})
     const compare = await page.evaluate(() => ({
-      active: document.querySelector('[data-testid^="tg-filter-episode-E"][data-active="1"]')?.getAttribute('data-testid'),
+      active: document.querySelector('[data-testid^="tg-filter-episode-S"][data-active="1"]')?.getAttribute('data-testid'),
       rows: [...document.querySelectorAll('[data-testid="tg-filter-episode-compare-row"]')]
         .map((r) => ({ key: r.getAttribute('data-unit-key'), verdict: r.getAttribute('data-verdict') })),
       captions: [...document.querySelectorAll('[data-testid="tg-filter-episode-compare-row"] span[title]')]
         .map((s) => s.getAttribute('title') || '').filter(Boolean),
     }))
-    ok('L5b 同集对比区呈现全集来源与 verdict',
-      compare.active === `tg-filter-episode-E${n}` && compare.rows.length > 0
+    ok('L5b 同季同集对比区呈现全集来源与 verdict',
+      compare.active === slot && compare.rows.length > 0
         && compare.rows.every((r) => ['0', '1', '2'].includes(r.verdict)),
-      JSON.stringify({ n, active: compare.active, rows: compare.rows.length }))
+      JSON.stringify({ slot, active: compare.active, rows: compare.rows.length }))
 
     // 静态 V1 已钉死「与 chip 同一 parseEpisodeRange 真源」；真栈这里核对聚合计数、
     // 可见单元与跨互斥对比区三者同源，避免日历式 caption 让 chip 文本对照变成假红。
     const byEpisode = await page.evaluate(() =>
       [...document.querySelectorAll('[data-testid="tg-filter-hit"],[data-testid="tg-filter-group"]')]
         .map((r) => r.getAttribute('data-unit-key')).sort())
-    const barCount = await page.evaluate((num) => {
-      const b = document.querySelector(`[data-testid="tg-filter-episode-E${num}"]`)
+    const barCount = await page.evaluate((testid) => {
+      const b = document.querySelector(`[data-testid="${testid}"]`)
       return Number(((b ? b.innerText : '').match(/\((\d+)\)/) || [])[1] || 0)
-    }, n)
+    }, slot)
     const compareKeys = compare.rows.map((r) => r.key)
     ok('L5c 聚合计数 = 可见单元 ⊆ 跨互斥对比全集', byEpisode.length > 0
       && barCount === byEpisode.length
       && byEpisode.every((k) => compareKeys.includes(k)),
-      JSON.stringify({ n, barCount, visible: byEpisode.length, compare: compareKeys.length }))
+      JSON.stringify({ slot, barCount, visible: byEpisode.length, compare: compareKeys.length }))
 
     const inPlace = await page.evaluate(() => ({
       chip: !!document.querySelector('[data-testid="tg-filter-chip-bar"]'),
@@ -260,69 +265,101 @@ async function liveGates() {
         return text ? JSON.parse(text) : {}
       }
       const tag = Date.now()
-      const imported = await req('/api/media/items', 'POST', {
-        items: [
-          { source: 'tg', ref: `990001:${tag}`, title: '择优脏高清', kind: 'video' },
-          { source: 'tg', ref: `990001:${tag + 1}`, title: '择优干净低清', kind: 'video' },
-        ],
-      })
-      const [dirty, clean] = imported.ids
-      if (!dirty || !clean) throw new Error(`import ids missing: ${JSON.stringify(imported)}`)
-      await req(`/api/media/items/${dirty}`, 'PATCH', { watermarkVerdict: 2, height: 2160 })
-      await req(`/api/media/items/${clean}`, 'PATCH', { watermarkVerdict: 1, height: 720 })
-      // 批量导入会给每条自动建单集剧；`media_episode.item_id` 全库唯一，先只删自动剧
-      // （deleteSource 省略 = 保留条目）再建本夹具的目标剧，避免撞唯一键。
-      for (const id of [dirty, clean]) {
-        const item = await req(`/api/media/items/${id}`)
-        if (item.seriesId) await req(`/api/media/series/${item.seriesId}`, 'DELETE')
+      let dirty = null, clean = null, sid = null, ep = null
+      const reqSafe = async (url, method, body) => {
+        try { return await req(url, method, body) } catch { return null }
       }
-      const sidRes = await req('/api/media/series', 'POST', { title: `择优真栈 ${tag}` })
-      const sid = sidRes.id
-      const epRes = await req(`/api/media/series/${sid}/episodes`, 'POST', {
-        itemId: dirty, season: 99, episodeNo: 1,
-      })
-      const ep = epRes.id
-      const attach = await req(`/api/media/episodes/${ep}/sources`, 'POST', { itemId: clean })
-      const readEp = async () => {
-        const d = await req(`/api/media/series/${sid}`)
-        const e = (d.episodes || []).find((x) => x.id === ep) || {}
+      // BUG-1355：判据造的数据必须自己清。单条条目删除是唯一清理链（连带清分集、
+      // 备用源、空壳剧与 TG downloaded 标记）；中途失败也要清，不能留给用户。
+      const removeFixtures = async () => {
+        const ids = [dirty, clean].filter((v) => Number.isInteger(v) && v > 0)
+        for (const id of ids) await reqSafe(`/api/media/items/${id}`, 'DELETE')
+        if (sid) await reqSafe(`/api/media/series/${sid}`, 'DELETE', { deleteSource: true })
+        const left = await reqSafe('/api/media/items')
+        const rows = (left?.items || []).filter((x) => /^990001:(1797\d+)$/.test(x.ref || '')
+          || /^择优(脏高清|干净低清)$/.test(x.title || ''))
         return {
-          primary: e.itemId,
-          sources: (e.sources || []).map((s) => s.itemId),
+          attempted: ids,
+          leftRefs: rows.map((x) => ({ id: x.id, ref: x.ref, title: x.title })),
+          allGone: ids.length === 2 && ids.every((id) => !(left?.items || []).some((x) => x.id === id))
+            && rows.length === 0,
+          seriesGone: !sid || !(left?.items || []).some((x) => x.seriesId === sid),
         }
       }
-      const afterAttach = await readEp()
-      const patch = await req(`/api/media/items/${dirty}`, 'PATCH', {
-        watermarkVerdict: 1, height: 1080,
-      })
-      const afterPatch = await readEp()
-      await req(`/api/media/episodes/${ep}/sources/primary`, 'POST', { itemId: clean })
-      const afterManual = await readEp()
-      const lockedPatch = await req(`/api/media/items/${dirty}`, 'PATCH', {
-        watermarkVerdict: 1, height: 4320,
-      })
-      const afterLockedPatch = await readEp()
-      const itemFacts = {
-        dirty: await req(`/api/media/items/${dirty}`),
-        clean: await req(`/api/media/items/${clean}`),
-      }
-      const detach = await req(`/api/media/episodes/${ep}/sources/${dirty}`, 'DELETE')
-      const afterDetach = await readEp()
-      return {
-        ids: { dirty, clean, sid, ep },
-        attachPicked: attach.primaryPicked,
-        patchPicked: patch.primaryPicked,
-        lockedPicked: lockedPatch.primaryPicked,
-        afterAttach,
-        afterPatch,
-        afterManual,
-        afterLockedPatch,
-        afterDetach,
-        detachOk: detach.ok === true,
-        facts: {
-          dirty: { verdict: itemFacts.dirty.watermarkVerdict, height: itemFacts.dirty.height },
-          clean: { verdict: itemFacts.clean.watermarkVerdict, height: itemFacts.clean.height },
-        },
+      try {
+        const imported = await req('/api/media/items', 'POST', {
+          items: [
+            { source: 'tg', ref: `990001:${tag}`, title: '择优脏高清', kind: 'video' },
+            { source: 'tg', ref: `990001:${tag + 1}`, title: '择优干净低清', kind: 'video' },
+          ],
+        })
+        ;[dirty, clean] = imported.ids
+        if (!dirty || !clean) throw new Error(`import ids missing: ${JSON.stringify(imported)}`)
+        await req(`/api/media/items/${dirty}`, 'PATCH', { watermarkVerdict: 2, height: 2160 })
+        await req(`/api/media/items/${clean}`, 'PATCH', { watermarkVerdict: 1, height: 720 })
+        // 批量导入会给每条自动建单集剧；`media_episode.item_id` 全库唯一，先只删自动剧
+        // （deleteSource 省略 = 保留条目）再建本夹具的目标剧，避免撞唯一键。
+        for (const id of [dirty, clean]) {
+          const item = await req(`/api/media/items/${id}`)
+          if (item.seriesId) await req(`/api/media/series/${item.seriesId}`, 'DELETE')
+        }
+        const sidRes = await req('/api/media/series', 'POST', { title: `择优真栈 ${tag}` })
+        sid = sidRes.id
+        const epRes = await req(`/api/media/series/${sid}/episodes`, 'POST', {
+          itemId: dirty, season: 99, episodeNo: 1,
+        })
+        ep = epRes.id
+        const attach = await req(`/api/media/episodes/${ep}/sources`, 'POST', { itemId: clean })
+        const readEp = async () => {
+          const d = await req(`/api/media/series/${sid}`)
+          const e = (d.episodes || []).find((x) => x.id === ep) || {}
+          return {
+            primary: e.itemId,
+            sources: (e.sources || []).map((s) => s.itemId),
+          }
+        }
+        const afterAttach = await readEp()
+        const patch = await req(`/api/media/items/${dirty}`, 'PATCH', {
+          watermarkVerdict: 1, height: 1080,
+        })
+        const afterPatch = await readEp()
+        await req(`/api/media/episodes/${ep}/sources/primary`, 'POST', { itemId: clean })
+        const afterManual = await readEp()
+        const lockedPatch = await req(`/api/media/items/${dirty}`, 'PATCH', {
+          watermarkVerdict: 1, height: 4320,
+        })
+        const afterLockedPatch = await readEp()
+        const itemFacts = {
+          dirty: await req(`/api/media/items/${dirty}`),
+          clean: await req(`/api/media/items/${clean}`),
+        }
+        const detach = await req(`/api/media/episodes/${ep}/sources/${dirty}`, 'DELETE')
+        const afterDetach = await readEp()
+        const result = {
+          ids: { dirty, clean, sid, ep },
+          attachPicked: attach.primaryPicked,
+          patchPicked: patch.primaryPicked,
+          lockedPicked: lockedPatch.primaryPicked,
+          afterAttach,
+          afterPatch,
+          afterManual,
+          afterLockedPatch,
+          afterDetach,
+          detachOk: detach.ok === true,
+          facts: {
+            dirty: { verdict: itemFacts.dirty.watermarkVerdict, height: itemFacts.dirty.height },
+            clean: { verdict: itemFacts.clean.watermarkVerdict, height: itemFacts.clean.height },
+          },
+        }
+        result.cleanup = await removeFixtures()
+        return result
+      } catch (e) {
+        // 失败也要清理；错误随结果回传，由 L7f 一并判红，避免「判据红但库里留一堆夹具」。
+        return {
+          ids: { dirty, clean, sid, ep },
+          fixtureError: String(e),
+          cleanup: await removeFixtures(),
+        }
       }
     }, daemonBase)
     ok('L7a 挂源写路径按 verdict 切到干净版', liveClean.attachPicked === true
@@ -341,6 +378,11 @@ async function liveGates() {
       && liveClean.facts.clean.height === 720
       && liveClean.detachOk
       && liveClean.afterDetach.sources.length === 0, JSON.stringify(liveClean.facts))
+    // BUG-1355：夹具不得残留真实媒体库。判据自带清理，失败/中途抛错也清；
+    // 这里用真 API 回读判据造的 ref/title 是否为 0，避免「判据绿、用户看见莫名视频」。
+    ok('L7f 判据夹具运行后真实库零残留', !liveClean.fixtureError
+      && liveClean.cleanup?.allGone === true && liveClean.cleanup?.seriesGone === true,
+    JSON.stringify({ error: liveClean.fixtureError, cleanup: liveClean.cleanup }))
 
     const evidenceDir = path.join(ROOT, 'tauri-shell', 'verify_shots', 'bug1350')
     const evidencePath = path.join(evidenceDir, 'clean_source_live.json')
@@ -350,8 +392,9 @@ async function liveGates() {
       capturedAt: new Date().toISOString(),
       app: APP,
       daemonBase,
-      l5: { bar, compare, episode: n, byEpisode, barCount, inPlace },
+      l5: { bar, compare, slot, byEpisode, barCount, inPlace },
       l7: liveClean,
+      fixtureCleanup: liveClean.cleanup || null,
     }, null, 2))
     ok('L7e 真栈证据落盘', fs.existsSync(evidencePath) && fs.statSync(evidencePath).size > 200,
       evidencePath)

@@ -46,6 +46,8 @@ import {
   type WatermarkVerdict,
 } from '../api/media'
 import { TgHitDetail, TgHitRow } from './tg/TgHitUnit'
+import { manualWatermarkVerdict } from '../domains/tg/watermarkVerdict'
+import { episodeSlotKey, parseSeasonOf } from '../domains/tg/episodeSlot'
 import { contentTitleOf } from './tg/contentTitle'
 import { TG_CARD_SPEC, TgCardOpenInAppButton } from './tg/TgCardSpec'
 import { t } from '../i18n'
@@ -339,19 +341,22 @@ export function chipMatchesUnit(
 }
 
 /**
- * BUG-1350：剧集聚合条与 chip 共用 `parseEpisodeRange` 真源。
- * 只读 caption（chip 的 caption-only 口径），区间展开成每个集号，按升序去重；
- * 不读 fileName，避免聚合条与 chip 对同一条命中给出不同集。
+ * BUG-1354 / D2：聚合键带季。季号取自 caption 的显式信号（无季归第 1 季），
+ * 集号仍走 `parseEpisodeRange` 同一真源；S1E1 与 S2E1 不得并成一条。
  */
-function episodeNumbersOfUnit(u: HitUnit, rules: EpisodeParseRules): number[] {
-  const slots = new Set<number>()
+function episodeSlotsOfUnit(u: HitUnit, rules: EpisodeParseRules): { season: number; n: number }[] {
+  const slots = new Map<string, { season: number; n: number }>()
   for (const m of u.members) {
+    const season = parseSeasonOf(m.caption)
     const { hint, hintEnd } = parseEpisodeRange(m.caption, rules)
     if (hint == null) continue
     const end = hintEnd != null && hintEnd > hint ? Math.min(hintEnd, hint + 999) : hint
-    for (let n = hint; n <= end; n += 1) slots.add(n)
+    for (let n = hint; n <= end; n += 1) {
+      const key = episodeSlotKey(season, n)
+      if (!slots.has(key)) slots.set(key, { season, n })
+    }
   }
-  return [...slots].sort((a, b) => a - b)
+  return [...slots.values()].sort((a, b) => a.season - b.season || a.n - b.n)
 }
 
 /** 一次输入拆多片：中英文逗号/换行分隔，空片与重复片丢弃，上限 12 片。 */
@@ -465,7 +470,7 @@ function mergeProbeOutcomes(outcomes: ProbeOutcome[]): ProbeOutcome {
  */
 function watermarkRuleHitOf(u: HitUnit, mark?: TgMediaProbeResult['watermark']): boolean {
   void u // 按集调用：受体是这一条/这一组，不跨集传播。
-  if (mark?.verdict === WATERMARK_VERDICT_DIRTY) return true
+  // BUG-1352 / D1：跳过规则也只按人为配置的黑态名单，机器 OCR verdict 不参与。
   return (mark?.listStates ?? []).some((s) => s.state === 'black')
 }
 
@@ -675,7 +680,7 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
     return out
   }, [])
 
-  const probeUnit = useCallback(
+  const probeOne = useCallback(
     (u: HitUnit) => {
       const targets = probeTargetsOf(u)
       if (targets.length === 0) return
@@ -712,6 +717,7 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
     },
     [probeTargetsOf],
   )
+  const probeUnit = useCallback((u: HitUnit) => probeOne(u), [probeOne])
   /**
    * BUG-1194 / M3（§9.5）：筛选词 chip。首片来自规则的 keyword，可删除、可追加；
    * chip 只在**已加载命中**上做本地 AND 收敛，服务端 filter.hits 总数不变。
@@ -719,8 +725,8 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
   const [keywordChips, setKeywordChips] = useState<string[]>(() => parseKeywordChips(filter.keyword))
   /** M21：输入框常驻；草稿本身即搜索词，回车才固化为标签。 */
   const [chipDraft, setChipDraft] = useState('')
-  /** BUG-1350：剧集聚合条选中的集号；null = 不按集收敛（与 chip 取 AND）。 */
-  const [episodeChip, setEpisodeChip] = useState<number | null>(null)
+  /** BUG-1350/D2：剧集聚合选中的季集槽位键（`season:n`）；null = 不收敛（与 chip 取 AND）。 */
+  const [episodeChip, setEpisodeChip] = useState<string | null>(null)
   useEffect(() => {
     setKeywordChips(parseKeywordChips(filter.keyword))
     setChipDraft('')
@@ -735,16 +741,22 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
 
   /** BUG-1350：聚合条计数与 chip 同一份已加载单元，同一 `parseEpisodeRange` 真源。 */
   const episodeBarEntries = useMemo(() => {
-    const counts = new Map<number, number>()
+    const counts = new Map<string, { season: number; n: number; count: number }>()
     for (const u of units) {
-      for (const n of episodeNumbersOfUnit(u, episodeRules)) counts.set(n, (counts.get(n) ?? 0) + 1)
+      for (const { season, n } of episodeSlotsOfUnit(u, episodeRules)) {
+        const key = episodeSlotKey(season, n)
+        const prev = counts.get(key)
+        if (prev) prev.count += 1
+        else counts.set(key, { season, n, count: 1 })
+      }
     }
-    return [...counts.entries()].sort((a, b) => a[0] - b[0]).map(([n, count]) => ({ n, count }))
+    return [...counts.values()].sort((a, b) => a.season - b.season || a.n - b.n)
   }, [units, episodeRules])
 
   const chipFilteredUnits = useMemo(
     () => units.filter((u) => chipMatchesUnit(effectiveChips, u.members)
-      && (episodeChip === null || episodeNumbersOfUnit(u, episodeRules).includes(episodeChip))),
+      && (episodeChip === null
+        || episodeSlotsOfUnit(u, episodeRules).some((s) => episodeSlotKey(s.season, s.n) === episodeChip))),
     [units, effectiveChips, episodeChip, episodeRules],
   )
 
@@ -764,9 +776,16 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
   const compareUnits = useMemo(
     () => episodeChip === null
       ? []
-      : groupHits(compareHits).filter((u) => episodeNumbersOfUnit(u, episodeRules).includes(episodeChip)),
+      : groupHits(compareHits).filter((u) =>
+        episodeSlotsOfUnit(u, episodeRules).some((s) => episodeSlotKey(s.season, s.n) === episodeChip)),
     [compareHits, episodeChip, episodeRules],
   )
+  /** 当前选中槽位的人读标题（S<n>E<m>），对比区与清除按钮共用同一派生。 */
+  const episodeChipLabel = useMemo(() => {
+    if (episodeChip === null) return ''
+    const [season, n] = episodeChip.split(':')
+    return `S${season}E${n}`
+  }, [episodeChip])
 
   const addKeywordChips = useCallback((raw: string) => {
     const parts = parseKeywordChips(raw)
@@ -807,6 +826,23 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
     const visible = new Set(visibleUnits.map((u) => u.key))
     return [...selected].filter((k) => !visible.has(k))
   }, [selected, visibleUnits])
+
+  /**
+   * BUG-1354 / D2：批量水印检查入口。
+   * 有勾选 ⇒ 只探测「勾选 ∩ 当前可见」（用户问的「是否需要配合选择处理」）；
+   * 零勾选 ⇒ 探测当前筛选全集。两种口径都复用单条探测链，不另造后端。
+   */
+  const [probeScope, setProbeScope] = useState<'selected' | 'all'>('all')
+  const [probeBatchSize, setProbeBatchSize] = useState(0)
+  const probeVisibleUnits = useCallback(() => {
+    const useSelected = selected.size > 0
+    const pool = useSelected
+      ? visibleUnits.filter((u) => selected.has(u.key))
+      : visibleUnits
+    setProbeScope(useSelected ? 'selected' : 'all')
+    setProbeBatchSize(pool.length)
+    for (const u of pool) probeOne(u)
+  }, [selected, visibleUnits, probeOne])
 
   /** BUG-1109：组内落位顺序 = TG 发布序（messageId 升序），不是 itemId 升序。 */
   const unitRefs = useCallback(
@@ -884,22 +920,15 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
     [registeredOverrides],
   )
 
-  /** 单条视频/相册组同一入口：verdict 只来自探测 OCR 或已入库真源，空名单也有标记。 */
+  /**
+   * BUG-1352 / D1：verdict 只来自用户在配置里的人工标示（`media_item.watermark_verdict`）。
+   * 探测 OCR 认出文字 ≠ 标脏：它只作为「是什么水印」的内容标识与入库确认提示，
+   * 不能让机器替用户写出「第三方脏水印」反馈。
+   */
   const watermarkMarkVerdict = useCallback(
-    (u: (typeof units)[number]): WatermarkVerdict => {
-      const probeVerdict = probes[u.key]?.result?.watermark?.verdict
-      if (probeVerdict === WATERMARK_VERDICT_DIRTY || probeVerdict === WATERMARK_VERDICT_ORIGINAL) {
-        return probeVerdict
-      }
-      let best: WatermarkVerdict = WATERMARK_VERDICT_UNKNOWN
-      for (const { ref } of unitRefs(u)) {
-        const v = watermarkVerdicts[ref]
-        if (v === WATERMARK_VERDICT_DIRTY) return WATERMARK_VERDICT_DIRTY
-        if (v === WATERMARK_VERDICT_ORIGINAL) best = WATERMARK_VERDICT_ORIGINAL
-      }
-      return best
-    },
-    [probes, watermarkVerdicts, unitRefs],
+    (u: (typeof units)[number]): WatermarkVerdict =>
+      manualWatermarkVerdict(unitRefs(u).map((x) => x.ref), watermarkVerdicts),
+    [watermarkVerdicts, unitRefs],
   )
 
   /* ---- BL11 / BUG-1351：颜色三态语义 + 水印文字内容标识 + 入库接受确认闸门 ---- */
@@ -1664,6 +1693,18 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
         >
           {t('tg.filterOnlyRegistered')}
         </button>
+        {/* BUG-1354 / D2：批量探测入口。勾选时只探勾选∩可见，零勾选探当前筛选全集。 */}
+        <button
+          type="button"
+          onClick={probeVisibleUnits}
+          title={t('tg.filterProbeAllHint')}
+          data-testid="tg-filter-probe-all"
+          data-scope={probeScope}
+          data-size={probeBatchSize}
+          className="shrink-0 rounded-md border border-border-subtle px-2 py-0.5 text-[12px] text-fg-mid hover:border-accent/40 hover:text-fg-strong"
+        >
+          {t('tg.filterProbeAll')}
+        </button>
         {/* BL10：独立规则，默认关闭。与字节态/登记态开关正交，不藏在设置页里。 */}
         <button
           type="button"
@@ -1709,23 +1750,28 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
         <div className="shrink-0 border-b border-border-subtle/60 px-3 py-1" data-testid="tg-filter-episode-bar">
           <div className="flex items-center gap-1.5 overflow-x-auto whitespace-nowrap">
             <span className="shrink-0 text-[11px] text-muted">{t('tg.filterEpisodeBarLabel')}</span>
-            {episodeBarEntries.map(({ n, count }) => (
-              <button
-                key={n}
-                type="button"
-                data-testid={`tg-filter-episode-E${n}`}
-                data-active={episodeChip === n ? '1' : '0'}
-                onClick={() => setEpisodeChip((prev) => (prev === n ? null : n))}
-                className={cn(
-                  'shrink-0 rounded border px-1.5 py-0.5 text-[11px] tabular-nums transition-colors',
-                  episodeChip === n
-                    ? 'border-accent/60 bg-accent/10 text-accent'
-                    : 'border-border-subtle/60 text-fg-mid hover:border-accent/40 hover:text-fg-strong',
-                )}
-              >
-                E{n}({count})
-              </button>
-            ))}
+            {episodeBarEntries.map(({ season, n, count }) => {
+              const key = episodeSlotKey(season, n)
+              return (
+                <button
+                  key={key}
+                  type="button"
+                  data-testid={`tg-filter-episode-S${season}E${n}`}
+                  data-season={season}
+                  data-episode={n}
+                  data-active={episodeChip === key ? '1' : '0'}
+                  onClick={() => setEpisodeChip((prev) => (prev === key ? null : key))}
+                  className={cn(
+                    'shrink-0 rounded border px-1.5 py-0.5 text-[11px] tabular-nums transition-colors',
+                    episodeChip === key
+                      ? 'border-accent/60 bg-accent/10 text-accent'
+                      : 'border-border-subtle/60 text-fg-mid hover:border-accent/40 hover:text-fg-strong',
+                  )}
+                >
+                  S{season}E{n}({count})
+                </button>
+              )
+            })}
             {episodeChip !== null ? (
               <button
                 type="button"
@@ -1744,7 +1790,7 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
       {episodeChip !== null ? (
         <div className="shrink-0 border-b border-border-subtle/60 bg-surface/20 px-3 py-1.5" data-testid="tg-filter-episode-compare">
           <p className="text-[11px] text-muted">
-            {t('tg.filterEpisodeCompareTitle', { n: episodeChip, total: compareUnits.length })}
+            {t('tg.filterEpisodeCompareTitle', { n: episodeChipLabel, total: compareUnits.length })}
             <span className="ml-2">{t('tg.filterEpisodeCompareSource')}</span>
           </p>
           {compareUnits.length === 0 ? (
@@ -1776,6 +1822,20 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
                     <span className="shrink-0 text-muted">
                       {m?.registered === true ? t('tg.filterEpisodeCompareRegistered') : t('tg.filterEpisodeCompareMissing')}
                     </span>
+                    {/* D2：对比区不是只读摆设。选这一路来源即写入勾选并收起对比区，
+                        回到卡片的执行空间继续入库；不在这里另做一套入库流程。 */}
+                    <button
+                      type="button"
+                      data-testid="tg-filter-episode-compare-pick"
+                      data-unit-key={u.key}
+                      onClick={() => {
+                        setSelected(new Set([u.key]))
+                        setEpisodeChip(null)
+                      }}
+                      className="shrink-0 rounded border border-accent/50 px-1.5 py-0.5 text-[11px] text-accent hover:bg-accent/10"
+                    >
+                      {t('tg.filterEpisodeComparePick')}
+                    </button>
                   </div>
                 )
               })}

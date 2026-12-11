@@ -38,6 +38,7 @@ import { cleanTitle } from '../lib/titleClean'
 import { cacheKey, cached, invalidateCache, peek } from '../lib/fetchCache'
 import { filterSeriesCatalogByTag, loadSeriesCatalog } from '../lib/seriesCatalog'
 import { seriesLabel } from '../lib/displayTitle'
+import { playableEpisodes } from '../domains/media/playlist'
 
 /**
  * BUG-1296：「去媒体库查看」焦点的消费标记必须是**模块级**的。
@@ -1253,7 +1254,8 @@ export function MediaLibraryPanel({ mode, onModeChange, onCounts, onOpenTg }: Pr
            * 过滤**只发生在这一步**（进播放器），`episodesToItems` 本身仍返回全量，
            * 详情页的缺口显示不受影响。
            */
-          const playable = episodesToItems(d).filter((x) => x.bytesPresence === 'present')
+          // BUG-1356：附带内容桶没有选择功能，不能因为有字节就进播放列表。
+          const playable = playableEpisodes(episodesToItems(d))
           const start = playable.findIndex((x) => x.id === picked.id)
           if (start < 0) {
             // 被点的那条本身没有字节：如实说，**不静默播别的集**。
@@ -1452,9 +1454,8 @@ export function MediaLibraryPanel({ mode, onModeChange, onCounts, onOpenTg }: Pr
     if (!detail || itemIds.length === 0) return
     const wanted = new Set(itemIds)
     // 顺序 = 剧集顺序（`episodesToItems` 已按槽位排好），不是用户点击顺序
-    const playable = episodesToItems(detail)
+    const playable = playableEpisodes(episodesToItems(detail))
       .filter((x) => wanted.has(x.id))
-      .filter((x) => x.bytesPresence === 'present')
     if (playable.length === 0) {
       setError(t('media.playNoBytes'))
       return

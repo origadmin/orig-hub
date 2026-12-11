@@ -1,5 +1,10 @@
 #!/usr/bin/env node
-/* BUG-1286：进入时按 newHits 置顶、会话内顺序稳定（静态 + 牙齿反向证伪）。 */
+/*
+ * BUG-1286 原判据：进入时按 newHits 置顶、会话内快照稳定。
+ * 2026-12-12 BUG-1353 / M30 用户裁定推翻快照：绿标必须动态置顶，点击已读后
+ * 该行保留在第二档不消失。本判据随裁定改写为「动态三档 + 无快照」口径；
+ * 完整判据见 verify_green_badge_dynamic_top.cjs（本文件保留旧编号的可达性）。
+ */
 const fs = require('fs')
 const path = require('path')
 
@@ -13,28 +18,33 @@ function check(name, cond, extra = '') {
 
 const shownStart = s.indexOf('const shownRules = useMemo')
 const shown = s.slice(shownStart, shownStart + 2200)
-const refDeclared = /const ruleOrderRef = useRef<number\[\] \| null>\(null\)/.test(s)
-const snapshotOnce = /ruleOrderRef\.current == null && active\.length > 0/.test(shown)
-const newHitsKey = /sort\(\(a, b\) => Number\(\(b\.newHits \?\? 0\) > 0\) - Number\(\(a\.newHits \?\? 0\) > 0\)\)/.test(shown)
-const stableOrder = /const snap = ruleOrderRef\.current/.test(shown) && /snap\.indexOf\(a\.id\)/.test(shown) && /snap\.indexOf\(b\.id\)/.test(shown)
-const filterUsesOrdered = /return ordered\.filter\(/.test(shown)
 const clickStart = s.indexOf('setFilters((prev) =>')
 const click = s.slice(clickStart, clickStart + 700)
-const clickKeepsOrder = /newHits: 0/.test(click) && !/sort\(/.test(click)
+const noSnapshot = !/ruleOrderRef/.test(s)
+const greenKey = /\(f\.newHits \?\? 0\) > 0 && !readFilterIds\.has\(f\.id\)/.test(shown)
+const readRank = /readFilterIds\.has\(f\.id\)\) return 1/.test(shown)
+const dynamicOrder = /rank\(a\) - rank\(b\) \|\| a\.id - b\.id/.test(shown)
+const deps = /\[filters, filterQuery, readFilterIds\]/.test(shown)
+const clickPins = /newHits: 0/.test(click)
+  && /setReadFilterIds\(\(prev\) => new Set\(prev\)\.add\(f\.id\)\)/.test(click)
 
-check('S1 挂载级排序快照 ref 存在', refDeclared)
-check('S2 快照只建一次', snapshotOnce)
-check('S3 排序键 = newHits>0 置顶', newHitsKey)
-check('S4 后续取序读快照而非每轮重排', stableOrder)
-check('S5 检索过滤作用于快照顺序', filterUsesOrdered)
-check('S6 点击已读只清 newHits，不重排', clickKeepsOrder)
+check('S1 会话排序快照已废弃（BUG-1353 推翻 BUG-1286）', noSnapshot)
+check('S2 未读绿标为第一档', greenKey)
+check('S3 已读行为第二档，不因 newHits 归零消失', readRank && clickPins)
+check('S4 每轮按 rank 实时派生顺序', dynamicOrder)
+check('S5 useMemo 依赖读集，点击后立刻重排', deps)
 
-const noKey = shown.replace(/Number\(\(b\.newHits \?\? 0\) > 0\) - Number\(\(a\.newHits \?\? 0\) > 0\)/, 'a.id - b.id')
-check('T1 去掉 newHits 排序键必须红', !/Number\(\(b\.newHits \?\? 0\) > 0\) - Number\(\(a\.newHits \?\? 0\) > 0\)/.test(noKey))
-const everyRender = shown.replace('ruleOrderRef.current == null && active.length > 0', 'active.length > 0')
-check('T2 改成每轮重排必须红', !/ruleOrderRef\.current == null && active\.length > 0/.test(everyRender))
-const resortByNew = shown.replace(/const snap = ruleOrderRef\.current[\s\S]{0,420}?return ordered/, "const snap = null\n    if (q === '') return active")
-check('T3 去掉快照取序必须红', !/snap\.indexOf\(a\.id\)/.test(resortByNew))
+const mutant = (from, to, pred) => {
+  const next = s.replace(from, to)
+  return next !== s && !pred(next)
+}
+check('T1 改回按 id 原序必须红', mutant('rank(a) - rank(b) || a.id - b.id', 'a.id - b.id',
+  (x) => /rank\(a\) - rank\(b\) \|\| a\.id - b\.id/.test(x)))
+check('T2 已读行沉底必须红', mutant('readFilterIds.has(f.id)) return 1',
+  'readFilterIds.has(f.id)) return 2',
+  (x) => /readFilterIds\.has\(f\.id\)\) return 1/.test(x)))
+check('T3 useMemo 漏读集依赖必须红', mutant('[filters, filterQuery, readFilterIds]',
+  '[filters, filterQuery]', (x) => /\[filters, filterQuery, readFilterIds\]/.test(x)))
 
 console.log(`\n${passed} passed, ${failed} failed`)
 process.exit(failed === 0 ? 0 : 1)

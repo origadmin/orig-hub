@@ -2885,6 +2885,9 @@ export function SeriesDetail(props: {
     ? [
         ...(cur.images ?? []).map((img) => ({
           src: img.poster ?? mediaItemUrl(img.itemId),
+          // BUG-1357：坏图在浏览态就能摘除，沿用集级挂图摘除链（只摘关联、不删字节）。
+          onRemove: () => detachImage(cur.id, img.itemId),
+          removeLabel: t('media.episode.deckRemoveBroken'),
         })),
         ...(!(cur.images ?? []).length && isPhotoEpisode(cur)
           ? [{ src: mediaItemUrl(cur.itemId) }]

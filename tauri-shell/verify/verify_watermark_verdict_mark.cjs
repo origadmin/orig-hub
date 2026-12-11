@@ -90,18 +90,23 @@ function checks(s) {
     && /"watermark"\s*:\s*watermark/.test(innerFn)
     && !/\bif\s*\([^)]*isAlbum|isAlbum\s*\?/.test(probeFn) // 代码分支才算，注释提及不算
 
-  // V4 前端从 probes[*].result.watermark 取标记，共用 status 槽
-  const v4 = /probes\[[^\]]+\]\?\.result\?\.watermark\?\.verdict/.test(s.tg)
+  // V4 BUG-1352 / D1：前端标记只由人工标示（media_item.watermark_verdict）汇总，
+  // 探测 verdict 不得冒充用户判定；单条与组仍共用同一 status 槽。
+  const v4 = /manualWatermarkVerdict\(/.test(s.tg)
+    && /watermarkVerdicts/.test(s.tg)
+    && !/watermark\?\.verdict/.test(s.tg)
     && /data-testid="tg-filter-watermark-mark"/.test(s.tg)
     && /const\s+\w*[Mm]ark\w*\s*=/.test(s.tg)
 
-  // V5 两态 + 既有 verdict label 真源；0 不渲染
+  // V5 BL11 三色语义：黑/白/未确认都可见；verdict label 真源不新造分类词。
   const v5 = /WATERMARK_VERDICT_DIRTY/.test(s.tg)
     && /WATERMARK_VERDICT_ORIGINAL/.test(s.tg)
     && /watermarkVerdictLabelKey/.test(s.tg)
     && /data-verdict/.test(s.tg)
+    && /watermarkColorOf\(/.test(s.tg)
+    && /data-color=\{wmColor\}/.test(s.tg)
     && /media\.watermark\.(dirty|original)/.test(s.zh)
-    && /WATERMARK_VERDICT_UNKNOWN\s*\?\s*null/.test(s.tg) // 未标注不渲染
+    && /tg\.watermarkColor\.unconfirmed/.test(s.zh)
 
   // V6 没有分类徽标
   const v6 = !/data-testid="tg-filter-watermark-badge"/.test(s.tg)
@@ -122,8 +127,8 @@ function run() {
   ok('V1 纯函数 probe_mark_verdict 映射 0/1/2', c.v1)
   ok('V2 探测帧送 OCR 插件，不依赖名单', c.v2)
   ok('V3 探测结果带 watermark，单条与组同路径', c.v3)
-  ok('V4 TG 行从 probes[k].result.watermark 取标记', c.v4)
-  ok('V5 只有脏水印/正常两态，复用 verdict label', c.v5)
+  ok('V4 TG 行标记只来自人工标示 verdict，探测 verdict 不冒充', c.v4)
+  ok('V5 黑/白/未确认三色可见，复用 verdict label', c.v5)
   ok('V6 TG 行无 new/black/white/middle 分类徽标', c.v6)
   ok('V7 by-refs 下发 verdict 真源', c.v7)
 
@@ -134,7 +139,8 @@ function run() {
       ['纯函数改名（映射消失）', (x) => ({ ...x, routes: x.routes.replace('pub fn probe_mark_verdict', 'pub fn probe_mark_verdict_teeth') }), 'v1'],
       ['探测结果去掉 watermark', (x) => ({ ...x, routes: x.routes.replace('"watermark": watermark', '"watermarkX": watermark') }), 'v3'],
       ['恢复分类徽标 testid', (x) => ({ ...x, tg: x.tg.replace('data-testid="tg-filter-watermark-mark"', 'data-testid="tg-filter-watermark-badge"') }), 'v6'],
-      ['TG 行标记不再来自探测 verdict', (x) => ({ ...x, tg: x.tg.replace(']?.result?.watermark?.verdict', ']?.result?.watermarkX?.verdict') }), 'v4'],
+      ['TG 行标记不再来自人工标示', (x) => ({ ...x, tg: x.tg.replace('manualWatermarkVerdict(', 'manualWatermarkVerdictX(') }), 'v4'],
+      ['TG 行恢复机器判脏优先', (x) => ({ ...x, tg: x.tg.replace('manualWatermarkVerdict(unitRefs(u)', 'probes[u.key]?.result?.watermark?.verdict ?? manualWatermarkVerdict(unitRefs(u)') }), 'v4'],
       ['by-refs 回退分类态', (x) => ({ ...x, routes: x.routes.replace('"verdict": verdict', '"state": state') }), 'v7'],
       // BL6 事故防护：verdict 一旦从名单态派生（而不是 OCR 准入文字），V2 必红。
       // 用户裁定「黑!=不可入库，名单是可视化选择不是门禁」——这条牙齿钉死它。
