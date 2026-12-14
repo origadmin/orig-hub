@@ -44,6 +44,8 @@ import type {
   ItemFormat,
   SeriesNormalizePlan,
 } from '../../api/media'
+// BUG-1368 / V11：标签溢出的「前 2 行可见数 / +N」纯计算唯一真源。
+import { hiddenCount, visibleCountInRows } from '../../domains/media/tagOverflow'
 import {
   backfillContentHashes,
   contentTypeLabel,
@@ -480,6 +482,14 @@ export function hasSourceEvidence(s: Partial<EpisodeSourceRef> | null | undefine
 const DESC_CLAMP_PX = 64
 
 /**
+ * BUG-1368 / V11：标签区折起态限高（2 行）。TagToken 是 `text-[11px]` 单行 chip，
+ * 行高约 16px + `gap-y-1`（4px）⇒ 2 行约 36px，取 40px 留字体舍入余量。
+ * 与 DESC_CLAMP_PX 同源：用像素阈值 + 真测 scrollHeight，不硬编码标签数量
+ * （名称长短差异大，同样个数占的行数不同）。
+ */
+const TAG_ROW_CLAMP_PX = 40
+
+/**
  * BUG-798（2026-11-04 用户裁定）：「这两个更换按钮能不能做成光标进入图再显示?
  * 一般情况下是不需要显示这个的」—— **supersede BUG-328 的「常驻」旧裁定**。
  *
@@ -878,6 +888,11 @@ export function SeriesDetail(props: {
   const descRef = useRef<HTMLParagraphElement>(null)
   const [descOverflowing, setDescOverflowing] = useState(false)
   const [descExpanded, setDescExpanded] = useState(false)
+  // BUG-1368 / V11：标签区限 2 行 +「+N」展开。真测每个 chip 的 offsetTop
+  // 求折起态可见数（名称长短不同，不能按数量硬算），hiddenTags 即「+N」。
+  const tagsRef = useRef<HTMLDivElement>(null)
+  const [tagsExpanded, setTagsExpanded] = useState(false)
+  const [hiddenTags, setHiddenTags] = useState(0)
   /**
    * BUG-593（2026-10-30 第五次裁定）：左栏「选集 / 简介」Tab 切换。
    *
@@ -1449,6 +1464,8 @@ export function SeriesDetail(props: {
     useStore.getState().setFilesCrumb(cleanTitle(detail.title).text)
     setLightbox(null)
     setDescExpanded(false)
+    // BUG-1368：标签展开态随剧集归零，避免上一作品的展开态泄漏到下一作品。
+    setTagsExpanded(false)
   }, [detail.id])
 
   /**
@@ -1463,6 +1480,44 @@ export function SeriesDetail(props: {
     const el = descRef.current
     setDescOverflowing(el != null && el.scrollHeight > DESC_CLAMP_PX + 4)
   }, [detail.description, leftTab])
+
+  /**
+   * BUG-1368 / V11：标签折起态隐藏了几个（「+N」的真源）。
+   *
+   * 折起态容器带 `overflow-hidden`，但被裁掉的 chip **仍在 DOM 里**，
+   * `offsetTop` 可正常读到 —— 据此按真实行分布算前 2 行可见数，
+   * hidden = 总数 − 可见数。名称长短不同导致「同数量占不同行数」，故不按数量硬算。
+   * 展开态不重算（此时全部可见，保留上次折起时的 hidden 供按钮显示「收起」）。
+   */
+  /**
+   * 真实测量：从容器子节点读每个 TagToken 的 offsetTop，按行归组求前 2 行可见数。
+   * 抽成函数供「回调 ref 挂载时」与「数据/展开态变化时」两条路径共用 ——
+   * 只在 useEffect 里测会踩 BUG-593 同款挂载时序坑：首次 detail.tags 到达时
+   * DOM 尚未挂载 ⇒ tagsRef.current=null ⇒ hiddenTags 永远 0，按钮不出现。
+   */
+  const measureTags = useCallback((el: HTMLDivElement | null) => {
+    if (!el) return
+    // 展开态不重算也不清零：保留折起时算出的 hiddenTags，按钮据此显示「收起」。
+    if (tagsExpanded) return
+    if (detail.tags.length === 0) {
+      setHiddenTags(0)
+      return
+    }
+    const tops = Array.from(el.children)
+      .filter((c): c is HTMLElement => c instanceof HTMLElement && c.getAttribute('data-tag-token') === '1')
+      .map((c) => c.offsetTop)
+    setHiddenTags(hiddenCount(detail.tags.length, visibleCountInRows(tops, 2)))
+  }, [detail.tags, tagsExpanded])
+
+  useEffect(() => {
+    measureTags(tagsRef.current)
+  }, [measureTags, detail.id])
+
+  /* 回调 ref：容器挂载/换剧集重建的那一刻立刻测，不依赖 effect 的挂载时序。 */
+  const tagsRefCallback = useCallback((el: HTMLDivElement | null) => {
+    tagsRef.current = el
+    if (el) measureTags(el)
+  }, [measureTags])
 
   /**
    * BUG-641：本集介绍超阈值判定 + 换集复位。
@@ -3486,11 +3541,37 @@ export function SeriesDetail(props: {
                   「标签和说明上下互换」⇒ 说明回到上方、标签回到下方，
                   **两者都保持横向流式**（不再是竖向一行一个）。
                   位置仍在封面右侧（竖版）/ 封面下方（横版），不离开总览块。 */}
+              {/*
+                BUG-1368 / V11：标签区恒最多 2 行，超出的折起为「+N」按钮（就地展开）。
+                折起用像素阈值 + overflow-hidden，与介绍折叠（DESC_CLAMP_PX）同源；
+                「+N」按钮放容器**外**——放里面会被 overflow-hidden 裁掉且参与换行。
+                标签仍走唯一原语 TagToken（BUG-963 纯文字口径），只控制可见行数。
+              */}
               {detail.tags.length > 0 ? (
-                <div className="flex flex-wrap gap-x-1.5 gap-y-1" data-testid="series-hero-tags">
-                  {detail.tags.map((tag) => (
-                    <TagToken key={tag.id} name={tag.name} />
-                  ))}
+                <div className="flex flex-wrap items-start gap-x-1.5 gap-y-1">
+                  <div
+                    ref={tagsRefCallback}
+                    style={tagsExpanded ? undefined : { maxHeight: TAG_ROW_CLAMP_PX, overflow: 'hidden' }}
+                    className="min-w-0 flex flex-wrap gap-x-1.5 gap-y-1"
+                    data-testid="series-hero-tags"
+                    data-hidden-tags={hiddenTags}
+                  >
+                    {detail.tags.map((tag) => (
+                      <TagToken key={tag.id} name={tag.name} />
+                    ))}
+                  </div>
+                  {hiddenTags > 0 ? (
+                    <button
+                      type="button"
+                      /* 复用介绍展开的 disclosure 外观（BUG-269：同页折叠控件同形）。 */
+                      className="shrink-0 rounded px-1.5 py-0.5 text-[12px] font-normal text-muted hover:bg-surface-2 hover:text-fg-mid"
+                      onClick={() => setTagsExpanded((v) => !v)}
+                      data-testid="series-tags-expand"
+                      title={tagsExpanded ? t('media.series.descShowLess') : t('media.series.descShowMore')}
+                    >
+                      {tagsExpanded ? t('media.series.descShowLess') : `+${hiddenTags}`}
+                    </button>
+                  ) : null}
                 </div>
               ) : null}
             </div>

@@ -429,9 +429,12 @@ def check_c5(g: Gate, root: str, docs: list[dict], changed: set[str]) -> None:
         strict = d["rel"] in changed
         for i, b in enumerate(blocks, 1):
             miss = []
-            if not re.search(r"请求\s*[:：]", b):
+            # 字段在历史决策档里写作 `**请求**:` / `**设计锚点**:`，
+            # 早期 regex 只认裸「请求:」⇒ 把合规文档误判成缺字段（C5 存量 WARN 的来源）。
+            # 兼容加粗写法，仍要求字段真实存在，不放宽判据。
+            if not re.search(r"\*{0,2}请求\*{0,2}\s*[:：]", b):
                 miss.append("请求")
-            if not re.search(r"设计锚点\s*[:：]", b):
+            if not re.search(r"\*{0,2}设计锚点\*{0,2}\s*[:：]", b):
                 miss.append("设计锚点")
             if len(OPTION_RE.findall(b)) < 2:
                 miss.append("≥2 选项")

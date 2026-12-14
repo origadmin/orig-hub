@@ -45,10 +45,12 @@ export function TagToken(props: {
         title={`#${name}`}
         /* 可点击的标签才算筛选入口；验收要能稳定点到它（BUG-394 禁模糊文本定位）。 */
         data-testid="tag-token"
+        data-tag-token="1"
       >
         {inner}
       </button>
     )
   }
-  return <span className={cls}>{inner}</span>
+  /* BUG-1368：`data-tag-token` 让标签溢出测量只认标签 chip，不把「+N」按钮算进去。 */
+  return <span className={cls} data-tag-token="1">{inner}</span>
 }
