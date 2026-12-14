@@ -1,10 +1,17 @@
 #!/usr/bin/env node
 'use strict'
 /**
- * 判据（BUG-1353 / 收集规则绿标动态置顶，推翻 BUG-1286 会话快照）：
- *   G1 运行中 newHits 由 0→>0 的规则实时浮到活动列表顶部（不再进入时排一次就冻结）；
- *   G2 点击已读后 newHits 归零，该行仍留在绿标后的第二档，不消失、不跳出可视区；
- *   G3 真栈 DOM：当前有绿标的规则在列表最前，且徽标计数来自真 API。
+ * 判据（收集规则顺序：进入置顶 + 点击不变 + 新绿标浮顶）。
+ *
+ * 编号沿革：BUG-1286（进入时置顶）→ BUG-1353（绿标动态浮顶）→
+ * BUG-1359（用户 2026-12-14 裁定：点击后顺序变更属严重回退）。
+ *
+ * 最终口径：
+ *   G1 进入时绿标置顶；运行中新绿标到达前插到顶（动态，不是进入时冻结）
+ *   G2 点击后顺序**完全不变**：点击只写读集影响绿点/已读态，不参与排序
+ *   G3 真栈 DOM：绿标规则在活动列表最前，徽标计数来自真 API
+ *
+ * 完整行为判据见 verify_bug1359_rule_order_stable.cjs（真跑纯函数）。
  *
  * Run: node tauri-shell/verify/verify_green_badge_dynamic_top.cjs [--teeth] [--live]
  */
@@ -18,38 +25,36 @@ const ok = (name, cond, detail) => {
   else { fail += 1; console.log('FAIL ' + name + (detail ? ' — ' + detail : '')) }
 }
 const P = read('tauri-shell/src/components/TgPanel.tsx')
+const shownStart = P.indexOf('const shownRules = useMemo')
+const shown = shownStart >= 0 ? P.slice(shownStart, shownStart + 2600) : ''
 
-// G1：无快照；排序键直接由 newHits 派生，每次 filters 变化重排。
-const dynamic = (src = P) =>
-  !/ruleOrderRef/.test(src)
-  && /\(f\.newHits \?\? 0\) > 0 && !readFilterIds\.has\(f\.id\)/.test(src)
-  && /rank\(a\) - rank\(b\) \|\| a\.id - b\.id/.test(src)
-// G2：已读行留在第二档；点击处同步写入 readFilterIds，且 useMemo 依赖它。
-const pinned = (src = P) =>
-  /readFilterIds\.has\(f\.id\)\) return 1/.test(src)
-  && /\[filters, filterQuery, readFilterIds\]/.test(src)
-  && /setReadFilterIds\(\(prev\) => new Set\(prev\)\.add\(f\.id\)\)/.test(src)
-// G3：徽标仍从 newHits 渲染，读集不误伤绿标计数。
+// G1：顺序由纯函数派生，且新绿标前插（unshift）；没有「按 rank 每轮重排」。
+const floatsReal = (src = shown, orderSrc = read('tauri-shell/src/domains/tg/ruleOrder.ts')) =>
+  /deriveRuleOrder\(/.test(src) && /base\.unshift\(id\)/.test(orderSrc)
+// G2：点击不改排序键；排序派生不读读集；排序容器只在 shownRules 写一次。
+const stable = (src = shown, panelSrc = P) =>
+  !/readFilterIds/.test(src)
+  && !/rank\(a\) - rank\(b\)/.test(src)
+  && /setReadFilterIds\(\(prev\) => new Set\(prev\)\.add\(f\.id\)\)/.test(panelSrc)
+  && (panelSrc.match(/ruleSeqRef\.current\s*=/g) || []).length === 1
+// G3：绿点 = 有 newHits 且未读；计数仍来自 newHits。
 const badge = (src = P) =>
-  /f\.newHits && f\.newHits > 0/.test(src)
+  /\(f\.newHits \?\? 0\) > 0 && !readFilterIds\.has\(f\.id\)/.test(src)
   && /data-testid="tg-filter-new-badge"/.test(src)
   && /data-count=\{f\.newHits\}/.test(src)
 
-ok('G1 绿标动态置顶、无会话排序快照', dynamic())
-ok('G2 已读行钉在绿标后第二档、点击即写入读集', pinned())
-ok('G3 绿标计数仍来自 newHits', badge())
+ok('G1 进入置顶 + 新绿标前插（纯函数派生）', floatsReal())
+ok('G2 点击后顺序不变（读集不进排序键）', stable())
+ok('G3 绿点读 newHits 且已读即隐藏', badge())
 
 if (process.argv.includes('--teeth')) {
-  const mutant = (from, to, check, label) => {
-    const next = P.replace(from, to)
-    ok('牙齿 ' + label, next !== P && !check(next), '改坏未让判据变红')
-  }
-  mutant('rank(a) - rank(b) || a.id - b.id', 'a.id - b.id', dynamic, 'G1 退回按 id 原序')
-  mutant('readFilterIds.has(f.id)) return 1', 'readFilterIds.has(f.id)) return 2', pinned,
-    'G2 已读行沉底消失')
-  mutant('[filters, filterQuery, readFilterIds]', '[filters, filterQuery]', pinned,
-    'G2 useMemo 漏依赖读集')
-  mutant('data-count={f.newHits}', 'data-count={f.hits}', badge, 'G3 徽标读错计数')
+  const ORDER = read('tauri-shell/src/domains/tg/ruleOrder.ts')
+  const mutant = (label, cond) => ok('牙齿 ' + label, !cond, '改坏未让判据变红')
+  mutant('G1 去掉新绿标前插', floatsReal(shown, ORDER.replace(/base\.unshift\(id\)/, 'base.push(id)')))
+  mutant('G2 把读集塞回排序派生', stable(shown + ' readFilterIds'))
+  mutant('G2 点击写排序容器', stable(shown, P + '\nruleSeqRef.current = null'))
+  mutant('G3 徽标读错计数', badge(P.replace('data-count={f.newHits}', 'data-count={f.hits}')))
+  mutant('G3 绿点不读未读态', badge(P.replace('(f.newHits ?? 0) > 0 && !readFilterIds.has(f.id)', 'f.newHits && f.newHits > 0')))
 }
 
 async function live() {

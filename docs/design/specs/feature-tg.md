@@ -403,13 +403,16 @@ flowchart LR
 - 人工 `POST /api/media/episodes/:id/sources/primary` 置 `primary_locked=1`；摘除到源表空时重置 0；批处理禁写标题、修正归属只改归属不写标题。
 - 判据 V1–V7 见 `tg-clean-source-preference-handoff-2026-12-11.md §5.3`，与代码同批落 `tauri-shell/verify/`，反向变异必 FAIL + exit 1；verdict 读写真栈回读，stub 不算。
 
-## 9.11 收集规则绿标动态置顶、已读行保留（BUG-1353，2026-12-12）
+## 9.11 收集规则顺序：进入置顶 → 点击不变 → 新绿标浮顶（BUG-1359，2026-12-14）
 
-- 用户裁定「需要考虑是否会出现 点击->当前条目消失」：**推翻 BUG-1286 的「进入时排序快照只建一次」**。绿标（`newHits>0`）从 0 变 >0 就实时浮到活动列表顶部，运行中不再靠进入时的快照。
-- 点击已读只清 `newHits`，但该行保留在绿标之后的第二档（`readFilterIds`），直到用户离开面板；不得因排名下沉而从可视区消失或跳到列表外。
-- 只有一套排序真源：活动列表按「未读绿标 → 本次挂载已读 → 其余」三档实时派生，档内按 id 稳定；`ruleOrderRef` 快照与按快照 index 排序的实现禁止并存。
-- `newHits` 仍由后端游标派生，前端不写回；绿标徽标 `data-count` 必须读 `newHits`，不读 `hits`。
-- 判据 `verify_green_badge_dynamic_top.cjs`：G1/G2/G3 静态 + 4 组反向证伪；`--live` 真栈只读比对真 API 绿标集合与 DOM 前 N 行（不点已读、不改后端游标，避免判据污染真实数据）。
+编号沿革：BUG-1286（进入时按新消息置顶、已读后顺序稳定）→ BUG-1353（绿标动态浮顶，但用「点击即降档」实现）→ BUG-1359（用户 2026-12-14 裁定「点击后顺序变更…完全违背，这是严重回退」）。
+
+- 顺序只在两类事件下变化：**规则集合增删**；**某规则 `newHits` 由 0 变 >0**（前插到顶）。点击已读不是排序事件。
+- 排序真源唯一：纯函数 `deriveRuleOrder(prev, active)`（`src/domains/tg/ruleOrder.ts`），`ruleSeqRef` 只在 `TgPanel.tsx::shownRules` 写一次；`readFilterIds` 不参与排序键。
+- `greenSeen` 记住本次挂载内曾经是绿标的 id：点击把 `newHits` 乐观归零、或服务端回拉 `newHits=0`，都不让该行下沉；离开面板重置。
+- 绿点显示 = `(newHits ?? 0) > 0 && !readFilterIds.has(id)`；徽标 `data-count` 仍读 `newHits`，不读 `hits`。
+- 禁止并存：按 `rank` 每轮重排、把读集塞进排序派生、点击写排序容器。
+- 判据 `verify_bug1359_rule_order_stable.cjs`：S1–S5 结构 + B1–B7 真跑纯函数 + 4 组牙齿 = 16/16；`verify_green_badge_dynamic_top.cjs` G1–G3 + 5 组牙齿，`--live` 只读真栈 5/5（不点已读、不改后端游标）；`verify_bug1286_new_hits_sort.cjs` 恢复原语义 7/7。
 
 ## 9.12 季维度 / 批量水印检查 / 对比区动作（BUG-1354，2026-12-12）
 
@@ -446,5 +449,6 @@ flowchart LR
 | `M27` | 2026-12-09 用户 bin 反馈「400 Bad Request [DELETE .../sources/4177?deleteLocal=1]，来源被下后，次来源内容删除失败」 | **推翻裸 bool query**：后端收字符串自行解析 1/0/true/false，非法值 422；BUG-1087 的引用计数与删字节纪律不动 | 本文件 §9.8；`orig-media/src/routes.rs::parse_delete_local/detach_episode_source`；`verify_bug1317_delete_local_query.cjs`；git-bug BUG-1317 `6a0d557` |
 | `M29` | 2026-12-11 用户「需求实现不完整」+ 移交档 §4 三项拍板 | 干净 > 未标 > 脏（未标居中）、本轮全做 S1–S4（单一 BUG-1350 原子验收）、owner/时限按建议值；第三栏内部只加剧集聚合条与同集对比区，chip/互斥/默认不选/第一栏/收集规则零改动 | 本文件 §9.10；`tg-clean-source-preference-design-2026-12-11.md` §11；`tg-clean-source-preference-handoff-2026-12-11.md` §4/§9 |
 | `M31` | 2026-12-12 用户 D2「季 A / 批量 A（是否需要配合选择处理?）」+「对比区 问题很大…完全脱离整体空假实现」 | 聚合键带季（`S<n>E<m>`，无季归 S1）；标题栏批量探测按勾选∩可见 / 零勾选按筛选全集；对比区每行「选此来源」写入勾选并收起，回到卡片入库动作空间，禁止只读空实现 | 本文件 §9.12；`TgFilterPanel.tsx`；`episodeSlot.ts`；`verify_tg_season_batch_compare.cjs`；git-bug BUG-1354 `a25d088` |
-| `M30` | 2026-12-12 用户「收集规则 的最新绿标的优先展示好像回退了」+「D3 需要考虑是否会出现 点击->当前条目消失」 | **推翻 BUG-1286 快照排序**：绿标动态置顶；已读行留在绿标后第二档不消失；排序真源只一处（`TgPanel.tsx::shownRules` 实时派生） | 本文件 §9.11；`TgPanel.tsx`；`verify_green_badge_dynamic_top.cjs`；git-bug BUG-1353 `434cc87` |
+| `M32` | 2026-12-14 用户「收集规则 内容点击后顺序变更. 这行之前讨论的进入->点击->不变顺序的讨论完全违背,这是严重回退」 | **推翻 BUG-1353 的三档实时重排**：顺序冻结在本次挂载内，只允许规则增删与新绿标前插；点击只写读集不改顺序 | 本文件 §9.11；`src/domains/tg/ruleOrder.ts`；`TgPanel.tsx`；`verify_bug1359_rule_order_stable.cjs`；git-bug BUG-1359 `67b22eb` |
+| `M30` | 2026-12-12 用户「收集规则 的最新绿标的优先展示好像回退了」+「D3 需要考虑是否会出现 点击->当前条目消失」 | **推翻 BUG-1286 快照排序**：绿标动态置顶；已读行留在绿标后第二档不消失；排序真源只一处（`TgPanel.tsx::shownRules` 实时派生）。顺序语义已被 M32 修正：点击不再降档 | 本文件 §9.11；`TgPanel.tsx`；`verify_green_badge_dynamic_top.cjs`；git-bug BUG-1353 `434cc87` |
 | `M28` | 2026-12-09 用户截图 +「媒体库详情编辑这样不行啊.图片也看不清,点击也无法确认起始/终点. 我的设想是绿条按照比率上面显示雪碧图,就和播放的进度条一样. 你觉得呢?」；随后裁定「就按 A 来，悬停放大当前帧」 | 采用方案 A：帧按 sec/D 铺到绿条、绿带半透明覆盖、手柄保留、格子网格移除、悬停放大、端点可见。**已实现**（属播放区间域，规格主落在 `feature-play-interval-toggle.md §9`） | `feature-play-interval-toggle.md` §9 / M18；`SkipSegmentEditor.tsx`；`verify_bug1318_sprite_on_track.cjs` / `verify_bug1318_live_geometry.cjs`；git-bug BUG-1318 `0a8cae0` |

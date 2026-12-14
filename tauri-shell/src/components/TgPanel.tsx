@@ -31,6 +31,7 @@ import { ClearableInput } from './ui/clearable-input'
 import { Switch } from './ui/switch'
 import { NativeSelect } from './ui/select'
 import { useTranslation } from '../i18n'
+import { deriveRuleOrder, type RuleOrderState } from '../domains/tg/ruleOrder'
 import { cn } from '../lib/utils'
 import { useEvent } from '../hooks/useEvent'
 import { trace } from '../lib/appTrace'
@@ -782,10 +783,10 @@ export function TgPanel(
    */
   const [readFilterIds, setReadFilterIds] = useState<Set<number>>(() => new Set())
   /*
-   * BUG-1353（推翻 BUG-1286 的进入时快照）：绿标必须**动态**置顶 —— 运行中
-   * newHits 由 0 变 >0 就浮到活动列表顶部；但用户点已读后 newHits 归零，
-   * 该行不能因此掉出可视区（用户原话「点击->当前条目消失」）。
-   * 因此已读行留在绿标之后的第二档，直到离开面板，不用会话快照冻结顺序。
+   * BUG-1359（用户 2026-12-14「点击后顺序变更，严重回退」）：BUG-1353 的
+   * 「未读绿标 → 已读 → 其余」三档会让点击当场把行降档重排，违背
+   * 「进入 → 点击 → 顺序不变」。顺序改由 `deriveRuleOrder` 冻结在本次挂载内：
+   * 只有规则增删与**新绿标到达**会改顺序，点击只写读集（影响绿点/已读态）。
    */
   // 唯一快照回写点：所有 setFilters 写入口（打开快照 / 更新后回拉 / 点击已读）都
   // 经这一条，避免六处各写一份快照而对不上（数据唯一性）。
@@ -2262,6 +2263,8 @@ export function TgPanel(
     }
   }
 
+  /* BUG-1359：本次挂载内的规则顺序（首次进入为 null，由纯函数初始化）。 */
+  const ruleSeqRef = useRef<RuleOrderState | null>(null)
   /*
    * 筛选节渲染派生（TGM-04）：
    * - `shownRules`：检索框过滤后的规则（纯客户端，量级 ≤ 几百）
@@ -2284,20 +2287,20 @@ export function TgPanel(
      */
     const q = filterQuery.trim().toLowerCase()
     const active = filters.filter((f) => !(f.doneAt && f.doneAt > 0))
-    // 动态三档：未读绿标 → 本次挂载已读（钉住，不消失）→ 其余。每档按 id 稳定排序，
-    // 没有会话快照，也没有第二套顺序真源；newHits 一变就重排。
-    const rank = (f: TgMonitorFilter): number => {
-      if ((f.newHits ?? 0) > 0 && !readFilterIds.has(f.id)) return 0
-      if (readFilterIds.has(f.id)) return 1
-      return 2
-    }
-    const ordered = [...active].sort((a, b) => rank(a) - rank(b) || a.id - b.id)
+    // 稳定顺序 + 新绿标前插（BUG-1359）：点击不参与排序，顺序只在规则增删与
+    // 新绿标到达时变化。`deriveRuleOrder` 是纯函数，StrictMode 双调用幂等。
+    const next = deriveRuleOrder(ruleSeqRef.current, active)
+    ruleSeqRef.current = next
+    const byId = new Map(active.map((f) => [f.id, f]))
+    const ordered = next.order
+      .map((id) => byId.get(id))
+      .filter((f): f is TgMonitorFilter => Boolean(f))
     if (q === '') return ordered
     return ordered.filter(
       (f) =>
         f.label.toLowerCase().includes(q) || f.keyword.toLowerCase().includes(q),
     )
-  }, [filters, filterQuery, readFilterIds])
+  }, [filters, filterQuery])
   // 检索过滤后的全集直接渲染（BUG-861：不再 K 折叠）
   const visibleRules = shownRules
 
@@ -3993,7 +3996,7 @@ export function TgPanel(
                                 BUG-765：hover/聚焦/当前项时动作层从右端盖进来，右端三枚
                                 徽标与按钮重叠（用户「+N 在光标进入时没有隐藏导致样式重叠」）
                                 ⇒ 徽标让位：动作层可见的三种情况下 opacity-0（占位不变）。 */}
-                            {f.newHits && f.newHits > 0 ? (
+                            {(f.newHits ?? 0) > 0 && !readFilterIds.has(f.id) ? (
                               <span
                                 data-testid="tg-filter-new-badge"
                                 data-count={f.newHits}

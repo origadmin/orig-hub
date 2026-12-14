@@ -660,4 +660,24 @@ BUG-1358 P3=OK
 ```text
 BUG-1311 G1=OK G2=OK
 ```
+
+## 四十、2026-12-14 收集规则点击后顺序变更（BUG-1359，实现待验收）
+
+用户原话：「收集规则 内容点击后顺序变更. 这行之前讨论的进入->点击->不变顺序的讨论完全违背,这是严重回退.」
+
+**已核实事实**：上一轮 BUG-1353 把排序改成「未读绿标 → 本次挂载已读 → 其余」三档 `rank()`，`useMemo` 依赖 `readFilterIds`；点击处理同时把该行 `newHits` 乐观置 0。两者叠加，点一下就让该行从第一档沉到第二/三档，整表重排。更糟的是两条判据把「已读下沉第二档」写成了断言，等于把回退判成合法。
+
+**处置**：顺序改为「本次挂载内稳定 + 新绿标前插」。新增纯函数 `deriveRuleOrder`（`src/domains/tg/ruleOrder.ts`）：只有规则增删与 `newHits` 由 0 变 >0 会改顺序；点击只写 `readFilterIds`（影响绿点/已读态），不参与排序键。`greenSeen` 记住本次挂载内曾为绿标的 id，所以点击后即使服务端回拉 `newHits=0` 也不下沉，直到离开面板。
+
+**明确不改**：活动列表与历史列表按 `doneAt` 的分区、`newHits` 后端游标、徽标计数口径都不动；没有新增状态字段或后端接口。
+
+**验收证据**：`verify_bug1359_rule_order_stable.cjs` 旧实现 2 passed / 10 failed + exit 1，修复后 16/16（含 4 组牙齿）；`verify_green_badge_dynamic_top.cjs` 8/8 + 真栈只读 5/5；`verify_bug1286_new_hits_sort.cjs` 7/7；`tsc --noEmit` 干净；规格 `feature-tg.md §9.11` + 台账 `M32`；git-bug `BUG-1359`（`/_/issues/67b22eb`，OPEN）。
+
+| 填写位 | 你核对的用户可见结果 | AI 侧判据（不用你填） | 请填 |
+|---|---|---|---|
+| Q1 | 打开收集规则，绿标规则在最前；点开任意一条后，该行**停在原位不动**，只有绿点消失，列表不重排 | `verify_bug1359_rule_order_stable.cjs` S1–S5 + B2/B6 + teeth | `OK` 或 `NG: ...` |
+| Q2 | 停留在面板期间新到一条绿标，它浮到最前，其余规则相对顺序不变 | 同上 B3 + `verify_green_badge_dynamic_top.cjs` G1 | `OK` 或 `NG: ...` |
+
+```text
+BUG-1359 Q1=OK Q2=OK
 ```
