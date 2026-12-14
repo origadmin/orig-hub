@@ -439,6 +439,16 @@ flowchart LR
 - 列表计数 `tg-filter-hit-count` 只在列表工具行出现一次，不再与动作混排。
 - 判据 `verify_bug1360_toolbar_density.cjs`：T1–T4 + 4 组牙齿 = 8/8；`--live` 7/7（标题栏直接子元素 ≤ 5、无探测/计数、水印功能 1 个节点）。
 
+## 9.14 订阅分组：三组 + 收藏快捷入口（BUG-1364，2026-12-14）
+
+用户 2026-12-14 报「4组改为3组+收藏, 全部/未分组逻辑冲突未修复. 这个提过好几次了」，并在本轮补裁：**删「未分组」行；收藏不是分组、不显示计数，是 TG 收藏（Saved Messages）的单条快捷入口。**
+
+- **逻辑冲突**：真栈 `全部订阅 538 / 未分组 488 / MyTop 30 / 全网分组中心A 20`，`488 = 538 − 30 − 20` —— 未分组是全部订阅的子集，两者不是同级分组。按 `context-actions.md` A2 删掉一行，不补说明；按 `page-structure-standard.md` P10 连 `group:__ungrouped__` 通路与 `tg.ungrouped` i18n 一并删除，不留兼容别名。
+- **唯一派生真源**：`src/domains/tg/subscriptionGroups.ts::deriveSubscriptionSections()` 从同一份频道目录产出「全部订阅 → 真实 folder（首次出现序）→ 收藏快捷入口」；`TgPanel.tsx` 不再本地派生 `folderGroups` / `ungroupedCount`。
+- **收藏快捷入口**：独立 `data-testid="tg-saved-shortcut"`；chatId 只取 `GET /api/tg/session.user_id`，拿不到就不渲染（不写死账号 id、不显示 `0`/`—` 占位）；点击直接 `onTgModeChange('channel:<savedChatId>')`，不新增第六种 `tgMode`，不进 group 模式。
+- **不改**：默认落点仍是「全部订阅」（BUG-1190）；真实 folder 的 pin 顺序与计数口径不变（BUG-196）。
+- 判据 `verify_bug1364_subscription_groups.cjs`：S1–S6 结构 + D1–D5 真跑纯函数 + 5 组牙齿 = 16/16；`--live` 14 PASS / 0 FAIL（三条分组行、收藏无计数、点击进 `tg-channel-header` 且不激活分组行）。
+
 ## 讨论节点台账
 
 | 代号 | 原话 / 时机 | 结论 | 落点 |
@@ -470,3 +480,4 @@ flowchart LR
 | `M32` | 2026-12-14 用户「收集规则 内容点击后顺序变更. 这行之前讨论的进入->点击->不变顺序的讨论完全违背,这是严重回退」 | **推翻 BUG-1353 的三档实时重排**：顺序冻结在本次挂载内，只允许规则增删与新绿标前插；点击只写读集不改顺序 | 本文件 §9.11；`src/domains/tg/ruleOrder.ts`；`TgPanel.tsx`；`verify_bug1359_rule_order_stable.cjs`；git-bug BUG-1359 `67b22eb` |
 | `M30` | 2026-12-12 用户「收集规则 的最新绿标的优先展示好像回退了」+「D3 需要考虑是否会出现 点击->当前条目消失」 | **推翻 BUG-1286 快照排序**：绿标动态置顶；已读行留在绿标后第二档不消失；排序真源只一处（`TgPanel.tsx::shownRules` 实时派生）。顺序语义已被 M32 修正：点击不再降档 | 本文件 §9.11；`TgPanel.tsx`；`verify_green_badge_dynamic_top.cjs`；git-bug BUG-1353 `434cc87` |
 | `M28` | 2026-12-09 用户截图 +「媒体库详情编辑这样不行啊.图片也看不清,点击也无法确认起始/终点. 我的设想是绿条按照比率上面显示雪碧图,就和播放的进度条一样. 你觉得呢?」；随后裁定「就按 A 来，悬停放大当前帧」 | 采用方案 A：帧按 sec/D 铺到绿条、绿带半透明覆盖、手柄保留、格子网格移除、悬停放大、端点可见。**已实现**（属播放区间域，规格主落在 `feature-play-interval-toggle.md §9`） | `feature-play-interval-toggle.md` §9 / M18；`SkipSegmentEditor.tsx`；`verify_bug1318_sprite_on_track.cjs` / `verify_bug1318_live_geometry.cjs`；git-bug BUG-1318 `0a8cae0` |
+| `M35` | 2026-12-14 用户「4组改为3组+收藏, 全部/未分组逻辑冲突未修复. 这个提过好几次了」+ 当场裁定「删未分组，加收藏；收藏作为单条快捷入口」 | 订阅分组区恒为「全部订阅 + 真实 folder + 收藏快捷入口」；删除未分组整条专用通路（`group:__ungrouped__` / i18n）；收藏不显示计数、chatId 取 `/api/tg/session.user_id`，点击进 `channel:<id>` | 本文件 §9.14；`src/domains/tg/subscriptionGroups.ts`；`TgPanel.tsx`；`verify_bug1364_subscription_groups.cjs`；git-bug BUG-1364 `c5fb8ea` |

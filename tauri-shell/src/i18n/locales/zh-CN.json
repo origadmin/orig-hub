@@ -1812,7 +1812,7 @@
   "tg.unboundAction": "前往「设置 → 账号」绑定",
   "tg.unboundHint": "当前没有可用的 Telegram 登录会话，频道内容暂时无法浏览。绑定账号后即可查看。",
   "tg.unboundTitle": "Telegram 未绑定",
-  "tg.ungrouped": "未分组",
+  "tg.savedMessages": "收藏",
   "tg.unmonitor": "取消监控",
   "tg.unreachableHint": "orig-tg 没有在运行，因此无法确认登录状态。请到「设置 → 账号」中启动服务或重试。",
   "tg.backfill": "补齐历史",

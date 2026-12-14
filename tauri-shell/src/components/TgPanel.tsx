@@ -32,6 +32,7 @@ import { Switch } from './ui/switch'
 import { NativeSelect } from './ui/select'
 import { useTranslation } from '../i18n'
 import { deriveRuleOrder, type RuleOrderState } from '../domains/tg/ruleOrder'
+import { ALL_KEY, SAVED_KEY, deriveSubscriptionSections } from '../domains/tg/subscriptionGroups'
 import { cn } from '../lib/utils'
 import { useEvent } from '../hooks/useEvent'
 import { trace } from '../lib/appTrace'
@@ -45,6 +46,7 @@ import {
 } from '../api/tgReadDedup'
 import {
   tgHealth,
+  getTgSession,
   addTgMonitoredChannel,
   removeTgMonitoredChannel,
   markTgChannelRead,
@@ -189,10 +191,6 @@ function fmtDateOnly(unixSec: number): string {
   return new Date(unixSec * 1000).toISOString().slice(0, 10)
 }
 
-/** 未分组的内部键（避免与真实分组标题冲突） */
-const UNGROUPED = '__ungrouped__'
-/** 「全部订阅」分组的内部键 */
-const ALL_KEY = '__all__'
 /** 右栏媒体历史每页条数 */
 const PAGE_SIZE = 30
 
@@ -687,6 +685,11 @@ export function TgPanel(
    * 结果是 TG 进程有两个主人、互相 kill，而用户还得替系统干活。现在一条都不留。
    */
   const [alive, setAlive] = useState(false)
+  /**
+   * BUG-1364：TG 收藏（Saved Messages）chatId 只来自会话真源 `user_id`。
+   * 拿不到就不渲染收藏快捷入口，不写死账号 id、不用空值占位。
+   */
+  const [savedChatId, setSavedChatId] = useState<number | null>(null)
   /*
    * M14（2026-12-02 用户：「加载应该是异步的,点击就应该显示所有之前的内容.
    * 但是当前点击是卡死的」）：面板级 **last-known**，模块作用域、跨挂载存活。
@@ -912,17 +915,15 @@ export function TgPanel(
     () => (tgFilterId === null ? null : filters.find((f) => f.id === tgFilterId) ?? null),
     [filters, tgFilterId],
   )
-  /** 分组 key ↔ tgMode：ALL_KEY/UNGROUPED 是面板内部分组键，不进 nav 契约 */
+  /** 分组 key ↔ tgMode：ALL_KEY/SAVED_KEY 是面板内部键，不进 nav 契约 */
   const groupMode = useMemo<string | null>(() => {
     if (tgMode === 'channels') return ALL_KEY
-    if (tgMode.startsWith('group:')) {
-      const g = tgMode.slice(6)
-      return g === '__ungrouped__' ? UNGROUPED : `f:${g}`
-    }
+    // BUG-1364：未分组的专用 group 通路已整条删除，不留兼容别名。
+    if (tgMode.startsWith('group:')) return `f:${tgMode.slice(6)}`
     return null
   }, [tgMode])
   const tgModeOfGroupKey = (key: string): TgMode =>
-    key === ALL_KEY ? 'channels' : key === UNGROUPED ? 'group:__ungrouped__' : `group:${key.slice(2)}`
+    key === ALL_KEY ? 'channels' : `group:${key.slice(2)}`
   /** 内容视图 ⇔ `channel:<id>`；selectedId 只读派生，不再有第二处写入方 */
   const selectedId = tgMode.startsWith('channel:') ? Number(tgMode.slice(8)) : null
   /*
@@ -1141,6 +1142,10 @@ export function TgPanel(
         // 未配置凭证 → 出 APP 内配置表单；服务没起来 → 交给 daemon 自愈，这里不代劳。
         if (tgLink.state === 'needs_config') setNeedConfig(true)
       })
+    // BUG-1364：收藏快捷入口的 chatId 只取会话真源；失败时保持 null（该行不渲染）。
+    void getTgSession()
+      .then((session) => setSavedChatId(session.user_id ?? null))
+      .catch(() => setSavedChatId(null))
     // BUG-1095：来源来自 /api/config；失败时保留 none，不把预置冒充用户输入。
     refreshCredentialView()
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -1287,17 +1292,6 @@ export function TgPanel(
     [monitoredList],
   )
 
-  // ---- 左栏分组派生（folder 字段来自后端 folders 映射，id 空间已统一） ----
-  const folderGroups = useMemo(() => {
-    const map = new Map<string, number>()
-    for (const ch of channels) {
-      if (ch.folder) map.set(ch.folder, (map.get(ch.folder) ?? 0) + 1)
-    }
-    return [...map.entries()].map(([title, count]) => ({ title, count }))
-  }, [channels])
-
-  const ungroupedCount = useMemo(() => channels.filter((c) => !c.folder).length, [channels])
-
   // ---- 第一栏上段：监控列表（本地真列表，不受网络影响） ----
   const monitoredRows = useMemo<MiddleChannel[]>(
     () =>
@@ -1316,14 +1310,15 @@ export function TgPanel(
     [monitoredList],
   )
 
-  // ---- 第一栏下段：分组手风琴（全部订阅/未分组/自定义分组，仅用于添加监控） ----
+  // ---- 第一栏下段：订阅分组（三组 + 收藏快捷入口，唯一派生真源在 subscriptionGroups.ts） ----
   const groupSections = useMemo(
-    () => [
-      { key: ALL_KEY, title: t('tg.navAll'), count: channels.length },
-      { key: UNGROUPED, title: t('tg.ungrouped'), count: ungroupedCount },
-      ...folderGroups.map((g) => ({ key: `f:${g.title}`, title: g.title, count: g.count })),
-    ],
-    [t, channels.length, ungroupedCount, folderGroups],
+    () =>
+      deriveSubscriptionSections(
+        channels,
+        { all: t('tg.navAll'), saved: t('tg.savedMessages') },
+        savedChatId,
+      ),
+    [t, channels, savedChatId],
   )
 
   const groupChannels = useMemo<MiddleChannel[]>(() => {
@@ -1331,11 +1326,9 @@ export function TgPanel(
     const base =
       groupMode === ALL_KEY
         ? channels
-        : groupMode === UNGROUPED
-          ? channels.filter((c) => !c.folder)
-          : channels.filter((c) => c.folder === groupMode.slice(2))
+        : channels.filter((c) => c.folder === groupMode.slice(2))
     // 组内 pin 置顶：folder.channelIds 即 Telegram 的 pin 顺序（BUG-196 缺陷②）。
-    // 仅自定义分组（f:<title>）内成立；全部/未分组模式不按 pin 排序（语义本就只在分组内）。
+    // 仅自定义分组（f:<title>）内成立；「全部订阅」模式不按 pin 排序（语义本就只在分组内）。
     let ordered = base
     if (groupMode.startsWith('f:')) {
       const folderTitle = groupMode.slice(2)
@@ -4172,24 +4165,43 @@ export function TgPanel(
             {channelOpen && (
               <div id="tg-channel-list" className="max-h-64 overflow-y-auto p-1.5">
                 {groupSections.map((sec) => {
-                  const active = groupMode === sec.key
+                  const isSaved = sec.key === SAVED_KEY
+                  const active = isSaved ? selectedId === savedChatId : groupMode === sec.key
+                  const cls = cn(
+                    'flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[12.5px] transition-colors',
+                    active
+                      ? 'bg-accent/10 font-medium text-fg-strong'
+                      : 'text-fg-mid hover:bg-surface-2/70',
+                  )
+                  // BUG-1364：收藏是单条快捷入口，不是分组。两条分支各自保留字面量 testid，
+                  // 入口登记脚本与判据都能按 id 定位；点击各自只有一个写面。
+                  if (isSaved) {
+                    return (
+                      <button
+                        key={sec.key}
+                        data-testid="tg-saved-shortcut"
+                        data-group-key={sec.key}
+                        onClick={() => {
+                          if (savedChatId) onTgModeChange(`channel:${savedChatId}`)
+                        }}
+                        className={cls}
+                      >
+                        <span className="min-w-0 flex-1 truncate">{sec.title}</span>
+                      </button>
+                    )
+                  }
                   return (
                     <button
                       key={sec.key}
                       data-testid="tg-group-row"
                       data-group-key={sec.key}
-                        onClick={() => {
-                          onTgModeChange(tgModeOfGroupKey(sec.key))
-                        }}
-                      className={cn(
-                        'flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[12.5px] transition-colors',
-                        active
-                          ? 'bg-accent/10 font-medium text-fg-strong'
-                          : 'text-fg-mid hover:bg-surface-2/70',
-                      )}
+                      onClick={() => onTgModeChange(tgModeOfGroupKey(sec.key))}
+                      className={cls}
                     >
                       <span className="min-w-0 flex-1 truncate">{sec.title}</span>
-                      <span className="shrink-0 text-[12px] text-muted">{sec.count}</span>
+                      {sec.count !== undefined ? (
+                        <span className="shrink-0 text-[12px] text-muted">{sec.count}</span>
+                      ) : null}
                     </button>
                   )
                 })}

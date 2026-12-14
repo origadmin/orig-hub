@@ -782,3 +782,27 @@ BUG-1362 T1=OK T2=OK
 ```text
 BUG-1363 U1=OK U2=OK
 ```
+
+## 四十五、2026-12-14 订阅分组四行与全部/未分组逻辑冲突（BUG-1364，实现待验收）
+
+用户原话：「4组改为3组+收藏, 全部/未分组逻辑冲突未修复. 这个提过好几次了.」补裁：**删「未分组」行；收藏不是分组、不显示计数，就是 TG 的收藏作为单条快捷入口。**
+
+**已核实事实**：真栈四行 `全部订阅 538 / 未分组 488 / MyTop 30 / ‼️全网分组中心A‼️ 20`，`488 = 538 − 30 − 20` —— 未分组是全部订阅的子集，与真实 folder 并列本身就是逻辑冲突。`groupSections` 把两个派生伪分组和 folder 同级输出；`groupChannels` 还有 `group:__ungrouped__` 专用分支。后端 `/api/tg/folders` 只有两个真实分组。
+
+**处置**：
+- 新增 `src/domains/tg/subscriptionGroups.ts::deriveSubscriptionSections()` 作唯一派生真源：全部订阅 → 真实 folder → 收藏快捷入口；删除 `UNGROUNDED` 常量、`ungroupedCount`、`folderGroups`、`group:__ungrouped__` 映射与 `tg.ungrouped` 两语种键（P10 连专用通路一起删）。
+- 收藏行独立 `tg-saved-shortcut`，chatId 只取 `getTgSession()` 的 `user_id`；拿不到就不渲染，不硬编码、不显示占位计数；点击直接进 `channel:<user_id>` 内容流，不新增 tgMode。
+- `ui-entries.md` 登记新入口；`feature-tg.md` §9.14 + 台账 M35。
+
+**明确不改**：默认落点「全部订阅」（BUG-1190）、真实 folder 的 pin 顺序与计数口径（BUG-196）、订阅节头不输出二手计数（BUG-340）。
+
+**验收证据**：`verify_bug1364_subscription_groups.cjs` 旧实现 1 passed / 14 failed + exit 1 → 16/16（S1–S6 + D1–D5 + 5 组牙齿）；`--live` 14 PASS / 0 FAIL；`tsc --noEmit` 干净；git-bug `BUG-1364`（`/_/issues/c5fb8ea`，OPEN）。
+
+| 填写位 | 你核对的用户可见结果 | AI 侧判据（不用你填） | 请填 |
+|---|---|---|---|
+| V1 | 订阅分组区只有「全部订阅 / MyTop / ‼️全网分组中心A‼️」三行，不再出现「未分组」 | `verify_bug1364_subscription_groups.cjs` S1/D1 + L1 | `OK` 或 `NG: ...` |
+| V2 | 末行「收藏」没有计数，点进去直接是 TG 收藏（Saved Messages）内容；未登录/拿不到账号时不显示这一行 | 同上 S3–S5 + L2/L3 | `OK` 或 `NG: ...` |
+
+```text
+BUG-1364 V1=OK V2=OK
+```

@@ -1812,7 +1812,7 @@
   "tg.unboundAction": "Bind in Settings → Accounts",
   "tg.unboundHint": "There is no active Telegram session, so channel content cannot be shown yet. Bind the account to continue.",
   "tg.unboundTitle": "Telegram not bound",
-  "tg.ungrouped": "Ungrouped",
+  "tg.savedMessages": "Saved Messages",
   "tg.unmonitor": "Unmonitor",
   "tg.unreachableHint": "orig-tg is not running, so the sign-in state cannot be confirmed. Start it from Settings → Accounts and retry.",
   "tg.backfill": "Backfill history",
