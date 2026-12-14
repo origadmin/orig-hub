@@ -22,8 +22,9 @@ import { useTranslation } from '../i18n'
  *
  * ## 槽位（顺序即 DOM 顺序，不可换）
  *
- * 1. `selection`：底部浮层选择条（`SelectionBar`，fixed 定位；放首位是为了与下载页
- *    既有 DOM 顺序一致，验收脚本的行序断言不受影响）；
+ * 1. `selection`：右栏底部浮层动作条（`SelectionBar`，相对本壳根容器 absolute
+ *    定位，BUG-1367；放首位是为了与下载页既有 DOM 顺序一致，验收脚本的行序断言
+ *    不受影响）；
  * 2. `title`：页面标题 —— **只有插件域传**。内置域的 `page-title` 由
  *    `shell/ContextBar.tsx` 提供；同屏 `page-title` 必须恰好 1 个（判据③）。
  * 3. `toolbar`：置顶区（banner / 概览 / 分段控制），`shrink-0`；
@@ -72,7 +73,10 @@ export function PageTemplate(props: {
 
   return (
     <div
-      className={cn('flex h-full min-h-0 flex-col gap-3', gutter && PAGE_GUTTER)}
+      /* BUG-1367：`relative` 是本壳内批量动作条（`selection` 槽的 SelectionBar）
+         的定位锚点 —— `absolute bottom-4` 相对本内容区居中，而不是穿过左导航 /
+         状态栏的整个视口。剧集墙一侧的对应锚点是 MediaLibraryPanel 主区。 */
+      className={cn('relative flex h-full min-h-0 flex-col gap-3', gutter && PAGE_GUTTER)}
       data-testid={testId}
     >
       {selection}

@@ -9,7 +9,10 @@
  * 「全部下载的选择又出现了样式不一致情况，应该和剧集一样，样式就应该统一」。
  *
  * 标准形态（与剧集墙逐项对齐，见 `docs/standards/style.md` §选择条）：
- *   - 位置：可视区**底部居中**浮层（`absolute bottom-4 left-1/2 -translate-x-1/2`）；
+ *   - 位置：**右栏内容区**底部居中浮层（`absolute bottom-4 left-1/2 -translate-x-1/2`）；
+ *     定位锚点由调用方提供（下载域 = `PageTemplate` 根，剧集墙/items =
+ *     `MediaLibraryPanel` 主区），不是整个视口 —— BUG-1367 用户裁定「是右栏正下方，
+ *     不是 APP 正下方」。`fixed` 视口居中会横跨左导航、压住状态栏，正是被推翻的形态。
  *   - 容器：`rounded-full border border-accent/40 bg-surface/95 shadow-lg backdrop-blur-md`；
  *   - 计数：`countLabel` 语义文案（`text-[11px] font-medium text-fg-strong`）；
  *   - 按钮：`size="sm"`，`h-7 px-2 text-[11px]`（次要动作 `variant="ghost"`）。
@@ -33,30 +36,38 @@ export function SelectionBar({
   countTestId,
   children,
 }: {
-  /** 已选数量。0 时不渲染（「没选东西却挂着一条栏」= 噪音）。 */
-  count: number
+  /**
+   * 已选数量。传 0 时不渲染整条（「没选东西却挂着一条栏」= 噪音）。
+   * BUG-1367 起**可选**：动作条（下载域）只承载真实动作、不显示计数，调用方
+   * 不传 count 即得到纯动作条；剧集墙/items 仍传 count 走原来的带计数形态。
+   */
+  count?: number
   /**
    * 计数节点的语义文案（如「已选 2 项」），由调用方用 i18n 生成。
-   * 必填：裸数字是 BUG-406 的缺陷形态，不给默认值就是为了让漏传在编译期红。
+   * 只在传了 count 时渲染；一旦渲染就必须带语义文案，绝不退回裸数字（BUG-406）。
    */
-  countLabel: string
+  countLabel?: string
   /** 容器 testid（各域沿用既有契约，避免打断验收脚本） */
   testId: string
-  countTestId: string
+  countTestId?: string
   children?: ReactNode
 }) {
-  if (count <= 0) return null
+  if (count === 0) return null
   return (
     <div
       data-testid={testId}
-      /* `fixed` 而非 `absolute`：两域的包含块不同（剧集墙的条挂在带内边距的面板
-         里，实测落点比下载域右偏 96px、上移 32px）—— 用 absolute 写同一串类名
-         也得不到同一个落点（BUG-393 S1b 实测）。视口相对才谈得上「同一形态」。 */
-      className="fixed bottom-4 left-1/2 z-40 flex -translate-x-1/2 flex-wrap items-center gap-2 rounded-full border border-accent/40 bg-surface/95 px-3 py-2 shadow-lg backdrop-blur-md"
+      /* BUG-1367：`absolute` 相对调用方的 right-column 内容区锚点（`relative`），
+         不再 `fixed` 到整个视口。BUG-393 曾用 fixed 是为了「两域视口落点一致」，
+         但那正是用户推翻的形态 —— 横跨左导航、压住状态栏。现在两域各有自己的
+         内容区锚点（PageTemplate 根 / MediaLibraryPanel 主区），absolute 相对各自
+         锚点才是「右栏正下方」；几何一致性由 verify_bug1367 的实测判据保证。 */
+      className="absolute bottom-4 left-1/2 z-40 flex -translate-x-1/2 flex-wrap items-center gap-2 rounded-full border border-accent/40 bg-surface/95 px-3 py-2 shadow-lg backdrop-blur-md"
     >
-      <span data-testid={countTestId} className="text-[11px] font-medium text-fg-strong">
-        {countLabel}
-      </span>
+      {count !== undefined && countLabel ? (
+        <span data-testid={countTestId} className="text-[11px] font-medium text-fg-strong">
+          {countLabel}
+        </span>
+      ) : null}
       {children}
     </div>
   )

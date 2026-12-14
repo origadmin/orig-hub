@@ -26,20 +26,31 @@ enforced-by: 共享组件（`components/ui/*`）+ 验收探针几何断言
 
 验收脚本依赖的 `data-testid` 是**契约**：换实现必须保留原 testid，禁止顺手改名。
 
-## 2. 选择条（SelectionBar）标准形态
+## 2. 批量动作条（SelectionBar）标准形态
 
-- 位置：**视口**底部居中（`fixed bottom-4 left-1/2 -translate-x-1/2`）。
-  ⚠️ 用 `absolute` 写同一串类名**得不到同一落点**——两域的包含块不同
-  （实测剧集墙比下载域右偏 96px、上移 32px，BUG-393 S1b）。浮层一律视口相对。
+> BUG-1367（2026-12-14 用户裁定）推翻 BUG-393 的「视口底部居中 + 必须有全选/全不选」口径：
+> 用户原话「是右栏正下方，不是 APP 正下方；是操作按钮，不是选择」。浮层从视口锚点改为
+> **右栏内容区锚点**；下载域的浮条只承载真实动作，选择管理控件不属于动作条。
+
+- 位置：**右栏内容区**底部居中（`absolute bottom-4 left-1/2 -translate-x-1/2`）。
+  定位锚点由调用方提供 `relative` 内容区：下载域 = `PageTemplate` 根容器，
+  剧集墙/items = `MediaLibraryPanel` 主区（`relative flex min-w-0 flex-1 flex-col`）。
+  ⚠️ 禁用 `fixed`：视口居中的浮条横跨左侧导航、压住底部状态栏，正是被推翻的形态。
 - 容器：`rounded-full border border-accent/40 bg-surface/95 px-3 py-2 shadow-lg backdrop-blur-md`。
-- 计数：`text-[11px] font-medium text-fg-strong`（`count=0` 时不渲染，避免空条噪音）。
+- 计数（`count` 可选）：传了才渲染 `text-[11px] font-medium text-fg-strong` 的语义文案；
+  `count=0` 不渲染整条。**动作条不传 `count`**（下载域，BUG-1367）——
+  裸数字与「可重试/可取消」统计不是操作，不进动作条。
+- 内容：**动作条只放真实动作按钮**（对选中集执行写操作）。全选 / 全不选 / 清除选择 /
+  计数 / 统计读数属选择管理，不属于动作条；选择由行复选框逐条完成。
+  各域动作不同，以 children 传入，组件不内置按钮。
 - 按钮：`size="sm"`（`h-8 px-3 text-[12px]`）；变体按 `buttons.md` §0-2 语义表选（`primary` / `subtle` / `secondary` / `toolbar` / `danger`），不在此处另立一套。
-- **模态内嵌批量条**（`CacheManagerDialog` 的 `cache-batch-bar` 等）：在对话框内、`fixed` 会逸出模态，
-  故保留 inline（`mt-2`）但**套用同一胶囊/边框/背景形态**，使视觉与全屏视图一致；待后续统一为
-  `<SelectionBar fixed={false}>`（相对对话框定位）。
+- **模态内嵌批量条**（`CacheManagerDialog` 的 `cache-batch-bar` 等）：在对话框内、相对对话框定位，
+  套用同一胶囊/边框/背景形态，使视觉与全屏视图一致。
 
-判据（探针 `verify_bug393_selection_standard.cjs`）：两域 bottomGap ≤24px 且相等、
-水平中心偏移 ≤4px、按钮高 ≤28px、字号 11px、行选择框 16×16。
+判据（`verify_bug1367_batch_action_bar.cjs`）：浮条中心落在右栏 `<main>` 水平中心 ±6px、
+底距相对内容区锚点 ≤24px 且不压状态栏、左边界不跨侧栏、后代按钮只有真实动作；
+行选择框仍 16×16（BUG-393 保留项）。旧 `verify_bug393_selection_standard.cjs` 的
+「视口 bottomGap + 必须有全选」口径已作废。
 
 ## 3. 尺寸与排版基线
 

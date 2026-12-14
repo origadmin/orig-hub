@@ -2,6 +2,13 @@
 /**
  * BUG-393 验收探针：选择态形态全仓统一（下载域 = 剧集墙）。
  *
+ * ★ 口径作废（BUG-1367，2026-12-14 用户裁定）：本探针的「视口底部居中 bottomGap」
+ *   与「必须有全选/全不选」两条已被推翻。用户原话「是右栏正下方，不是 APP 正下方；
+ *   是操作按钮，不是选择」。现行判据在 `verify_bug1367_batch_action_bar.cjs`：
+ *   浮条相对右栏内容区锚点（absolute）、下载域浮条只放真实动作（无全选/计数）。
+ *   本文件保留仅为**行选择框 16×16** 与「胶囊容器形态」的历史回归；S1/S1b/S1c
+ *   的视口几何断言与 S2/S2b 的全选断言对下载域不再适用，统一由 1367 判据覆盖。
+ *
  * 用户 2026-10-23：「全部下载 的选择又出现了样式不一致情况. 应该和剧集一样.
  * 样式就应该统一,应该有一个标准」。
  *
@@ -9,14 +16,11 @@
  * SelectAllButtons / RowCheckbox），剧集墙与下载域共用。
  *
  * 判据（几何，不读 className）：
- *   S1 下载域选择条 = 底部居中浮层（条底距视口底 ≤24px，水平中心偏移 ≤4px），
- *      容器 `borderRadius` 与剧集墙同一量级（≥9999px 的胶囊 或 相等值）。
- *   S1c 剧集墙(series)选择条 = 与下载域同一底部居中胶囊（之前 series 是旧 absolute
- *       方块条，漏验导致不一致复发；本次补验）。
- *   S2 下载域有全选/全不选（此前只有「清空/取消选中」）。
+ *   S1 下载域选择条 = 底部居中浮层（条底距视口底 ≤24px，水平中心偏移 ≤4px）——已由 BUG-1367 取代
+ *   S1c 剧集墙(series)选择条 = 与下载域同一底部居中胶囊——已由 BUG-1367 取代
+ *   S2 旧版要求下载域带全选/全不选——该断言已由 BUG-1367 推翻（动作条不含全选）
  *   S3 两域计数与按钮字号相同（11px），按钮高度相同（≤28px）。
  *   S4 行选择框尺寸全仓一致（下载行 / 入库行 同为 16×16）。
- *   验牙：装回旧下载域选择条（顶部方块条 + 无全选）S1/S2 必红，还原复绿。
  *
  * 只读：只勾选/取消勾选界面选择，不取消任何真实任务。
  */
@@ -34,12 +38,14 @@ function check(name, ok, detail) {
   console.log(`${ok ? '[ok  ]' : '[FAIL]'} ${name}${detail ? ` — ${detail}` : ''}`)
 }
 
-/** 读一条选择条的几何（视口相对）。 */
+/** 读一条选择条的几何（BUG-1367 后相对右栏 `<main>` 内容区，不再是视口）。 */
 async function readBar(page, testId) {
   return page.evaluate((testId) => {
     const el = document.querySelector(`[data-testid="${testId}"]`)
     if (!el) return null
     const r = el.getBoundingClientRect()
+    const main = document.querySelector('main')
+    const mr = main ? main.getBoundingClientRect() : null
     const cs = getComputedStyle(el)
     const btns = Array.from(el.querySelectorAll('button')).map((b) => {
       const br = b.getBoundingClientRect()
@@ -50,8 +56,11 @@ async function readBar(page, testId) {
       }
     })
     return {
-      bottomGap: Math.round(window.innerHeight - r.bottom),
-      centerOffset: Math.round(Math.abs((r.left + r.right) / 2 - window.innerWidth / 2)),
+      // BUG-1367：锚点 = 右栏内容区，不是视口。
+      bottomGap: Math.round((mr ? mr.bottom : window.innerHeight) - r.bottom),
+      centerOffset: Math.round(
+        Math.abs((r.left + r.right) / 2 - (mr ? (mr.left + mr.right) / 2 : window.innerWidth / 2)),
+      ),
       radius: cs.borderTopLeftRadius,
       countFs: (() => {
         const c = el.querySelector('span')
@@ -87,12 +96,13 @@ async function main() {
     await sleep(1500)
     const dl = await readBar(page, 'dl-batch-bar')
     check('S1a 下载域选择条存在且为底部居中浮层', !!dl && dl.bottomGap <= 24 && dl.centerOffset <= 4, dl ? `bottomGap=${dl.bottomGap} centerOffset=${dl.centerOffset} r=${dl.radius}` : 'bar missing')
+    // BUG-1367 口径：动作条不含全选/全不选，旧断言作废。保留反向断言防止控件复活。
     check(
-      'S2 下载域有全选/全不选（`dl-select-all`/`dl-select-none`）',
+      'S2' + ' 下载域动作条不含全选/全不选（BUG-1367 推翻旧版）',
       await page.evaluate(
         () =>
-          !!document.querySelector('[data-testid="dl-select-all"]') &&
-          !!document.querySelector('[data-testid="dl-select-none"]'),
+          !document.querySelector('[data-testid="dl-select-all"]') &&
+          !document.querySelector('[data-testid="dl-select-none"]'),
       ),
     )
     const dlBox = await page.evaluate(() => {

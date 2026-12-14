@@ -11,7 +11,7 @@ import { useGoLibrary } from '../../hooks/useGoLibrary'
 import { enqueueCacheTask } from '../../api/tg'
 import { VirtualList } from '../../components/ui/virtual-list'
 import { Button } from '../../components/ui/button'
-import { SelectAllButtons, SelectionBar } from '../../components/ui/selection-bar'
+import { SelectionBar } from '../../components/ui/selection-bar'
 // BUG-848：页面壳唯一真源（本页即标准样板，见 shell/PageTemplate.tsx）。
 import { PageEmpty, PageError, PageTemplate } from '../../shell/PageTemplate'
 import { useTranslation } from '../../i18n'
@@ -311,16 +311,11 @@ export function DownloadPanel({ dlFilter, items, ingest, onOpenMedia, onOpenTg }
       return next
     })
   }
-  const clearSelection = () => setSelected(new Set())
-  /** 全选当前可见行（BUG-393：与剧集「全选本页」同语义——只填看得见的行）。 */
-  const selectAllVisible = () => {
-    const next = new Set(selected)
-    for (const r of dlRows) {
-      // BUG-500/1214：列表里只有任务行，没有标题行（标题行已撤销）。
-      next.add(r.kind === 'engine' ? `e:${r.item.id}` : `i:${r.group.key}`)
-    }
-    setSelected(next)
-  }
+  /*
+   * BUG-1367：浮条上的「全选本页 / 全不选 / 清除选择」是**选择管理**而非动作，
+   * 用户裁定从动作条移除；`clearSelection` / `selectAllVisible` 随之删除（选择态
+   * 由行复选框逐条切换，执行重试/取消后由各自 handler 清空 selected）。
+   */
 
   /**
    * 批量取消选中的下载（BUG-353）：把选中集合映射到各自来源的取消动作。
@@ -484,89 +479,53 @@ export function DownloadPanel({ dlFilter, items, ingest, onOpenMedia, onOpenTg }
     <PageTemplate
       testId="dl-page"
       selection={
-        <>
-      {/* BUG-353：下载域选中控制面。选中任意行后出现，批量「取消选中」。 */}
-      {/*
-       * BUG-393：下载域选择条改用**全仓标准** `SelectionBar` —— 与剧集墙
-       * 同一位置（底部居中浮层）、同一容器、同尺寸按钮。此前这里是顶部方块条
-       * （`rounded-lg bg-accent/5 text-sm`）且**缺全选/全不选**（只有行勾 +
-       * 「清空/取消选中」），与剧集墙两套形态。
-       */}
-      <SelectionBar
-        count={selected.size}
-        countLabel={t('download.selectedCount', { n: selected.size })}
-        testId="dl-batch-bar"
-        countTestId="dl-batch-count"
-      >
-        <SelectAllButtons
-          onSelectAll={selectAllVisible}
-          onSelectNone={clearSelection}
-          allLabel={t('download.panel.selectAllPage')}
-          noneLabel={t('download.panel.selectNone')}
-          allTestId="dl-select-all"
-          noneTestId="dl-select-none"
-        />
-        <Button
-          size="sm"
-          variant="ghost"
-          className="h-7 px-2 text-[11px]"
-          onClick={clearSelection}
-          data-testid="dl-batch-clear"
-          title={t('download.panel.clearSelection')}
-        >
-          {t('download.panel.clear')}
-        </Button>
-        {/*
-          BUG-249：批量重试选中项 —— 按钮上的数字 = **实际会被重试的条数**
-          （可重试子集，不是 selected.size）。几十条同因失败逐条点重试正是本条缺陷。
-        */}
-        <Button
-          size="sm"
-          variant="outline"
-          className="h-7 px-2 text-[11px]"
-          onClick={() => void retrySelected()}
-          disabled={retryableSelected.length === 0}
-          data-testid="dl-batch-retry"
-          title={
-            zh
-              ? `重试选中的可重试任务（将影响 ${retryableSelected.length} 条）`
-              : `Retry the selected retryable tasks (${retryableSelected.length} affected)`
-          }
-        >
-          {t('download.item.retry')} {retryableSelected.length}
-        </Button>
-        <span className="text-[10px] text-muted" data-testid="dl-batch-retryable">
-          {zh
-            ? `可重试 ${retryableSelected.length} / 已选 ${selected.size}`
-            : `${retryableSelected.length} retryable / ${selected.size} selected`}
-        </span>
-        {/*
-          BUG-976：取消按钮必须**前置表达可作用集** —— 数字 = 实际会被取消的条数，
-          0 条时 `disabled`。旧实现无条件可点、点了才回一句「未在传输队列中」，
-          把能力边界做成一次失败反馈（用户 2026-11-13：「选中内容无法被取消」）。
-        */}
-        <Button
-          size="sm"
-          variant="default"
-          className="h-7 px-2 text-[11px]"
-          onClick={() => void cancelSelected()}
-          disabled={cancellableSelected.length === 0}
-          data-testid="dl-batch-cancel"
-          title={
-            zh
-              ? `取消选中的可取消任务（将影响 ${cancellableSelected.length} 条）`
-              : `Cancel the selected cancellable tasks (${cancellableSelected.length} affected)`
-          }
-        >
-          {t('download.panel.cancelSelectedLabel')} {cancellableSelected.length}
-        </Button>
-        <span className="text-[10px] text-muted" data-testid="dl-batch-cancelable">
-          {zh
-            ? `可取消 ${cancellableSelected.length} / 已选 ${selected.size}`
-            : `${cancellableSelected.length} cancellable / ${selected.size} selected`}
-        </span>
-      </SelectionBar>
-        </>
+        /*
+         * BUG-1367：浮条只承载**真实动作**——「重试」「取消选中」。用户裁定
+         * 「是操作按钮，不是选择」，故全选/全不选/清除/计数/可重试·可取消统计
+         * 全部移除（选择由行复选框逐条完成，动作执行后各自 handler 清空 selected）。
+         * 动作按钮上的数字 = 实际可作用条数，disabled 同源（BUG-249 / BUG-976 保留）。
+         */
+        <SelectionBar testId="dl-batch-bar">
+          {/*
+            BUG-249：批量重试选中项 —— 按钮上的数字 = **实际会被重试的条数**
+            （可重试子集，不是 selected.size）。几十条同因失败逐条点重试正是本条缺陷。
+          */}
+          <Button
+            size="sm"
+            variant="outline"
+            className="h-7 px-2 text-[11px]"
+            onClick={() => void retrySelected()}
+            disabled={retryableSelected.length === 0}
+            data-testid="dl-batch-retry"
+            title={
+              zh
+                ? `重试选中的可重试任务（将影响 ${retryableSelected.length} 条）`
+                : `Retry the selected retryable tasks (${retryableSelected.length} affected)`
+            }
+          >
+            {t('download.item.retry')} {retryableSelected.length}
+          </Button>
+          {/*
+            BUG-976：取消按钮必须**前置表达可作用集** —— 数字 = 实际会被取消的条数，
+            0 条时 `disabled`。旧实现无条件可点、点了才回一句「未在传输队列中」，
+            把能力边界做成一次失败反馈（用户 2026-11-13：「选中内容无法被取消」）。
+          */}
+          <Button
+            size="sm"
+            variant="default"
+            className="h-7 px-2 text-[11px]"
+            onClick={() => void cancelSelected()}
+            disabled={cancellableSelected.length === 0}
+            data-testid="dl-batch-cancel"
+            title={
+              zh
+                ? `取消选中的可取消任务（将影响 ${cancellableSelected.length} 条）`
+                : `Cancel the selected cancellable tasks (${cancellableSelected.length} affected)`
+            }
+          >
+            {t('download.panel.cancelSelectedLabel')} {cancellableSelected.length}
+          </Button>
+        </SelectionBar>
       }
       toolbar={
         <>

@@ -19,11 +19,18 @@
  *   两条在裸数字实现下都是红的 —— 缺陷形态被旧判据抓着，本脚本把它收口成
  *   一条覆盖三域的验收。
  *
+ * ★ BUG-1367（2026-12-14）口径修正：下载域浮条改为**纯动作条**，不传 count /
+ *   countLabel（计数与统计属选择管理，用户裁定移出动作条）。因此：
+ *     - `count` / `countLabel` 由必填改为可选；一旦传了 count 就必须配语义文案，
+ *       仍不许裸数字（本判据的核心牙齿不变，由剧集墙/items 两个调用点承载）。
+ *     - download 调用点断言从「必须传 countLabel」改为「不得传 countLabel」。
+ *     - 运行时段 ④⑤ 的反证改在剧集墙计数节点上做（下载域已无计数节点）。
+ *
  * 静态（源码读，缺一即 FAIL）：
  *   S1 `SelectionBar` 渲染 `countLabel`，span 里不再出现裸 `{count}`
- *   S2 `countLabel` 是**必填** prop（漏传即 TS 红，不给默认值留后门）
- *   S3 三个调用点全部传 `countLabel`（series / items / download）
- *   S4 三处 i18n 键 zh/en 双份存在且带 `{n}` 占位（下载域不得硬编码中文）
+ *   S2 `countLabel` 一旦渲染即为语义文案（可选 prop，但渲染分支只输出 countLabel）
+ *   S3 series / items 传 `countLabel`；download 动作条**不传**（BUG-1367）
+ *   S4 i18n 键 zh/en 双份存在且带 `{n}` 占位（历史键保留，最小 diff）
  *
  * 运行时（真渲染、真勾选）：
  *   ① items 域勾 1 张 ⇒ 计数 = 「已选 1 项」
@@ -81,8 +88,13 @@ const check = (name, ok, detail = '') => {
 const barRendersLabel = /data-testid=\{countTestId\}[\s\S]{0,200}?\{countLabel\}/.test(SRC.bar)
 /** S1b：span 里**不再**出现裸 `{count}`（BUG-393 退化形态）。 */
 const barBareCount = /\{count\}/.test(SRC.bar.split('countLabel')[1] || '')
-/** S2：`countLabel` 必填 —— 类型是 `countLabel: string`，不是可选/带默认值。 */
-const labelRequired = /countLabel:\s*string\b(?!\?)/.test(SRC.bar) && !/countLabel\s*\?/.test(SRC.bar)
+/**
+ * S2（BUG-1367 后）：countLabel 可选（动作条不传），但渲染分支只输出 countLabel、
+ * 绝不裸 `{count}`；由 S1b 的 barBareCount 共同把住「一旦有计数必带语义文案」。
+ */
+const labelSafe = /countLabel\?:\s*string\b/.test(SRC.bar)
+  && /\{countLabel\}/.test(SRC.bar)
+  && !/\{count\}/.test(SRC.bar.split('countLabel')[1] || '')
 /**
  * S3a/b/c：三个调用点都传 countLabel。
  * 用 `includes` 而不是正则：正则字面量里的插值占位（字母 + 冒号 + 转义反斜杠
@@ -91,7 +103,10 @@ const labelRequired = /countLabel:\s*string\b(?!\?)/.test(SRC.bar) && !/countLab
  */
 const seriesWired = SRC.panel.includes("countLabel={t('media.seriesSelectionCount'")
 const itemsWired = SRC.panel.includes("countLabel={t('media.selected'")
-const dlWired = SRC.dl.includes("countLabel={t('download.selectedCount'")
+/** BUG-1367：下载域是纯动作条，不得传 countLabel / count（计数全部移除）。 */
+const dlNoCount = !SRC.dl.includes("countLabel={t('download.selectedCount'")
+  && !SRC.dl.includes('countTestId="dl-batch-count"')
+  && !/data-testid="dl-batch-count"/.test(SRC.dl)
 /** S4：i18n 键双份存在且带 {n} 占位（下载域不得在 JSX 里硬编码「已选 N 项」）。 */
 const keyOk = (obj, key) => typeof obj[key] === 'string' && obj[key].includes('{n}')
 const i18nOk =
@@ -143,11 +158,11 @@ async function main() {
   /* ── 静态段 ── */
   check('S1 SelectionBar 渲染 countLabel 语义文案', barRendersLabel)
   check('S1 span 内不再出现裸 {count}（BUG-393 退化形态已去除）', !barBareCount)
-  check('S2 countLabel 为必填 prop（无问号、无默认值）', labelRequired)
+  check('S2 countLabel 渲染必带语义文案（可选 prop，BUG-1367）', labelSafe)
   check('S3 series 调用点传 countLabel', seriesWired)
   check('S3 items 调用点传 countLabel', itemsWired)
-  check('S3 download 调用点传 countLabel（走 i18n）', dlWired)
-  check('S4 三处 i18n 键 zh/en 双份存在且带 {n}', i18nOk)
+  check('S3 download 动作条不传 countLabel（BUG-1367 推翻旧必传口径）', dlNoCount)
+  check('S4 i18n 键 zh/en 双份存在且带 {n}（历史键保留）', i18nOk)
   check('S4 下载域计数未硬编码中文文案', dlNoHardcoded)
 
   if (failures > 0) {
@@ -235,6 +250,20 @@ async function main() {
     check('③ series 选 2 个剧集 ⇒ 计数 = 「已选 2 条」（量词随域不同）', countTextOk(c3.text, 2), `text="${c3.text}"`)
     await page.screenshot(path.join(OUT, '02-series-count-2.png'))
 
+    /*
+     * ⑤ 反证（真实 DOM）：把剧集墙计数节点文本改回 BUG-406 缺陷形态（裸数字「2」），
+     * 用同一条判据再断言 ⇒ 必须 FAIL，证明运行时段不是恒绿。
+     * BUG-1367 后下载域是纯动作条、无计数节点，反证移到仍带计数的剧集墙做。
+     */
+    const bare = await page.evaluate(async () => {
+      const el = document.querySelector('[data-testid="series-selection-count"]')
+      if (!el) return null
+      el.textContent = '2'
+      await new Promise((r) => setTimeout(r, 50))
+      return (el.textContent || '').trim()
+    })
+    check('⑤ 反证：裸数字「2」被同一条判据抓到（判据非恒绿）', !countTextOk(bare, 2), `bare="${bare}"`)
+
     await page.evaluate(() => {
       document.querySelector('[data-testid="series-selection-clear"]')?.click()
     })
@@ -260,29 +289,19 @@ async function main() {
         .querySelector('input[data-testid="download-item-select"], input[data-testid="ingest-group-select"]')
         ?.click()
     })
-    await waitFor(page, () => document.querySelector('[data-testid="dl-batch-count"]') !== null)
-    const c4 = await readCount(page, 'dl-batch-count')
-    check('④ 下载域勾 1 行 ⇒ 计数 = 「已选 1 项」', countTextOk(c4.text, 1), `text="${c4.text}"`)
-    await page.screenshot(path.join(OUT, '03-download-count-1.png'))
-
-    /*
-     * ⑤ 反证（在**真实 DOM** 上做，不是单测里自说自话）：
-     * 把下载域计数节点文本改回 BUG-406 的缺陷形态（裸数字「1」），
-     * 用**同一条判据**再断言一次 ⇒ 必须 FAIL。
-     * 这条证明运行时段判据有牙齿：恒绿脚本证不了任何事。
-     */
-    const bare = await page.evaluate(async () => {
-      const el = document.querySelector('[data-testid="dl-batch-count"]')
-      if (!el) return null
-      el.textContent = '1'
-      await new Promise((r) => setTimeout(r, 50))
-      return (el.textContent || '').trim()
+    /* BUG-1367：下载域是纯动作条，勾选后浮条出现但**没有**计数节点。 */
+    await waitFor(page, () => document.querySelector('[data-testid="dl-batch-bar"]') !== null)
+    const dlShape = await page.evaluate(() => {
+      const bar = document.querySelector('[data-testid="dl-batch-bar"]')
+      return {
+        hasCount: !!bar?.querySelector('[data-testid="dl-batch-count"]'),
+        actions: Array.from(bar?.querySelectorAll('button') || []).map((b) => b.getAttribute('data-testid')),
+      }
     })
-    check('⑤ 反证：裸数字「1」被同一条判据抓到（判据非恒绿）', !countTextOk(bare, 1), `bare="${bare}"`)
-    // 还原（后续不再读该节点，仅保持页面干净）
-    await page.evaluate(() => {
-      document.querySelector('[data-testid="dl-batch-clear"]')?.click()
-    })
+    check('④ 下载域勾 1 行 ⇒ 浮条是纯动作条（无计数节点）',
+      !dlShape.hasCount && dlShape.actions.includes('dl-batch-retry') && dlShape.actions.includes('dl-batch-cancel'),
+      JSON.stringify(dlShape))
+    await page.screenshot(path.join(OUT, '03-download-action-bar.png'))
 
     /*
      * 排除 `favicon.ico` 的 404：浏览器对每个页面隐式探测该文件，与产品行为无关

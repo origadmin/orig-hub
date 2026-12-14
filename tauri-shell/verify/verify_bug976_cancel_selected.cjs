@@ -15,14 +15,20 @@
  *     S2  activity.rs `actions_for(Cache, failed|interrupted)` 返回 Retry + Cancel；
  *     S3  activity.rs `actions_for(Download, error|interrupted)` 返回 Retry + Cancel；
  *     S4  前端 `CacheManagerDialog` 的 `CANCELLABLE` 与后端同源（四态）；
- *     S5  选中条取消按钮**前置表达可作用集**：`disabled` 绑 `cancellableSelected.length`；
+ *     S5  选中条取消按钮**前置表达可作用集**：`disabled` 绑 `cancellableSelected.length`，
+ *         按钮文案直出可取消条数；
  *     S6  推责文案 `download.panel.cancelNothing` 已从代码与两份语言包删除
  *         ——「点了才告诉你不可取消」这种承载方式不可再出现。
  *
+ * ★ BUG-1367（2026-12-14）口径修正：浮条改为纯动作条，独立的
+ *   `dl-batch-cancelable`「可取消 N / 已选 M」统计 span 被用户裁定移除；
+ *   BUG-976 的核心（数字=可作用集、disabled 同源、真能取消）不变，只是读数
+ *   落到按钮文案上。S5b / R1 / R2 按按钮断言，不再依赖统计 span。
+ *
  *   R 段（`--runtime`，真栈 + 新引擎）：
- *     R1  勾选一条 `failed` 行 ⇒ `dl-batch-cancelable` 读数为「可取消 1 / 已选 1」、
- *         取消按钮 `disabled === false`、行内出现 `ingest-group-action-cancel`；
- *     R2  勾选一条 `done` 行（先清空选择）⇒「可取消 0 / 已选 1」、按钮 `disabled === true`；
+ *     R1  勾选一条 `failed` 行 ⇒ 取消按钮文案含「1」、`disabled === false`、
+ *         行内出现 `ingest-group-action-cancel`；
+ *     R2  勾选一条 `done` 行（先清空选择）⇒ 取消按钮 disabled === true；
  *     R3  `--destructive` 才执行：对 `failed` 行点取消 ⇒ 该行 `data-status` 变
  *         `cancelled` 且选中条消失。会改数据，只在隔离实例（dev-sandbox）跑。
  *
@@ -92,9 +98,10 @@ function staticChecks() {
     'dl-batch-cancel',
   )
   check(
-    'S5b 直出「可取消 N / 已选 M」读数',
-    /data-testid="dl-batch-cancelable"/.test(panel) && /可取消 \$\{cancellableSelected\.length\}/.test(panel),
-    'dl-batch-cancelable',
+    'S5b 取消按钮文案直出可取消条数（BUG-1367 后统计 span 移除）',
+    /\}\s*\{cancellableSelected\.length\}/.test(panel)
+    && !/data-testid="dl-batch-cancelable"/.test(panel),
+    'dl-batch-cancel button text',
   )
   check(
     'S5c 可取消子集查全量 items（不因切档丢失）',
@@ -157,11 +164,11 @@ async function runtimeChecks() {
 
     const readBar = () =>
       page.evaluate(() => {
-        const c = document.querySelector('[data-testid="dl-batch-cancelable"]')
         const b = document.querySelector('[data-testid="dl-batch-cancel"]')
         const row = document.querySelector('[data-testid="ingest-group-row"][data-selected="1"]')
         return {
-          cancelable: c ? (c.textContent || '').trim() : null,
+          // BUG-1367：统计 span 已移除，可作用条数直出在按钮文案上。
+          cancelable: b ? (b.textContent || '').trim() : null,
           cancelDisabled: b ? b.disabled : 'missing',
           cancelText: b ? (b.textContent || '').trim() : null,
           rowStatus: row ? row.getAttribute('data-status') : null,
@@ -180,10 +187,10 @@ async function runtimeChecks() {
     const shots = path.join(ROOT, 'verify_shots', 'bug976')
     fs.mkdirSync(shots, { recursive: true })
     await page.screenshot(path.join(shots, '01-failed-row-selected.png'))
-    check('R1a 失败行勾选后出现可取消计数', r1.cancelable != null, r1.cancelable)
+    check('R1a 失败行勾选后取消按钮出现且带可作用数', r1.cancelable != null, r1.cancelable)
     check(
-      'R1b 可取消 ≥ 1 且按钮可点',
-      !!r1.cancelable && /可取消 1/.test(r1.cancelable) && r1.cancelDisabled === false,
+      'R1b 取消按钮文案含 1 且可点',
+      !!r1.cancelable && /\b1\b/.test(r1.cancelable) && r1.cancelDisabled === false,
       `${r1.cancelable} disabled=${r1.cancelDisabled}`,
     )
     check('R1c 失败行行内出现取消按钮', r1.rowHasCancelAction === true, String(r1.rowHasCancelAction))
@@ -204,11 +211,11 @@ async function runtimeChecks() {
     console.log('R2 bar:', JSON.stringify(r2), 'pick:', JSON.stringify(r2pick))
     await page.screenshot(path.join(shots, '02-terminal-row-disabled.png'))
     check(
-      'R2 终态行可取消 0 且按钮 disabled',
+      'R2 终态行按钮文案含 0 且 disabled',
       r2pick.ok === true &&
         r2.rowStatus === terminalStatus &&
         !!r2.cancelable &&
-        /可取消 0/.test(r2.cancelable) &&
+        /\b0\b/.test(r2.cancelable) &&
         r2.cancelDisabled === true,
       `${terminalStatus} ${r2.cancelable} disabled=${r2.cancelDisabled}`,
     )
