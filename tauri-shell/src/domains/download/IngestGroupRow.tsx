@@ -23,6 +23,7 @@ import {
 import { IngestDetailSheet } from './IngestDetailSheet'
 import { useTranslation } from '../../i18n'
 import { TaskRow, type TaskRowAction, type TaskRowBadgeVariant } from './TaskRow'
+import { orderActions } from './actionOrder'
 
 /**
  * TG 入库对象行（BT 类比里的「种子」）。
@@ -199,13 +200,18 @@ export function IngestGroupRow({
    * （与引擎行 `DownloadRow.actions` 同口径，types.ts 明令「不许按 status 自己推」），
    * 优先下载（prefer/unprefer）是队列排序态，仍由 `ingestActionsFor` 按 status+priority 派生。
    * 二者并集即本行可执行的全部动作 —— BUG-744 / BUG-500 收口「取消不按来源归因」。
+   *
+   * BUG-1363：daemon 数组顺序**不再决定渲染顺序**。此前这里直接继承 `actions` 的
+   * 顺序（`interrupted|error` 给 `[Retry, Cancel]`），而引擎行按 push 顺序给
+   * 「取消 重试」，同一动作集排出两种顺序。现在两行都走
+   * `actionOrder.ts::orderActions` 的三段律，daemon 数组只贡献「同段内谁先谁后」。
    */
   const daemonActions = (latest.actions ?? []) as IngestAction[]
   const transferActions = daemonActions.filter((a) => a === 'cancel' || a === 'retry')
   const priorityActions = ingestActionsFor(latest.status, latest.priority ?? 0).filter(
     (a) => a === 'prefer' || a === 'unprefer',
   )
-  const actions: TaskRowAction[] = Array.from(
+  const rawActions: TaskRowAction[] = Array.from(
     new Set<IngestAction>([...transferActions, ...priorityActions]),
   ).map((a) => ({
     key: a,
@@ -220,7 +226,7 @@ export function IngestGroupRow({
    * 定位坐标时出现 —— 没入库完成就给这个按钮，点了播不出东西。
    */
   if (latest.status === 'done' && hasLibraryLocator(latest)) {
-    actions.push({
+    rawActions.push({
       key: 'golibrary',
       label: t('download.ingest.goLibrary'),
       title: t('download.ingest.goLibraryTitle'),
@@ -228,13 +234,14 @@ export function IngestGroupRow({
       onClick: () => onGoLibrary(latest),
     })
   }
-  actions.push({
+  rawActions.push({
     key: 'remove',
     label: t('download.ingest.remove'),
     title: t('download.ingest.removeTitle'),
     testId: 'ingest-group-remove',
     onClick: () => onRemove(latest),
   })
+  const actions = orderActions(rawActions)
 
   /**
    * BUG-550：**来源行（第二行）**—— 与 `DownloadItem` 的 URL 行同一位置同一

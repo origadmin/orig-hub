@@ -12,6 +12,7 @@ import { DownloadDetailSheet } from './DownloadDetailSheet'
 import { useFileActions } from './useFileActions'
 import { useTranslation } from '../../i18n'
 import { TaskRow, type TaskRowAction, type TaskRowBadgeVariant } from './TaskRow'
+import { orderActions } from './actionOrder'
 import { SLOT_UNKNOWN } from '../../components/ui/value-slot'
 
 const statusMeta: Record<
@@ -77,38 +78,45 @@ export function DownloadItem({
    * 删除**不属于** `actions` 契约（删下载 = 删用户资产，与传输控制不是一类事），
    * 故删除/打开仍按状态判定 —— 但必须覆盖 `interrupted`，否则中断的行既不能
    * 重试也删不掉，成了卡在列表里的死行。
+   *
+   * BUG-1363：下面 push 的顺序**不再决定渲染顺序**。渲染顺序统一由
+   * `actionOrder.ts::orderActions` 按三段律（推进 → 停止 → 销毁）派生 ——
+   * 此前 `retry` 是 BUG-322 追加在 transport 块尾部的，于是 `error`/`interrupted`
+   * 行渲染成「取消 重试 删除」，而入库行渲染成「重试 取消 删除」，同一动作集
+   * 两种顺序。push 顺序现在只是「同段内谁先谁后」的输入。
    */
-  const actions: TaskRowAction[] = []
+  const rawActions: TaskRowAction[] = []
   // BUG-556：按钮一律**纯文字**（骨架统一后两侧同形同宽的必然结果）。
   if (can('pause')) {
-    actions.push({ key: 'pause', label: t('download.item.pause'), title: t('download.item.pause'), onClick: () => pause(item.id) })
+    rawActions.push({ key: 'pause', label: t('download.item.pause'), title: t('download.item.pause'), onClick: () => pause(item.id) })
   }
   if (can('resume')) {
-    actions.push({ key: 'resume', label: t('download.item.resume'), title: t('download.item.resume'), onClick: () => resume(item.id) })
+    rawActions.push({ key: 'resume', label: t('download.item.resume'), title: t('download.item.resume'), onClick: () => resume(item.id) })
   }
   if (can('cancel')) {
-    actions.push({ key: 'cancel', label: t('download.item.cancel'), title: t('download.item.cancel'), onClick: () => cancel(item.id) })
+    rawActions.push({ key: 'cancel', label: t('download.item.cancel'), title: t('download.item.cancel'), onClick: () => cancel(item.id) })
   }
   // BUG-322：停住的行（错误 / 已取消 / 已中断）的重试入口，title 明说「整任务重跑」。
   if (can('retry')) {
-    actions.push({ key: 'retry', label: t('download.item.retry'), title: t('download.item.retryTitle'), testId: 'download-retry', onClick: () => retry(item.id) })
+    rawActions.push({ key: 'retry', label: t('download.item.retry'), title: t('download.item.retryTitle'), testId: 'download-retry', onClick: () => retry(item.id) })
   }
   // BUG-1325：重新下载 —— 后端 actions 契约对 completed 下发 redownload；
   // 作废旧字节从头重下，供损坏文件（如 WinRust.exe）恢复。按 actions 渲染，不按 status 推。
   if (can('redownload')) {
-    actions.push({ key: 'redownload', label: t('download.item.redownload'), title: t('download.item.redownloadTitle'), testId: 'download-redownload', onClick: () => redownload(item.id) })
+    rawActions.push({ key: 'redownload', label: t('download.item.redownload'), title: t('download.item.redownloadTitle'), testId: 'download-redownload', onClick: () => redownload(item.id) })
   }
   if (item.status === 'completed') {
     // BUG-1326：任务→文件绑定。有 dest_path 就显示打开动作，不再按运行环境隐藏按钮
     // （WEB 下点击会由 useFileActions 给「需在桌面端打开」的可见原因）。
     if (item.dest_path) {
-      actions.push({ key: 'open', label: t('download.item.openFile'), title: t('download.item.revealTitle'), testId: 'download-open-file', onClick: () => { void openFile() } })
-      actions.push({ key: 'opendir', label: t('download.item.openDir'), title: t('download.item.openDirTitle'), testId: 'download-open-dir', onClick: () => { void openDir() } })
+      rawActions.push({ key: 'open', label: t('download.item.openFile'), title: t('download.item.revealTitle'), testId: 'download-open-file', onClick: () => { void openFile() } })
+      rawActions.push({ key: 'opendir', label: t('download.item.openDir'), title: t('download.item.openDirTitle'), testId: 'download-open-dir', onClick: () => { void openDir() } })
     }
-    actions.push({ key: 'remove', label: t('download.item.delete'), title: t('download.item.delete'), onClick: () => remove(item.id) })
+    rawActions.push({ key: 'remove', label: t('download.item.delete'), title: t('download.item.delete'), onClick: () => remove(item.id) })
   } else if (item.status === 'error' || item.status === 'cancelled' || item.status === 'interrupted') {
-    actions.push({ key: 'remove', label: t('download.item.delete'), title: t('download.item.delete'), onClick: () => remove(item.id) })
+    rawActions.push({ key: 'remove', label: t('download.item.delete'), title: t('download.item.delete'), onClick: () => remove(item.id) })
   }
+  const actions = orderActions(rawActions)
 
   return (
     <TaskRow

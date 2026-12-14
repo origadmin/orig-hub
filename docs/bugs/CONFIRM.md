@@ -756,3 +756,29 @@ BUG-1361 S1=OK S2=OK
 ```text
 BUG-1362 T1=OK T2=OK
 ```
+
+## 四十四、2026-12-14 同一动作集两种按钮顺序（BUG-1363，实现待验收）
+
+用户原话：「为什么同样的按钮有2种布局? 顺序都不一样.」（截图：同一张下载列表上下两张卡片，上「取消 重试 删除」、下「重试 取消 删除」，下方都有 `速度 -` 值槽）
+
+**已核实事实**：`TaskRow` 只做 `actions.map`，不含排序。引擎行 `DownloadItem` 按代码 push 顺序（`retry` 是 BUG-322 追加到 transport 块尾部，故排在 `cancel` 之后）；入库行 `IngestGroupRow` 直接继承 daemon 下发的 `actions` 数组顺序（`interrupted|error` 给 `[Retry, Cancel]`）。同一渲染器、同一动作集，两个调用方各有一个局部顺序真源，必然分叉。
+
+**违反 / 缺口条款**：`context-actions.md` A1/A2（同一语义的顺序只能有一个家，出现两处必删一处，不是补说明）；`buttons.md §1.2`「不得简单追加到队尾」（BUG-1188）当时只覆盖标题行，行内无成文条款。
+
+**处置**：
+- 新增 `tauri-shell/src/domains/download/actionOrder.ts` 为行内顺序唯一真源，三段律「推进(0) → 停止(1) → 销毁(2)」；同段稳定、不改入参、未知动词落推进段、删除恒最右。
+- `DownloadItem` / `IngestGroupRow` 只装配 `rawActions`，各自渲染前调用 `orderActions()` 恰好一次；`TaskRow` 保持纯渲染，不引入第三处排序。
+- `docs/standards/buttons.md` 新增 §1.3，把 §1.2 三原则推广到行内动作组并钉死唯一真源。
+
+**明确不改**：动作集合本身（`actions` 契约、删除按状态判定）、按钮文案与显隐（BUG-570/556 已统一）、速度槽恒在（BUG-922）、`completed` 行既有顺序。
+
+**验收证据**：`verify_bug1363_action_order.cjs` S1–S4 结构 + B1–B9 真跑纯函数（引擎行与入库行逐字同序）+ 5 组牙齿 = 18/18；`--live` 15 PASS / 0 FAIL / 1 SKIP（无同组含重试+取消按 L5c SKIP）；真跑中发现并修正判据自身 `endpoints.resolve()` 漏 `await` 导致 CDP 导航非法 URL 的问题；`tsc --noEmit` 干净；条款 `buttons.md §1.3`；git-bug `BUG-1363`（`/_/issues/d22c5f7`，OPEN）。
+
+| 填写位 | 你核对的用户可见结果 | AI 侧判据（不用你填） | 请填 |
+|---|---|---|---|
+| U1 | 同一张列表里引擎行与入库行的「重试 / 取消 / 删除」顺序完全一致，重试在取消前、删除恒最右 | `verify_bug1363_action_order.cjs` B1/B2/B3 + L1/L2 | `OK` 或 `NG: ...` |
+| U2 | `downloading` / `paused` / `completed` 行的按钮顺序和位置没有因为这次修复被改乱 | 同上 B4/B5/B6 | `OK` 或 `NG: ...` |
+
+```text
+BUG-1363 U1=OK U2=OK
+```
