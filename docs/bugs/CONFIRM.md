@@ -731,3 +731,28 @@ BUG-1360 R1=OK R2=OK
 ```text
 BUG-1361 S1=OK S2=OK
 ```
+
+## 四十三、2026-12-14 未入库行水印展示与入库语义（BUG-1362，实现待验收）
+
+用户原话：「没入库的水印不应该展示. 这里不是展示你解析出来水印的地方,而是展示黑水印的地方. 水印是否黑入库时也不影响! 但是入库后对应的水印标识(媒体库)中需要正确标识.」（截图行内文本 `未标注 hddj42.comwb 黄豆短剧`）
+
+**已核实事实**：上一轮 BL11 把三件事绑在一起——三色全渲染、OCR 文字当内容标识、入库前弹「是否接受该水印」。第三条实际打断了入库流程，第二条把未入库的解析文字直接摊在行上，第一条让「未标注」也占位。你这次把后两件推翻了。
+
+**处置**：
+- 未入库行**只展示黑水印**：`verdict=2` 才渲染「黑水印」，未标注/干净不占位。
+- 删除 `watermarkTextOf` / `tg-filter-watermark-text` / `data-watermark-text`，未入库行不再出现 OCR 原文（探测结果区仍可看，那是你主动点开的证据区）。
+- 删除入库确认闸门（主入口 `confirmWatermarkAccept` 与副入口 `confirmCacheWatermark`），入库不再读水印状态。
+- 媒体库三处（`MediaCard` / `FileListView` / `SeriesDetail`）的三态标识保留不动。
+
+**明确不改**：`media_item.watermark_verdict` 仍是行级标记唯一真源；`watermarkColorOf` 三态映射保留（媒体库复用）；BL10 的「跳过命中水印」规则开关保留（那是你显式开启的筛选，不是门禁）；「黑 != 不可入库」不变。
+
+**验收证据**：`verify_bug1362_unregistered_watermark_hidden.cjs` 旧实现 1 passed / 4 failed + exit 1 → 9/9；`--live` 7/7（命中行无 `tg-filter-watermark-text`、mark 只 verdict=2）；`verify_watermark_color_ingest_confirm.cjs` 重写为 W1–W6 + 8 组牙齿 = 14/14；`verify_watermark_verdict_mark.cjs` 15/15、`verify_watermark_manual_verdict_source.cjs` 12/12 同步改口径；`tsc --noEmit` 干净；规格 `feature-watermark-blacklist.md §12` + 台账 `BL13`；git-bug `BUG-1362`（`/_/issues/6d4967e`，OPEN）。
+
+| 填写位 | 你核对的用户可见结果 | AI 侧判据（不用你填） | 请填 |
+|---|---|---|---|
+| T1 | 未入库命中行不再显示 `hddj42.comwb 黄豆短剧` 这类解析文字；只有确实标黑的水印才显示「黑水印」，未标注/干净不占位 | `verify_bug1362_unregistered_watermark_hidden.cjs` W1/W2 + L1/L2 | `OK` 或 `NG: ...` |
+| T2 | 勾选带水印的条目入库时不再弹「是否接受该水印」，直接入库；入库后到媒体库看该条目，水印标识（黑/白/未标注）仍正确 | 同上 W3/W4/W5 | `OK` 或 `NG: ...` |
+
+```text
+BUG-1362 T1=OK T2=OK
+```

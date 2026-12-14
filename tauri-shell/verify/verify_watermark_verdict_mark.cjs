@@ -98,15 +98,14 @@ function checks(s) {
     && /data-testid="tg-filter-watermark-mark"/.test(s.tg)
     && /const\s+\w*[Mm]ark\w*\s*=/.test(s.tg)
 
-  // V5 BL11 三色语义：黑/白/未确认都可见；verdict label 真源不新造分类词。
+  // V5 BUG-1362（用户 2026-12-14 推翻 BL11 三色全渲染）：TG 行**只展示黑水印**
+  //    （verdict=2），未标注/干净不占位；verdict label 真源与媒体库三态仍保留。
   const v5 = /WATERMARK_VERDICT_DIRTY/.test(s.tg)
-    && /WATERMARK_VERDICT_ORIGINAL/.test(s.tg)
-    && /watermarkVerdictLabelKey/.test(s.tg)
+    && /markVerdict === WATERMARK_VERDICT_DIRTY/.test(s.tg)
+    && /data-testid="tg-filter-watermark-mark"/.test(s.tg)
     && /data-verdict/.test(s.tg)
-    && /watermarkColorOf\(/.test(s.tg)
-    && /data-color=\{wmColor\}/.test(s.tg)
+    && /watermarkVerdictLabelKey/.test(s.tg)
     && /media\.watermark\.(dirty|original)/.test(s.zh)
-    && /tg\.watermarkColor\.unconfirmed/.test(s.zh)
 
   // V6 没有分类徽标
   const v6 = !/data-testid="tg-filter-watermark-badge"/.test(s.tg)

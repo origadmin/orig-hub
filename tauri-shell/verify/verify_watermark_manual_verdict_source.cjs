@@ -52,11 +52,12 @@ const noMachineRule = (s) => {
   const body = a >= 0 && b > a ? s.slice(a, b) : ''
   return !!body && !/mark\?\.verdict/.test(body) && /s\.state === 'black'/.test(body)
 }
-const textStillShown = (s) =>
-  /watermark\?\.texts/.test(s) && /data-watermark-text=\{wmText\}/.test(s)
+// BUG-1362（用户 2026-12-14）：未入库行不展示 OCR 水印原文。
+const textHidden = (s) =>
+  !/data-watermark-text=/.test(s) && !/watermarkTextOf/.test(s)
 ok('M2 面板 verdict 只走人工标示纯函数', noProbeVerdict(panel))
 ok('M3 跳过规则只认配置黑态名单', noMachineRule(panel))
-ok('M4 OCR 文字仍作内容标识显示', textStillShown(panel))
+ok('M4 未入库行不展示 OCR 水印原文', textHidden(panel))
 
 if (process.argv.includes('--teeth')) {
   const mutantFn = src.replace('if (v === 2) return 2', 'if (v === 2) return 0')
@@ -74,8 +75,7 @@ if (process.argv.includes('--teeth')) {
     "if (mark?.verdict === WATERMARK_VERDICT_DIRTY) return true\n  return (mark?.listStates ?? []).some((s) => s.state === 'black')",
   )
   ok('牙齿 M3 规则回读探测 verdict 必红', withMachineRule !== panel && !noMachineRule(withMachineRule))
-  const noText = panel.replace('data-watermark-text={wmText}', 'data-watermark-text=""')
-  ok('牙齿 M4 水印文字标识被抹掉必红', noText !== panel && !textStillShown(noText))
+  ok('牙齿 M4 恢复水印文字展示必红', !textHidden(panel + '\nvoid watermarkTextOf(u)'))
 }
 
 console.log(`\n${pass} passed, ${fail} failed`)
