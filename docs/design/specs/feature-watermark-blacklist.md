@@ -283,7 +283,7 @@ daemon 回私有实现 / 缺 provider 静默 / 换注册表路径 / 放开非回
 
 - `verify_bug1362_unregistered_watermark_hidden.cjs`：W1–W5 + 4 组牙齿 = 9/9；`--live` 7/7。
 - `verify_watermark_color_ingest_confirm.cjs` 重写为 W1–W6 + 8 组牙齿 = 14/14。
-- `verify_watermark_verdict_mark.cjs` V5、`verify_watermark_manual_verdict_source.cjs` M4 同步改口径。
+- `verify_watermark_verdict_mark.cjs` V5、`verify_watermark_manual_verdict_source.cjs` MV4 同步改口径。
 
 ## 13. verdict 只由人工标示驱动（BL12，BUG-1352，2026-12-12）
 
@@ -300,6 +300,6 @@ daemon 回私有实现 / 缺 provider 静默 / 换注册表路径 / 放开非回
   按集跳过规则只认配置中的黑态名单（`listStates[].state === 'black'`），机器 verdict 不参与。
 - 对 BUG-1350 选主无影响：`auto_pick_primary_on()` 本来就只读用户写入的 verdict，不回写。
 - 判据 `verify_watermark_manual_verdict_source.cjs`：P1–P5 真跑纯函数行为 +
-  M2/M3/M4 数据流锚点 + 4 组反向证伪 = 12/12；`verify_watermark_verdict_mark.cjs`
+  MV2/MV3/MV4 数据流锚点 + 4 组反向证伪 = 12/12；`verify_watermark_verdict_mark.cjs`
   V4/V5 同步改为人工标示与三色可见，15/15。真栈正向受 BUG-1340 探测帧限制时如实 SKIP，
   不以探测 unknown 冒充实现失败。
