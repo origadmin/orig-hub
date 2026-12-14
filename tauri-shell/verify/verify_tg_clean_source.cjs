@@ -51,18 +51,12 @@ const v1 = (s = S) => /parseEpisodeRange[\s\S]{0,300}episodeRules/.test(s.FILTER
   && /function normalizeCnEpisodeText\(/.test(s.LANDING)
   && /normalizeCnEpisodeText\(/.test(s.LANDING.slice(s.LANDING.indexOf('export function parseEpisodeRange')))
 
-// V2 对比区：显式跨互斥取全集；展示 verdict/分辨率/体积/时长，不写 verdict；
-//    D2 起每行带「选此来源」动作，把来源带回入库勾选空间（只读摆设已判 NG）。
-const v2 = (s = S) => /const \[compareHits, setCompareHits\]/.test(s.FILTER)
-  && /listTgMonitorFilterMessages\(filter\.id,[\s\S]{0,160}onlyRegistered: false/.test(s.FILTER)
-  && /data-testid="tg-filter-episode-compare"/.test(s.FILTER)
-  && /data-testid="tg-filter-episode-compare-row"/.test(s.FILTER)
-  && /data-testid="tg-filter-episode-compare-pick"/.test(s.FILTER)
-  && /const v = watermarkMarkVerdict\(u\)/.test(s.FILTER)
-  && /data-verdict=\{v\}/.test(s.FILTER)
-  && /compareUnits/.test(s.FILTER)
-  && /m\?\.width && m\?\.height/.test(s.FILTER)
-  && !/addBlacklist\(/.test(s.FILTER.slice(s.FILTER.indexOf('data-testid="tg-filter-episode-compare"'), s.FILTER.indexOf('data-testid="tg-filter-episode-compare"') + 6000))
+// V2 同集来源单一渲染（BUG-1361 / A2「出现两处就是一处错的，必须删掉一处」）：
+//    对比区与第二数据源 compareHits 已删除，该集来源只在卡片列表出现一次，
+//    格式化走唯一真源（卡片区 fmtSize / fmtDuration）。
+const v2 = (s = S) => !/compareHits/.test(s.FILTER)
+  && !/data-testid="tg-filter-episode-compare"/.test(s.FILTER)
+  && /data-testid="tg-filter-hit-count"/.test(s.FILTER)
 
 // V3 verdict 三档：真源只读 media_item.watermark_verdict；未标独立居中；同档高度降序；
 // 脏版只排后，绝不从媒体库删除。
@@ -117,7 +111,7 @@ const v6 = (s = S) => /containerTestid="tg-filter-chip-bar"/.test(s.FILTER)
   && /## 9\.10/.test(s.SPEC)
 
 const CHECKS = [['V1 剧集聚合条与 chip 同源（含中文集号）', v1],
-  ['V2 同集对比区跨互斥取全集且只读', v2],
+  ['V2 同集来源单一渲染（对比区与第二数据源已删）', v2],
   ['V3 verdict 三档与脏版永不淘汰', v3],
   ['V4 选主五道闸与写路径接入', v4],
   ['V5 聚合条紧凑单行、旧常驻条未复活', v5],
@@ -135,8 +129,8 @@ if (process.argv.includes('--teeth')) {
     '.some((s) => true)', v1, 'V1 聚合条不参与过滤')
   mutant('FILTER', /parseSeasonOf\(m\.caption\)/, '1', v1, 'V1 季维度被抹掉')
   mutant('LANDING', /function normalizeCnEpisodeText\(/, 'function oldCnEpisodeText(', v1, 'V1 中文集号归一被删')
-  mutant('FILTER', /onlyRegistered: false/, 'onlyRegistered: true', v2, 'V2 对比沿用互斥开关')
-  mutant('FILTER', /data-testid="tg-filter-episode-compare"/, 'data-testid="gone"', v2, 'V2 对比区消失')
+  mutant('FILTER', /data-testid="tg-filter-hit-count"/, 'data-testid="gone"', v2, 'V2 列表计数被移除')
+  mutant('FILTER', /<\/header>/, '<i data-testid="tg-filter-episode-compare" /></header>', v2, 'V2 对比区复活')
   mutant('FILTER', /overflow-x-auto/, 'flex-wrap', v5, 'V5 聚合条换行')
   mutant('FILTER', /containerTestid="tg-filter-chip-bar"/, 'containerTestid="gone"', v6, 'V6 chip 被移除')
   mutant('MEDIA', /_ => CLEAN_TIER_UNKNOWN/, '_ => CLEAN_TIER_CLEAN', v3, 'V3 未标当干净')

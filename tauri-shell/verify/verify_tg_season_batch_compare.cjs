@@ -1,12 +1,12 @@
 #!/usr/bin/env node
 'use strict'
 /**
- * 判据（BUG-1354 / D2 用户裁定：季 A、批量入口 A + 配合选择、对比区必须挂上入库动作）：
+ * 判据（BUG-1354 / D2 用户裁定：季 A、批量入口 A + 配合选择）：
  *   S1–S5 季号解析纯函数行为（S1E2 / 第2季第3集 / Season 2 EP3 / 无季归 1）；
  *   D2a 剧集聚合键含季，S1E1 与 S2E1 不并成一条；
  *   D2b 批量探测入口：有勾选→勾选∩可见，零勾选→当前筛选全集；
- *   D2c 对比区每行有「选此来源」动作，点了写勾选并收起对比区回到入库卡片；
- *   L1–L3 真栈 DOM：入口存在、对比行有动作、点击后对比区收起。
+ *   D2c 同集来源只在列表一处渲染（BUG-1361 / A2 删除对比区，无第二数据源）；
+ *   L1–L3 真栈 DOM：入口存在、点季集槽位后无对比区、列表计数与实际一致。
  *
  * Run: node tauri-shell/verify/verify_tg_season_batch_compare.cjs [--teeth] [--live]
  */
@@ -54,14 +54,14 @@ const batchEntry = (s) =>
   && /visibleUnits\.filter\(\(u\) => selected\.has\(u\.key\)\)/.test(s)
   && /: visibleUnits/.test(s)
   && /for \(const u of pool\) probeOne\(u\)/.test(s)
-const compareAction = (s) =>
-  /data-testid="tg-filter-episode-compare-pick"/.test(s)
-  && /setSelected\(new Set\(\[u\.key\]\)\)/.test(s)
-  && /setEpisodeChip\(null\)/.test(s)
+const singleSource = (s) =>
+  !/tg-filter-episode-compare/.test(s)
+  && !/compareHits/.test(s)
+  && /data-testid="tg-filter-hit-count"/.test(s)
 
 ok('D2a 剧集聚合键带季', seasonAgg(panel))
 ok('D2b 批量探测入口按勾选/筛选全集分流', batchEntry(panel))
-ok('D2c 对比区每行有入库方向动作', compareAction(panel))
+ok('D2c 同集来源只在列表一处渲染（对比区已按 A2 删除）', singleSource(panel))
 
 if (process.argv.includes('--teeth')) {
   const badSeason = modSrc.replace(/for \(const re of patterns\) \{/, 'for (const re of []) {')
@@ -72,8 +72,8 @@ if (process.argv.includes('--teeth')) {
     !seasonAgg(panel.replace('parseSeasonOf(m.caption)', '1')))
   ok('牙齿 D2b 去掉勾选分流必红',
     !batchEntry(panel.replace('const useSelected = selected.size > 0', 'const useSelected = false')))
-  ok('牙齿 D2c 对比区退回只读必红',
-    !compareAction(panel.replace('data-testid="tg-filter-episode-compare-pick"', 'data-testid="gone"')))
+  ok('牙齿 D2c 恢复对比区必须红',
+    !singleSource(panel + '\n<div data-testid="tg-filter-episode-compare" />'))
 }
 
 async function live() {
@@ -116,30 +116,20 @@ async function live() {
       const best = btns
         .map((b) => ({ b, n: Number((b.innerText.match(/\((\d+)\)/) || [])[1] || 0) }))
         .sort((a, b) => b.n - a.n)[0]
-      if (!best) return false
+      if (!best) return null
       best.b.click()
-      await new Promise((z) => setTimeout(z, 1500))
-      return !!document.querySelector('[data-testid="tg-filter-episode-compare"]')
+      await new Promise((z) => setTimeout(z, 800))
+      const count = document.querySelector('[data-testid="tg-filter-hit-count"]')
+      return {
+        compare: !!document.querySelector('[data-testid="tg-filter-episode-compare"]'),
+        visible: Number(count?.getAttribute('data-visible') ?? -1),
+        rows: document.querySelectorAll('[data-testid="tg-filter-hit-row"], [data-testid="tg-hit-row"]').length,
+      }
     })
-    ok('L2 真栈点季集槽位能展开对比区', opened)
-    if (opened) {
-      await page.waitForFunction(
-        () => document.querySelectorAll('[data-testid="tg-filter-episode-compare-row"]').length > 0,
-        { timeout: 15000 },
-      ).catch(() => {})
-      const picked = await page.evaluate(async () => {
-        const b = document.querySelector('[data-testid="tg-filter-episode-compare-pick"]')
-        if (!b) return { hasButton: false }
-        b.click()
-        await new Promise((z) => setTimeout(z, 300))
-        return {
-          hasButton: true,
-          compareGone: !document.querySelector('[data-testid="tg-filter-episode-compare"]'),
-        }
-      })
-      ok('L3 对比区动作可把来源带回入库勾选并收起对比区',
-        picked.hasButton && picked.compareGone, JSON.stringify(picked))
-    }
+    ok('L2 真栈点季集槽位后无对比区（来源只在列表一处）', !!opened && !opened.compare,
+      JSON.stringify(opened))
+    ok('L3 真栈列表计数与实际可见行一致', !!opened && opened.visible >= 0 && opened.rows === opened.visible,
+      JSON.stringify(opened))
   } finally {
     await browser.close?.()
   }

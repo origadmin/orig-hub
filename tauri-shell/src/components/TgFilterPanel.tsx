@@ -568,8 +568,6 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
     [customEpisodePatterns, useBuiltinEpisodePatterns, enabledEpisodePatterns],
   )
   const [hits, setHits] = useState<TgMonitorFilterHit[]>([])
-  /** BUG-1350：同集对比区专用全集，显式绕开 onlyRegistered 服务端过滤。 */
-  const [compareHits, setCompareHits] = useState<TgMonitorFilterHit[]>([])
   const [loading, setLoading] = useState(true)
   const [loadingMore, setLoadingMore] = useState(false)
   /** 还有没有下一页（满一页单元才可能有；短页 = 到底） */
@@ -760,32 +758,14 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
     [units, effectiveChips, episodeChip, episodeRules],
   )
 
-  /** BUG-1350：选中集后另取一条不带 onlyRegistered 的首屏，跨互斥开关取全集做对比。 */
-  useEffect(() => {
-    if (episodeChip === null) {
-      setCompareHits([])
-      return
-    }
-    let alive = true
-    void listTgMonitorFilterMessages(filter.id, PAGE_SIZE, undefined, { onlyRegistered: false })
-      .then((items) => { if (alive) setCompareHits(items) })
-      .catch(() => { if (alive) setCompareHits([]) })
-    return () => { alive = false }
-  }, [episodeChip, filter.id])
-
-  const compareUnits = useMemo(
-    () => episodeChip === null
-      ? []
-      : groupHits(compareHits).filter((u) =>
-        episodeSlotsOfUnit(u, episodeRules).some((s) => episodeSlotKey(s.season, s.n) === episodeChip)),
-    [compareHits, episodeChip, episodeRules],
-  )
-  /** 当前选中槽位的人读标题（S<n>E<m>），对比区与清除按钮共用同一派生。 */
-  const episodeChipLabel = useMemo(() => {
-    if (episodeChip === null) return ''
-    const [season, n] = episodeChip.split(':')
-    return `S${season}E${n}`
-  }, [episodeChip])
+  /*
+   * BUG-1361（2026-12-14 用户「来源唯一性…双来源,双标准,双显示」）：
+   * 原「同集来源对比区」另取一页 `onlyRegistered:false` 的数据，与列表 `hits`
+   * 构成两套数据源，同一批来源在对比区与卡片区各渲染一遍，且对比区手写
+   * `KB` / `s` 与卡片区 `fmtSize` / `fmtDuration` 两套单位。
+   * 按 `context-actions.md` A2「出现两处就是一处错的，必须删掉一处」整块删除，
+   * 该集来源只在卡片列表出现一次；跨开关查看由「缺失 / 已入库」开关承担。
+   */
 
   const addKeywordChips = useCallback((raw: string) => {
     const parts = parseKeywordChips(raw)
@@ -1693,56 +1673,6 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
         >
           {t('tg.filterOnlyRegistered')}
         </button>
-        {/* BUG-1354 / D2：批量探测入口。勾选时只探勾选∩可见，零勾选探当前筛选全集。 */}
-        <button
-          type="button"
-          onClick={probeVisibleUnits}
-          title={t('tg.filterProbeAllHint')}
-          data-testid="tg-filter-probe-all"
-          data-scope={probeScope}
-          data-size={probeBatchSize}
-          className="shrink-0 rounded-md border border-border-subtle px-2 py-0.5 text-[12px] text-fg-mid hover:border-accent/40 hover:text-fg-strong"
-        >
-          {t('tg.filterProbeAll')}
-        </button>
-        {/* BL10：独立规则，默认关闭。与字节态/登记态开关正交，不藏在设置页里。 */}
-        <button
-          type="button"
-          className={cn(
-            'shrink-0 rounded-md border px-2 py-0.5 text-[12px] transition-colors',
-            skipWatermarkHit
-              ? 'border-accent/60 bg-accent/10 text-accent'
-              : 'border-border-subtle text-fg-mid hover:border-accent/40 hover:text-fg-strong',
-          )}
-          onClick={() => updateSettings({ tgSkipWatermarkHit: !skipWatermarkHit })}
-          aria-pressed={skipWatermarkHit}
-          title={t('tg.filterSkipWatermarkHint')}
-          data-testid="tg-filter-skip-watermark"
-          data-active={skipWatermarkHit ? '1' : '0'}
-        >
-          {t('tg.filterSkipWatermark')}
-        </button>
-        {skipWatermarkHit ? (
-          <span
-            className="shrink-0 rounded-md border border-border-subtle px-2 py-0.5 text-[12px] tabular-nums text-fg-mid"
-            data-testid="tg-filter-watermark-skip"
-            data-skipped={skippedKeys.length}
-            title={t('tg.filterWatermarkRuleSource')}
-          >
-            {t('tg.filterWatermarkSkipped', { n: skippedKeys.length })}
-          </span>
-        ) : null}
-        <span
-          className="shrink-0 rounded-md border border-border-subtle px-2 py-0.5 text-[12px] tabular-nums text-fg-mid"
-          data-testid="tg-filter-hit-count"
-          data-visible={visibleUnits.length}
-          data-total={units.length}
-          data-hidden-registered={onlyRegistered ? units.length - visibleUnits.length : 0}
-        >
-          {hiddenByMissing > 0
-            ? t('tg.filterHitsFiltered', { n: visibleUnits.length, total: units.length })
-            : t('tg.filterHits', { n: units.length })}
-        </span>
       </header>
 
       {/* BUG-1350：剧集聚合条。chip 之下的紧凑单行，横向滚动，不占第二控件行。 */}
@@ -1786,64 +1716,6 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
         </div>
       ) : null}
 
-      {/* BUG-1350：同集来源对比区。跨互斥开关取全集，只读展示证据，不写 verdict。 */}
-      {episodeChip !== null ? (
-        <div className="shrink-0 border-b border-border-subtle/60 bg-surface/20 px-3 py-1.5" data-testid="tg-filter-episode-compare">
-          <p className="text-[11px] text-muted">
-            {t('tg.filterEpisodeCompareTitle', { n: episodeChipLabel, total: compareUnits.length })}
-            <span className="ml-2">{t('tg.filterEpisodeCompareSource')}</span>
-          </p>
-          {compareUnits.length === 0 ? (
-            <p className="mt-1 text-[11px] text-muted" data-testid="tg-filter-episode-compare-empty">
-              {t('tg.filterEpisodeCompareEmpty')}
-            </p>
-          ) : (
-            <div className="mt-1 space-y-0.5">
-              {compareUnits.map((u) => {
-                const m = u.members.find((x) => x.type === 'video' || x.type === 'photo') ?? u.members[0]
-                const v = watermarkMarkVerdict(u)
-                return (
-                  <div
-                    key={u.key}
-                    data-testid="tg-filter-episode-compare-row"
-                    data-unit-key={u.key}
-                    data-verdict={v}
-                    className="flex items-center gap-2 rounded border border-border-subtle/40 bg-surface/30 px-2 py-0.5 text-[11px] text-fg-mid"
-                  >
-                    <span className={v === WATERMARK_VERDICT_DIRTY ? 'text-danger' : v === WATERMARK_VERDICT_ORIGINAL ? 'text-success' : 'text-muted'}>
-                      {t(watermarkVerdictLabelKey(v))}
-                    </span>
-                    <span className="min-w-0 flex-1 truncate" title={m?.caption ?? ''}>
-                      {unitRawTitle(u)}
-                    </span>
-                    <span className="shrink-0 tabular-nums">{m?.width && m?.height ? `${m.width}×${m.height}` : '?'}</span>
-                    <span className="shrink-0 tabular-nums">{m?.size ? `${Math.round(m.size / 1024)} KB` : '?'}</span>
-                    <span className="shrink-0 tabular-nums">{m?.duration ? `${m.duration}s` : '?'}</span>
-                    <span className="shrink-0 text-muted">
-                      {m?.registered === true ? t('tg.filterEpisodeCompareRegistered') : t('tg.filterEpisodeCompareMissing')}
-                    </span>
-                    {/* D2：对比区不是只读摆设。选这一路来源即写入勾选并收起对比区，
-                        回到卡片的执行空间继续入库；不在这里另做一套入库流程。 */}
-                    <button
-                      type="button"
-                      data-testid="tg-filter-episode-compare-pick"
-                      data-unit-key={u.key}
-                      onClick={() => {
-                        setSelected(new Set([u.key]))
-                        setEpisodeChip(null)
-                      }}
-                      className="shrink-0 rounded border border-accent/50 px-1.5 py-0.5 text-[11px] text-accent hover:bg-accent/10"
-                    >
-                      {t('tg.filterEpisodeComparePick')}
-                    </button>
-                  </div>
-                )
-              })}
-            </div>
-          )}
-        </div>
-      ) : null}
-
       {/* M17：旧后端（TG sidecar 进程未随 bin 更新）不返回 registered 字段 ⇒
           显式提示，禁止把 undefined 当 false 静默筛空。 */}
       {registeredUnsupported ? (
@@ -1854,6 +1726,60 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
           {t('tg.filterRegisteredUnsupported')}
         </p>
       ) : null}
+
+      {/* BUG-1360（2026-12-14 用户「布局内容不合理」）：列表工具行。
+          批量探测与「跳过命中水印」作用于「列表这一批」，与标题栏的导航/检索/筛选
+          分层；水印开关的状态与跳过数合成一个节点（P3：同一属性只输出一次）；
+          列表计数只在这里出现一次。 */}
+      <div
+        className="flex shrink-0 items-center gap-2 border-b border-border-subtle/60 px-3 py-1"
+        data-testid="tg-filter-list-tools"
+      >
+        <button
+          type="button"
+          onClick={probeVisibleUnits}
+          title={t('tg.filterProbeAllHint')}
+          data-testid="tg-filter-probe-all"
+          data-scope={probeScope}
+          data-size={probeBatchSize}
+          className="shrink-0 rounded-md border border-border-subtle px-2 py-0.5 text-[12px] text-fg-mid hover:border-accent/40 hover:text-fg-strong"
+        >
+          {t('tg.filterProbeAll')}
+        </button>
+        <button
+          type="button"
+          className={cn(
+            'shrink-0 rounded-md border px-2 py-0.5 text-[12px] transition-colors',
+            skipWatermarkHit
+              ? 'border-accent/60 bg-accent/10 text-accent'
+              : 'border-border-subtle text-fg-mid hover:border-accent/40 hover:text-fg-strong',
+          )}
+          onClick={() => updateSettings({ tgSkipWatermarkHit: !skipWatermarkHit })}
+          aria-pressed={skipWatermarkHit}
+          title={t('tg.filterSkipWatermarkHint')}
+          data-testid="tg-filter-skip-watermark"
+          data-active={skipWatermarkHit ? '1' : '0'}
+          data-skipped={skipWatermarkHit ? skippedKeys.length : undefined}
+        >
+          {t('tg.filterSkipWatermark')}
+          {skipWatermarkHit ? (
+            <span className="ml-1 tabular-nums" title={t('tg.filterWatermarkRuleSource')}>
+              · {skippedKeys.length}
+            </span>
+          ) : null}
+        </button>
+        <span
+          className="ml-auto shrink-0 rounded-md border border-border-subtle px-2 py-0.5 text-[12px] tabular-nums text-fg-mid"
+          data-testid="tg-filter-hit-count"
+          data-visible={visibleUnits.length}
+          data-total={units.length}
+          data-hidden-registered={onlyRegistered ? units.length - visibleUnits.length : 0}
+        >
+          {hiddenByMissing > 0
+            ? t('tg.filterHitsFiltered', { n: visibleUnits.length, total: units.length })
+            : t('tg.filterHits', { n: units.length })}
+        </span>
+      </div>
 
       <div className="min-h-0 flex-1 space-y-1 overflow-y-auto p-1.5" data-testid="tg-filter-hits">
         {loading ? (

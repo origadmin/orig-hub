@@ -392,10 +392,16 @@ flowchart LR
 - 口径：与 chip 共用 `parseEpisodeRange`（`domains/tg/ingestLanding.ts`），显示 `E<n>(<单元数>)`；点 `data-testid="tg-filter-episode-E<n>"` 设置 `episodeChip`，与 chip 取 AND。点 E6 的结果必须恰好等于 chip 输入「第六集」的结果；独立解析实现必红。
 - 不碰 chip 既有语义（点框即光标/输入即搜索/回车固化/caption-only/上限12）与互斥开关语义；聚合条只新增一个筛选维度，不另造提交出口。
 
-### 9.10.3 同集来源对比区
-- 位置：选中 `episodeChip` 后在聚合条下展开，`data-testid="tg-filter-episode-compare"`；仅展示证据，不在此写入 verdict。
-- 取数：跨 `onlyMissing` / `onlyRegistered` 互斥开关取该集**全部**来源；已入库干净版与缺字节脏版必须同屏，沿用互斥只取一半必红。
-- 每行字段：`干净/未标/脏` 徽标（只读 verdict）+ `height×width`（无数据显示如实 `?`）+ 体积 + 时长 + 入库/字节态；比较区行保持只读，标记动作走既有来源行功能标记入口。
+### 9.10.3 同集来源单一渲染（BUG-1361 推翻独立对比区）
+
+用户 2026-12-14 报「来源唯一性,现在出现双来源,双标准,双显示问题」：
+
+- 对比区另取一页 `onlyRegistered:false` 数据（`compareHits`），与列表 `hits` 构成**两套数据源**；标题写 3 个来源、对比区 2 行、卡片区 3 张，三处不一致。
+- 同一批来源在对比区与卡片区**各渲染一遍**；对比区手写 `Math.round(size/1024) KB` 与 `${duration}s`，卡片区走 `fmtSize` / `fmtDuration`，同一字段两套单位。
+- 按 `docs/standards/context-actions.md` A2「出现两处就是一处错的，必须删掉一处，不许补文字说明」整块删除 `tg-filter-episode-compare`、`compareHits`、`compareUnits` 与 6 个专用 i18n 键（P10：不留只服务它的通路）。
+- 该集来源只在卡片列表出现一次，格式化走唯一真源 `lib/tgmedia.ts::fmtSize/fmtDuration`；跨互斥开关查看全集由「缺失 / 已入库」开关承担，不另设第二数据源。
+- `tg-filter-hit-count` 是该集来源数量的唯一读数。
+- 判据 `verify_bug1361_source_single_display.cjs`：S1–S5 + 5 组牙齿 = 10/10；`--live` 6 PASS / 0 FAIL / 1 SKIP（当前规则无集槽位时按 BUG-1341 L5c SKIP，并保留「未选集时无对比区」负向断言）。
 
 ### 9.10.4 选主接入与五道闸
 - `media_episode` 增 `primary_locked`（默认 0）、`quality_label`（可空），只走 `migrate()` 的 ALTER 补齐，不进建表批（旧库→新代码路径必须可迁移）。
@@ -419,9 +425,19 @@ flowchart LR
 用户裁定：季维度 A、批量入口 A，并要处理「是否需要配合选择处理」；明确 NG 当前对比区「对比什么? 对作用? 当前操作空间是入库, 对比没有对应,没有操作,这是一个完全脱离整体空假实现」。
 
 - **季维度**：聚合键从裸集号改为 `season:episode`，按钮显示 `S<n>E<m>(count)`；季信号来自 caption 的 `S2E3` / `第2季第3集` / `Season 2 EP3`，无季归第 1 季（不凭空造季）。集号仍与 chip 共用 `parseEpisodeRange`，不读 fileName；S1E1 与 S2E1 不并成一条。
-- **批量探测入口**：标题栏新增「探测当前筛选」。有勾选 ⇒ 只探测「勾选 ∩ 当前可见」，零勾选 ⇒ 探测当前筛选全集；两种口径复用单条探测链与同一有界并发，不另造后端。入口带 `data-scope`（selected/all）与 `data-size` 便于真栈核对。
-- **对比区动作**：每行给「选此来源」按钮，写入该单元勾选并收起对比区，回到卡片执行空间继续入库；不在对比区里复制第二套入库流程。只读展示不再是终点。
-- 判据 `verify_tg_season_batch_compare.cjs`：S1–S5 真跑季解析纯函数 + D2a/b/c 数据流 + 4 组牙齿 = 12/12；`--live` 真栈 11/11（入口存在、点槽位展开、动作收起对比区）。`verify_tg_clean_source.cjs` V1/V2/L5 同步按季槽位改写，静态 6/6 + 牙齿 22/22 + 真栈 16/16。
+- **批量探测入口**：~~标题栏新增~~ 已由 BUG-1360 下沉到列表工具行 `tg-filter-list-tools`。有勾选 ⇒ 只探测「勾选 ∩ 当前可见」，零勾选 ⇒ 探测当前筛选全集；两种口径复用单条探测链与同一有界并发，不另造后端。入口带 `data-scope`（selected/all）与 `data-size` 便于真栈核对。
+- **对比区动作**：~~每行给「选此来源」按钮~~ —— 该区块已由 BUG-1361 按 A2 整块删除，同集来源只在卡片列表渲染一次；「选此来源」动作随区块一并移除。
+- 判据 `verify_tg_season_batch_compare.cjs`：S1–S5 真跑季解析纯函数 + D2a/b/c 数据流 + 4 组牙齿 = 12/12；`--live` 真栈只读（入口存在、点槽位后无对比区、列表计数与实际一致）。`verify_tg_clean_source.cjs` V1/V2/L5 同步按季槽位与单一渲染改写，静态 6/6 + 牙齿 22/22 + 真栈 16/16。
+
+## 9.13 收集规则标题栏分层与列表工具行（BUG-1360，2026-12-14）
+
+用户 2026-12-14 报「布局内容不合理」：标题栏一行并排 8 个元素（返回 / 检索 / 缺失 / 已入库 / 探测 / 水印开关 / 水印跳过数 / 条数），搜索框被压窄。
+
+- 标题栏只留 **导航 + 检索 + 两个筛选开关**（`tg-filter-back` / `tg-filter-chip-bar` / `tg-filter-only-missing` / `tg-filter-only-registered`），直接子元素 ≤ 5。
+- 批量探测 `tg-filter-probe-all` 与「跳过命中水印」`tg-filter-skip-watermark` 下沉到列表工具行 `tg-filter-list-tools` —— 两者作用于「列表这一批」，不是页面导航。
+- 水印开关的**状态与跳过数合成一个节点**（`data-skipped` 挂在开关按钮上），不再有独立 `tg-filter-watermark-skip` span（P3：同一属性只输出一次）。
+- 列表计数 `tg-filter-hit-count` 只在列表工具行出现一次，不再与动作混排。
+- 判据 `verify_bug1360_toolbar_density.cjs`：T1–T4 + 4 组牙齿 = 8/8；`--live` 7/7（标题栏直接子元素 ≤ 5、无探测/计数、水印功能 1 个节点）。
 
 ## 讨论节点台账
 
@@ -449,6 +465,8 @@ flowchart LR
 | `M27` | 2026-12-09 用户 bin 反馈「400 Bad Request [DELETE .../sources/4177?deleteLocal=1]，来源被下后，次来源内容删除失败」 | **推翻裸 bool query**：后端收字符串自行解析 1/0/true/false，非法值 422；BUG-1087 的引用计数与删字节纪律不动 | 本文件 §9.8；`orig-media/src/routes.rs::parse_delete_local/detach_episode_source`；`verify_bug1317_delete_local_query.cjs`；git-bug BUG-1317 `6a0d557` |
 | `M29` | 2026-12-11 用户「需求实现不完整」+ 移交档 §4 三项拍板 | 干净 > 未标 > 脏（未标居中）、本轮全做 S1–S4（单一 BUG-1350 原子验收）、owner/时限按建议值；第三栏内部只加剧集聚合条与同集对比区，chip/互斥/默认不选/第一栏/收集规则零改动 | 本文件 §9.10；`tg-clean-source-preference-design-2026-12-11.md` §11；`tg-clean-source-preference-handoff-2026-12-11.md` §4/§9 |
 | `M31` | 2026-12-12 用户 D2「季 A / 批量 A（是否需要配合选择处理?）」+「对比区 问题很大…完全脱离整体空假实现」 | 聚合键带季（`S<n>E<m>`，无季归 S1）；标题栏批量探测按勾选∩可见 / 零勾选按筛选全集；对比区每行「选此来源」写入勾选并收起，回到卡片入库动作空间，禁止只读空实现 | 本文件 §9.12；`TgFilterPanel.tsx`；`episodeSlot.ts`；`verify_tg_season_batch_compare.cjs`；git-bug BUG-1354 `a25d088` |
+| `M34` | 2026-12-14 用户「来源唯一性,现在出现双来源,双标准,双显示问题」 | **按 A2 删除独立对比区**：`compareHits` 第二数据源、`tg-filter-episode-compare` 区块与专用 i18n 一并移除；同集来源只在卡片列表渲染一次，格式化走 `fmtSize`/`fmtDuration` 唯一真源 | 本文件 §9.10.3 / §9.12；`TgFilterPanel.tsx`；`verify_bug1361_source_single_display.cjs`；git-bug BUG-1361 `bfbadd0` |
+| `M33` | 2026-12-14 用户「布局内容不合理」 | 标题栏只留导航+检索+两个筛选开关；批量探测与水印开关下沉到列表工具行；水印状态与跳过数合成一个节点；列表计数只出现一次 | 本文件 §9.13；`TgFilterPanel.tsx`；`verify_bug1360_toolbar_density.cjs`；git-bug BUG-1360 `f0529bf` |
 | `M32` | 2026-12-14 用户「收集规则 内容点击后顺序变更. 这行之前讨论的进入->点击->不变顺序的讨论完全违背,这是严重回退」 | **推翻 BUG-1353 的三档实时重排**：顺序冻结在本次挂载内，只允许规则增删与新绿标前插；点击只写读集不改顺序 | 本文件 §9.11；`src/domains/tg/ruleOrder.ts`；`TgPanel.tsx`；`verify_bug1359_rule_order_stable.cjs`；git-bug BUG-1359 `67b22eb` |
 | `M30` | 2026-12-12 用户「收集规则 的最新绿标的优先展示好像回退了」+「D3 需要考虑是否会出现 点击->当前条目消失」 | **推翻 BUG-1286 快照排序**：绿标动态置顶；已读行留在绿标后第二档不消失；排序真源只一处（`TgPanel.tsx::shownRules` 实时派生）。顺序语义已被 M32 修正：点击不再降档 | 本文件 §9.11；`TgPanel.tsx`；`verify_green_badge_dynamic_top.cjs`；git-bug BUG-1353 `434cc87` |
 | `M28` | 2026-12-09 用户截图 +「媒体库详情编辑这样不行啊.图片也看不清,点击也无法确认起始/终点. 我的设想是绿条按照比率上面显示雪碧图,就和播放的进度条一样. 你觉得呢?」；随后裁定「就按 A 来，悬停放大当前帧」 | 采用方案 A：帧按 sec/D 铺到绿条、绿带半透明覆盖、手柄保留、格子网格移除、悬停放大、端点可见。**已实现**（属播放区间域，规格主落在 `feature-play-interval-toggle.md §9`） | `feature-play-interval-toggle.md` §9 / M18；`SkipSegmentEditor.tsx`；`verify_bug1318_sprite_on_track.cjs` / `verify_bug1318_live_geometry.cjs`；git-bug BUG-1318 `0a8cae0` |

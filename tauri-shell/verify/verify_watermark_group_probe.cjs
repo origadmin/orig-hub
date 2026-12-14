@@ -109,7 +109,10 @@ const d5 = (s = S) => {
     && /!skipWatermarkHit/.test(s.FILTER.slice(i, j))
     && /watermarkRuleHitOf\(u[,\)]/.test(s.FILTER.slice(i, j))
 }
-const d6 = (s = S) => /data-testid="tg-filter-watermark-skip"/.test(s.FILTER)
+// BUG-1360 / P3：状态与跳过数合成一个节点（`data-skipped` 挂在开关上），
+// 不再有独立 `tg-filter-watermark-skip` span；卡片行的跳过标记仍在。
+const d6 = (s = S) => /data-testid="tg-filter-skip-watermark"/.test(s.FILTER)
+  && /data-skipped=\{skipWatermarkHit \? skippedKeys\.length/.test(s.FILTER)
   && /tg\.filterWatermarkSkipped/.test(s.FILTER)
 const d7 = (s = S) => /chipFilteredUnits\.filter\(\(u\) => selected\.has\(u\.key\) && visibleKeys\.has\(u\.key\)\)/.test(s.FILTER)
 const d8 = (s = S) => ['tg.filterSkipWatermark', 'tg.filterWatermarkSkipped', 'tg.filterSkipWatermarkHint',
@@ -155,7 +158,7 @@ if (process.argv.includes('--teeth')) {
   mutant('FILTER', /state === 'black'/, "state === 'nope'", d3, 'D3 丢名单来源')
   mutant('FILTER', /for \(const k of prev\) if \(skipped\.has\(k\)\) next\.delete\(k\)/, 'for (const k of prev) void k', d4, 'D4 不做自动去选')
   mutant('FILTER', /&& \(!skipWatermarkHit \|\| !watermarkRuleHitOf\(u, probes\[u\.key\]\?\.result\?\.watermark\)\),/, '', d5, 'D5 全选仍含命中集')
-  mutant('FILTER', /data-testid="tg-filter-watermark-skip"/, 'data-testid="gone"', d6, 'D6 隐藏跳过标记')
+  mutant('FILTER', /data-skipped=\{skipWatermarkHit \? skippedKeys\.length/, 'data-skipped={undefined}', d6, 'D6 隐藏跳过计数')
   mutant('FILTER', /chipFilteredUnits\.filter\(\(u\) => selected\.has\(u\.key\) && visibleKeys\.has\(u\.key\)\)/, 'chipFilteredUnits', d7, 'D7 入库绕过勾选/可见')
   mutant('EN', /"tg.filterSkipWatermark"/, '"tg.filterSkipWatermarkOLD"', d8, 'D8 英文案缺失')
 }
