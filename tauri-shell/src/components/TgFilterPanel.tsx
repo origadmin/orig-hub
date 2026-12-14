@@ -46,6 +46,7 @@ import {
 } from '../api/media'
 import { TgHitDetail, TgHitRow } from './tg/TgHitUnit'
 import { manualWatermarkVerdict } from '../domains/tg/watermarkVerdict'
+import { ingestWatermarkVerdicts } from '../domains/tg/ingestWatermarkVerdict'
 import { episodeSlotKey, parseSeasonOf } from '../domains/tg/episodeSlot'
 import { contentTitleOf } from './tg/contentTitle'
 import { TG_CARD_SPEC, TgCardOpenInAppButton } from './tg/TgCardSpec'
@@ -1301,6 +1302,9 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
       choice.numbering?.mode === 'byTitle' ? 'fromStart' : choice.numbering?.mode ?? 'append'
     const season = choice.numbering?.season ?? 1
     const landingRowIds = (choice.landingRows ?? []).map((r) => r.messageId)
+    /* BUG-1370：探测识别出的脏水印按**源**透传——只挑 verdict=2，按 messageId 映射。
+       与勾选/闸门无关（W4 不拦截），也不替人标正常（D1）；映射真源是纯函数。 */
+    const watermarkVerdicts = ingestWatermarkVerdicts(orderedPicked, probes)
     for (const u of orderedPicked) {
       // 组 = 入库单位：整组缺字节成员一次入队（不是「匹配到的那一条」）。
       // ★ BUG-766（用户「倒置顺序视频」）：members 是后端返回序（message_id **降序**，
@@ -1333,6 +1337,13 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
           numberingMode: wireNumberingMode,
           numberingStart: choice.numbering?.startNo,
           seasonNo: season,
+          /* BUG-1370：只下发本单元涉及的源，按 messageId 映射（脏=2）；
+             未探测/正常/非法的源不在映射里，后端据此跳过写入。 */
+          watermarkVerdicts: ids.length > 0
+            ? Object.fromEntries(
+                ids.filter((id) => watermarkVerdicts[String(id)] === 2).map((id) => [String(id), 2 as const]),
+              )
+            : {},
           /* BUG-883：与单条 / 相册入库同一个弹窗选定的内容类型，逐单元下发。 */
           contentType: choice.contentType ?? 'main',
           /* ★ BUG-1051：显式落位真源 + 图片归属，按本组消息号切片后下发。 */

@@ -2196,6 +2196,13 @@ pub struct EnqueueCacheReq {
     /// BUG-1051：显式编号 ⇒ 禁止按 hash 合并删集。
     #[serde(rename = "explicitNumbering", default)]
     pub explicit_numbering: bool,
+    /// BUG-1370：探测识别出的脏水印，按**源**（messageId）下发到媒体库条目。
+    ///
+    /// 只含 verdict=2 的源，值恒为 2；键是 messageId 字符串。
+    /// 与 BUG-1352 D1（不替人标正常）/ BUG-1362 W4（不拦入库）正交：
+    /// 只做「把识别到的脏标到源上」，不改勾选、不弹确认、不写集级字段。
+    #[serde(rename = "watermarkVerdicts", default)]
+    pub watermark_verdicts: std::collections::HashMap<String, i64>,
 }
 
 /// POST /api/tg/cache/tasks — 入队缓存任务（幂等：同 key 已有活跃任务则直接复用）。
@@ -2532,7 +2539,7 @@ pub(crate) async fn enqueue_cache_task_core(
     // 登记失败 ⇒ 直接返回错误，绝不允许「半截成功」（P1b：失败不回滚事实，但登记
     // 本身失败必须让调用方知道，否则又是不可观测的丢失）。
     for msg_id in &req.message_ids {
-        if register_media_item_t0(
+        let registered = register_media_item_t0(
             &st,
             req.chat_id,
             *msg_id,
@@ -2541,16 +2548,43 @@ pub(crate) async fn enqueue_cache_task_core(
             None,
             req.title_hint.as_deref(),
         )
-        .await
-        .is_none()
-        {
-            return Err(ApiError::new(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                &format!(
-                    "T0 registration failed for tg:{}:{} — refuse to report ingest success without the item fact",
-                    req.chat_id, msg_id
-                ),
-            ));
+        .await;
+        let (item_id, _kind) = match registered {
+            Some(v) => v,
+            None => {
+                return Err(ApiError::new(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    &format!(
+                        "T0 registration failed for tg:{}:{} — refuse to report ingest success without the item fact",
+                        req.chat_id, msg_id
+                    ),
+                ));
+            }
+        };
+        // BUG-1370：探测识别出的脏水印按**源**写入 media_item.watermark_verdict。
+        // 只写脏值 2（严格相等：0/1/非法一律不写，不替人标正常=D1）；
+        // 键是 messageId 字符串，写入目标是刚登记的**该源条目**（不是剧集/集）。
+        // 复用 PATCH 同一个 update_media_item 内核（含三态校验），不造第二条写路径。
+        // 标示失败不阻断入库（与 W4「不被水印拦截」一致）：如实记日志，不谎报成功也不回滚。
+        if ingest_source_is_dirty(&req.watermark_verdicts, *msg_id) {
+            let patch = crate::media::ItemPatch {
+                watermark_verdict: Some(2),
+                ..Default::default()
+            };
+            match st.store.update_media_item(item_id, &patch).await {
+                Ok(true) => st.push_log(&format!(
+                    "BUG-1370: tg:{}:{} (item {}) marked watermark_verdict=2 from probe at T0",
+                    req.chat_id, msg_id, item_id
+                )),
+                Ok(false) => st.push_log(&format!(
+                    "BUG-1370 WARN: item {item_id} disappeared before watermark mark (tg:{}:{msg_id})",
+                    req.chat_id
+                )),
+                Err(e) => st.push_log(&format!(
+                    "BUG-1370 WARN: failed to mark watermark_verdict=2 on item {item_id} (tg:{}:{msg_id}): {e}",
+                    req.chat_id
+                )),
+            }
         }
     }
     // 耗时部分留后台：元数据（BUG-246）+ 组 caption 补强（BUG-281/571）+ 批级类型（BUG-883）。
@@ -8681,6 +8715,17 @@ pub fn probe_mark_verdict(admitted_texts: &[String], ocr_ok: bool) -> i64 {
     } else {
         crate::media::WATERMARK_VERDICT_DIRTY
     }
+}
+
+/// BUG-1370：入队载荷里某个**源**（messageId）是否要在入库那一刻写入脏水印标示。
+///
+/// 纯函数：只读映射，不碰 DB / 名单 / OCR。严格 `== Some(&2)` —— 0/1/null/非法/缺失
+/// 一律不写（BUG-1352 D1：不替人标正常；BUG-1362 W4：不拦入库）。判据可脱离 HTTP 真跑。
+pub fn ingest_source_is_dirty(
+    verdicts: &std::collections::HashMap<String, i64>,
+    msg_id: i64,
+) -> bool {
+    verdicts.get(&msg_id.to_string()) == Some(&crate::media::WATERMARK_VERDICT_DIRTY)
 }
 
 /// 把探测抽出的 JPEG 帧（dataUrl）拼成一张内存雪碧图，直接送 watermark-detect 插件 OCR。
@@ -21939,6 +21984,7 @@ mod tests {
                 landing_rows: Vec::new(),
                 photo_targets: None,
                 explicit_numbering: false,
+                watermark_verdicts: std::collections::HashMap::new(),
             },
         )
         .await
@@ -22002,6 +22048,7 @@ mod tests {
                     landing_rows: Vec::new(),
                     photo_targets: None,
                     explicit_numbering: false,
+                    watermark_verdicts: std::collections::HashMap::new(),
                 },
         )
         .await
@@ -22121,6 +22168,7 @@ mod tests {
                     landing_rows: Vec::new(),
                     photo_targets: None,
                     explicit_numbering: false,
+                    watermark_verdicts: std::collections::HashMap::new(),
                 },
         )
         .await
@@ -22223,6 +22271,7 @@ mod tests {
                     landing_rows: Vec::new(),
                     photo_targets: None,
                     explicit_numbering: false,
+                    watermark_verdicts: std::collections::HashMap::new(),
                 },
         )
         .await
@@ -22282,6 +22331,7 @@ mod tests {
                     landing_rows: Vec::new(),
                     photo_targets: None,
                     explicit_numbering: false,
+                    watermark_verdicts: std::collections::HashMap::new(),
                 },
         )
         .await
@@ -22331,6 +22381,7 @@ mod tests {
                     landing_rows: Vec::new(),
                     photo_targets: None,
                     explicit_numbering: false,
+                    watermark_verdicts: std::collections::HashMap::new(),
                 },
         )
         .await
@@ -22361,6 +22412,7 @@ mod tests {
                     landing_rows: Vec::new(),
                     photo_targets: None,
                     explicit_numbering: false,
+                    watermark_verdicts: std::collections::HashMap::new(),
                     },
             )
             .await
@@ -22601,6 +22653,7 @@ mod tests {
                 landing_rows: Vec::new(),
                 photo_targets: None,
                 explicit_numbering: false,
+                watermark_verdicts: std::collections::HashMap::new(),
             },
         )
         .await;
@@ -23238,6 +23291,7 @@ mod tests {
                     landing_rows: Vec::new(),
                     photo_targets: None,
                     explicit_numbering: false,
+                    watermark_verdicts: std::collections::HashMap::new(),
             },
         )
         .await
@@ -23308,6 +23362,7 @@ mod tests {
                     landing_rows: Vec::new(),
                     photo_targets: None,
                     explicit_numbering: false,
+                    watermark_verdicts: std::collections::HashMap::new(),
             },
         )
         .await
@@ -24249,6 +24304,7 @@ mod tests {
                     landing_rows: Vec::new(),
                     photo_targets: None,
                     explicit_numbering: false,
+                    watermark_verdicts: std::collections::HashMap::new(),
                 },
         )
         .await
@@ -24300,6 +24356,7 @@ mod tests {
                     landing_rows: Vec::new(),
                     photo_targets: None,
                     explicit_numbering: false,
+                    watermark_verdicts: std::collections::HashMap::new(),
                 },
         )
         .await
@@ -24462,6 +24519,7 @@ mod tests {
                 landing_rows: Vec::new(),
                 photo_targets: None,
                 explicit_numbering: false,
+                watermark_verdicts: std::collections::HashMap::new(),
             },
         )
         .await
@@ -24732,6 +24790,24 @@ mod ohc_route_tests {
 #[cfg(test)]
 mod watermark_candidate_tests {
     use super::*;
+
+    /// BUG-1370：按源判定只认脏值 2；0/1/非法/缺失一律不写（D1 不替人标正常）。
+    #[test]
+    fn ingest_source_is_dirty_only_accepts_exact_two_bug1370() {
+        use std::collections::HashMap;
+        let mut m = HashMap::new();
+        m.insert("11".to_string(), 2);
+        m.insert("12".to_string(), 1);
+        m.insert("13".to_string(), 0);
+        m.insert("14".to_string(), 3);
+        assert!(ingest_source_is_dirty(&m, 11));
+        assert!(!ingest_source_is_dirty(&m, 12));
+        assert!(!ingest_source_is_dirty(&m, 13));
+        assert!(!ingest_source_is_dirty(&m, 14));
+        assert!(!ingest_source_is_dirty(&m, 99)); // 未探测的源不写
+        let empty: HashMap<String, i64> = HashMap::new();
+        assert!(!ingest_source_is_dirty(&empty, 11));
+    }
 
     #[test]
     fn probe_mark_verdict_has_only_dirty_and_normal_bug_wm_mark() {

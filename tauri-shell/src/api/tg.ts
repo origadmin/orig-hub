@@ -760,6 +760,12 @@ export async function enqueueCacheTask(opts: {
   photoTargets?: PhotoTargets
   /** BUG-1051：是否按 landingRows 显式落位（缺省 false = 旧推断路径，兼容旧调用方）。 */
   explicitNumbering?: boolean
+  /**
+   * BUG-1370：探测识别出的脏水印，按**源**（messageId）透传到媒体库条目。
+   * 只有 verdict=2 的源出现在映射里；值恒为 2，键是 messageId 字符串。
+   * 不拦入库、不替人标正常（BUG-1362 W4 / BUG-1352 D1）。
+   */
+  watermarkVerdicts?: Record<string, 2>
 }): Promise<TgCacheTask & { alreadyIngested?: boolean }> {
   return request<TgCacheTask & { alreadyIngested?: boolean }>('/api/tg/cache/tasks', {
     method: 'POST',
@@ -779,6 +785,7 @@ export async function enqueueCacheTask(opts: {
       landingRows: opts.landingRows,
       photoTargets: opts.photoTargets,
       explicitNumbering: opts.explicitNumbering,
+      watermarkVerdicts: opts.watermarkVerdicts,
     }),
   })
 }

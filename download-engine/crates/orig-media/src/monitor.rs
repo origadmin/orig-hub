@@ -147,6 +147,8 @@ fn auto_enqueue_req(
         landing_rows: Vec::new(),
         photo_targets: None,
         explicit_numbering: false,
+        // BUG-1370：自动归档没有探测流程 ⇒ 无逐源脏水印状态可透传。
+        watermark_verdicts: std::collections::HashMap::new(),
     }
 }
 

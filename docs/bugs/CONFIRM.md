@@ -855,3 +855,29 @@ BUG-1367 W1=OK W2=OK
 ```text
 BUG-1368 X1=OK X2=OK
 ```
+
+## 四十八、2026-12-15 识别出的脏水印按源在入库时标示（BUG-1370，实现待验收）
+
+用户原话：「水印和入库水印对应，如果有黑名单水印，入库的时候直接标示出来，这个做了吗？测试验收过没有？」补裁：「自己评估，我只要正确的标示状态(不需要详细,需要认识视频态)。记住数据绑定的是源，不是笼统的集。」
+
+**先纠正我此前的错**：上一轮把 TG 插件域的两条裁定错套到媒体库域——BUG-1352 D1「配置三态由人标，不替人标正常」、BUG-1362 W4「入库不被水印拦截」。这两条管的是 A 域，不是 B 域「把识别到的脏标到源上」。本次按域边界重做。
+
+**已核实事实**：探测已能产出 `probes[key].result.watermark.verdict`（0/1/2），但 `submitIngest` 只发 `chatId/messageIds`，`enqueueCacheTask` 契约无 verdict 字段；后端 `EnqueueCacheReq` 也无该字段，T0 登记（`routes.rs:2541`）建的 `media_item` 恒为默认 0。verdict 当时只有入库后人工裁定（`PATCH .../watermark/candidates/:cid`）一个写入口。
+
+**处置**：
+- 新增纯函数 `domains/tg/ingestWatermarkVerdict.ts::ingestWatermarkVerdicts()`：按 `unit.key` 取探测 verdict，严格 `===2` 才算命中，按成员 messageId（源）映射；0/1/null/非法/未探测都不写；同集多源互不扩散。
+- `submitIngest` 收集后经 `enqueueCacheTask.watermarkVerdicts` 按批切片下发；后端 `EnqueueCacheReq::watermark_verdicts` 接收，T0 登记循环在**该源条目**建好后用同一个 `update_media_item` 内核写 `media_item.watermark_verdict=2`（写失败只记日志、不阻断入库）。
+- 规格 `feature-watermark-blacklist.md §12.3` BL14 落地记录。
+
+**明确不改**：BUG-1352 D1（0/1 不自动写，"正常/原厂"仍由人在媒体库裁定）、BUG-1362 W4（入库不弹确认、不按水印拦截）、黑名单配置三态与候选 `listState` 派生、媒体库三处渲染（写入即自动显示）、verdict 真源字段仍是 `media_item.watermark_verdict`。
+
+**验收证据**：`verify_bug1370_ingest_watermark_by_source.cjs` 旧实现 1 passed / 13 failed + exit 1 → 静态 14/14 + 牙齿 20/20 + `--live` 22/22（L0a/L0/L0b/L1–L5：入队成功、T0 已落库、脏源 verdict=2、同批未标源保持 0、清理后假 ref 无残留）。Rust 单测 `ingest_source_is_dirty_only_accepts_exact_two_bug1370` 1 passed；水印旧判据回归 5+6+7+8 全绿（BUG-1362 W4 未被推翻）。git-bug `BUG-1370`（`/_/issues/a68f4a9`，OPEN）。
+
+| 填写位 | 你核对的用户可见结果 | AI 侧判据（不用你填） | 请填 |
+|---|---|---|---|
+| Y1 | 探测识别为脏水印的视频，点入库后到媒体库看该条目，「内容源判定」直接显示「第三方脏水印」（不用再手动标） | `verify_bug1370` S5/S6 + B1 + L2 | `OK` 或 `NG: ...` |
+| Y2 | 探测为正常/未探测的视频入库后仍是未标注，不会被自动标成「优质/正常」；同一集里另一个脏源不受影响 | 同上 B2/B3/B4/B5 + L3 | `OK` 或 `NG: ...` |
+
+```text
+BUG-1370 Y1=OK Y2=OK
+```

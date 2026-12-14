@@ -279,11 +279,25 @@ daemon 回私有实现 / 缺 provider 静默 / 换注册表路径 / 放开非回
 - 媒体库三处必须正确渲染三态：`MediaCard.tsx`、`FileListView.tsx`、`SeriesDetail.tsx`
   统一走 `watermarkVerdictLabelKey`；`watermarkColorOf`（2→black / 1→white / 0→unconfirmed）保留复用。
 
+**BL14 落地（BUG-1370，2026-12-15）：探测识别的脏水印按源入库即标示。**
+
+用户原话：「水印和入库水印对应，如果有黑名单水印，入库的时候直接标示出来」「我只要正确的标示状态(不需要详细,需要认识视频态)」「数据绑定的是源，不是笼统的集」。此前把 A 域（TG 插件）两条裁定错套到 B 域（媒体库）：BUG-1352 D1 管「不替人标正常」、BUG-1362 W4 管「不拦入库」，都不管「把识别到的脏标到源上」。本次补齐这条按源链路，与前两条正交：
+
+- 探测结果 `probes[key].result.watermark.verdict` 在 `submitIngest` 经纯函数
+  `domains/tg/ingestWatermarkVerdict.ts::ingestWatermarkVerdicts()` 按**源**（messageId）
+  收敛成只含 verdict=2 的映射，随 `enqueueCacheTask.watermarkVerdicts` 下发。
+- 后端 `EnqueueCacheReq::watermark_verdicts` 接收；T0 登记循环（`routes.rs`）在那个**源条目**建好后、
+  入队响应返回前，用同一个 `update_media_item` 内核写 `media_item.watermark_verdict=2`。
+- **只写脏**：verdict=0/1/null/非法一律不写——「正常/原厂」的裁定权仍在人（BL12/D1 保留）。
+- **不拦入库**：标示失败只记日志、不阻断入队（W4 保留）；不弹确认、不改勾选。
+- **绑定源不绑集**：键是 messageId、写入目标是单条 `media_item`；同集多源各自判定，不聚合到剧集/集级字段。
+
 ### 12.4 判据
 
 - `verify_bug1362_unregistered_watermark_hidden.cjs`：W1–W5 + 4 组牙齿 = 9/9；`--live` 7/7。
 - `verify_watermark_color_ingest_confirm.cjs` 重写为 W1–W6 + 8 组牙齿 = 14/14。
 - `verify_watermark_verdict_mark.cjs` V5、`verify_watermark_manual_verdict_source.cjs` MV4 同步改口径。
+- `verify_bug1370_ingest_watermark_by_source.cjs`（BL14）：S1–S8 结构 + B1–B6 真跑纯函数（按源/只脏/同集互斥/缺失/非法/幂等）+ 6 组牙齿；`--live` 按源回读 22/22（脏源=2、同批未标源=0、清理无残留）。旧实现 1/13 exit 1。
 
 ## 13. verdict 只由人工标示驱动（BL12，BUG-1352，2026-12-12）
 
