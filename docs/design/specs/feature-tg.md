@@ -444,10 +444,10 @@ flowchart LR
 用户 2026-12-14 报「4组改为3组+收藏, 全部/未分组逻辑冲突未修复. 这个提过好几次了」，并在本轮补裁：**删「未分组」行；收藏不是分组、不显示计数，是 TG 收藏（Saved Messages）的单条快捷入口。**
 
 - **逻辑冲突**：真栈 `全部订阅 538 / 未分组 488 / MyTop 30 / 全网分组中心A 20`，`488 = 538 − 30 − 20` —— 未分组是全部订阅的子集，两者不是同级分组。按 `context-actions.md` A2 删掉一行，不补说明；按 `page-structure-standard.md` P10 连 `group:__ungrouped__` 通路与 `tg.ungrouped` i18n 一并删除，不留兼容别名。
-- **唯一派生真源**：`src/domains/tg/subscriptionGroups.ts::deriveSubscriptionSections()` 从同一份频道目录产出「全部订阅 → 真实 folder（首次出现序）→ 收藏快捷入口」；`TgPanel.tsx` 不再本地派生 `folderGroups` / `ungroupedCount`。
-- **收藏快捷入口**：独立 `data-testid="tg-saved-shortcut"`；chatId 只取 `GET /api/tg/session.user_id`，拿不到就不渲染（不写死账号 id、不显示 `0`/`—` 占位）；点击直接 `onTgModeChange('channel:<savedChatId>')`，不新增第六种 `tgMode`，不进 group 模式。
+- **唯一派生真源**：`src/domains/tg/subscriptionGroups.ts::deriveSubscriptionSections()` 从同一份频道目录产出「全部订阅 → 真实 folder（首次出现序）」；M36 后收藏由 `deriveSavedShortcut()` 单独派生，不进 `groupSections`。`TgPanel.tsx` 不再本地派生 `folderGroups` / `ungroupedCount`。
+- **收藏快捷入口**：独立 `data-testid="tg-saved-shortcut"`；**布局按 M36 拍板**：它是左栏第二区节头下方的常驻独立行，在 folder 滚动列表之外，**不是 `groupSections` 的一行**；订阅分组列表只保留「全部订阅 + 真实 folder」。chatId 只取 `GET /api/tg/session.user_id`，拿不到就不渲染（不写死账号 id、不显示 `0`/`—` 占位）；点击直接 `onTgModeChange('channel:<savedChatId>')`，不新增第六种 `tgMode`，不进 group 模式。左栏恒 2 节不变。
 - **不改**：默认落点仍是「全部订阅」（BUG-1190）；真实 folder 的 pin 顺序与计数口径不变（BUG-196）。
-- 判据 `verify_bug1364_subscription_groups.cjs`：S1–S6 结构 + D1–D5 真跑纯函数 + 5 组牙齿 = 16/16；`--live` 14 PASS / 0 FAIL（三条分组行、收藏无计数、点击进 `tg-channel-header` 且不激活分组行）。
+- 判据 `verify_bug1364_subscription_groups.cjs`：S1–S7 结构 + D1–D5 真跑纯函数 + 7 组牙齿 = 19/19；`--live` 15 PASS / 0 FAIL（三条分组行、收藏在 `#tg-channel-list` 外且无计数、无 `data-group-key`、点击进 `tg-channel-header` 且不激活分组行）。
 
 ## 讨论节点台账
 
@@ -481,3 +481,4 @@ flowchart LR
 | `M30` | 2026-12-12 用户「收集规则 的最新绿标的优先展示好像回退了」+「D3 需要考虑是否会出现 点击->当前条目消失」 | **推翻 BUG-1286 快照排序**：绿标动态置顶；已读行留在绿标后第二档不消失；排序真源只一处（`TgPanel.tsx::shownRules` 实时派生）。顺序语义已被 M32 修正：点击不再降档 | 本文件 §9.11；`TgPanel.tsx`；`verify_green_badge_dynamic_top.cjs`；git-bug BUG-1353 `434cc87` |
 | `M28` | 2026-12-09 用户截图 +「媒体库详情编辑这样不行啊.图片也看不清,点击也无法确认起始/终点. 我的设想是绿条按照比率上面显示雪碧图,就和播放的进度条一样. 你觉得呢?」；随后裁定「就按 A 来，悬停放大当前帧」 | 采用方案 A：帧按 sec/D 铺到绿条、绿带半透明覆盖、手柄保留、格子网格移除、悬停放大、端点可见。**已实现**（属播放区间域，规格主落在 `feature-play-interval-toggle.md §9`） | `feature-play-interval-toggle.md` §9 / M18；`SkipSegmentEditor.tsx`；`verify_bug1318_sprite_on_track.cjs` / `verify_bug1318_live_geometry.cjs`；git-bug BUG-1318 `0a8cae0` |
 | `M35` | 2026-12-14 用户「4组改为3组+收藏, 全部/未分组逻辑冲突未修复. 这个提过好几次了」+ 当场裁定「删未分组，加收藏；收藏作为单条快捷入口」 | 订阅分组区恒为「全部订阅 + 真实 folder + 收藏快捷入口」；删除未分组整条专用通路（`group:__ungrouped__` / i18n）；收藏不显示计数、chatId 取 `/api/tg/session.user_id`，点击进 `channel:<id>` | 本文件 §9.14；`src/domains/tg/subscriptionGroups.ts`；`TgPanel.tsx`；`verify_bug1364_subscription_groups.cjs`；git-bug BUG-1364 `c5fb8ea` |
+| `M36` | 2026-12-16 用户「TG插件的收藏怎么不见了? 他不同于订阅分组,怎么分配功能布局,请重新评估下。」+ 拍板 A | 收藏快捷入口从订阅分组列表末行提升为左栏第二区节头下方的常驻独立行，folder 滚动列表只含「全部订阅 + 真实 folder」；用户确认 A 不破左栏 2 节、不改 `tgMode` / session 真源 | 决策档 `tg-saved-shortcut-layout-reassessment-2026-12-16.md` §7；本文件 §9.14；`subscriptionGroups.ts`；`TgPanel.tsx`；`verify_bug1364_subscription_groups.cjs`；git-bug BUG-1364 `c5fb8ea` |

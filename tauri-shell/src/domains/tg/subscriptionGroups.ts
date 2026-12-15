@@ -9,6 +9,10 @@
  * 「收藏」不是分组，是 TG Saved Messages 的**单条快捷入口**：不显示计数，
  * 点击直接进 `channel:<savedChatId>`；chatId 只取 `/api/tg/session.user_id`，
  * 拿不到就不渲染（数据未就绪不占位，BUG-318 纪律）。
+ *
+ * M36（2026-12-16 用户拍板 A）：收藏不得混进 `groupSections`；它由
+ * `deriveSavedShortcut()` 单独派生，渲染在左栏第二区节头下方的常驻独立行，
+ * folder 滚动列表只保留「全部订阅 + 真实 folder」。左栏恒 2 节不变。
  */
 
 /** 「全部订阅」内部键（不进 nav 契约）。 */
@@ -29,13 +33,12 @@ export interface SubscriptionSection {
 }
 
 /**
- * 从同一份频道目录派生分组区行序：全部订阅 → 真实 folder（按频道中首次出现顺序）
- * → 收藏快捷入口（savedChatId 有效时）。不改入参。
+ * 从同一份频道目录派生**订阅分组列表**：全部订阅 → 真实 folder（按频道中首次出现顺序）。
+ * M36：收藏快捷入口不在这里，避免它与 folder 成为同级行。不改入参。
  */
 export function deriveSubscriptionSections<T extends SubscriptionChannelLike>(
   channels: readonly T[],
-  labels: { all: string; saved: string },
-  savedChatId: number | null | undefined,
+  labels: { all: string },
 ): SubscriptionSection[] {
   const folders = new Map<string, number>()
   for (const ch of channels) {
@@ -48,8 +51,17 @@ export function deriveSubscriptionSections<T extends SubscriptionChannelLike>(
   for (const [title, count] of folders) {
     out.push({ key: `f:${title}`, title, count, kind: 'folder' })
   }
-  if (typeof savedChatId === 'number' && savedChatId > 0) {
-    out.push({ key: SAVED_KEY, title: labels.saved, kind: 'saved' })
-  }
   return out
+}
+
+/**
+ * M36：收藏快捷入口单独派生。有效 `savedChatId` 才返回；无计数、不进分组列表。
+ * 渲染位置由 TgPanel 固定在左栏第二区节头下方、folder 滚动列表之外。
+ */
+export function deriveSavedShortcut(
+  savedChatId: number | null | undefined,
+  label: string,
+): SubscriptionSection | null {
+  if (typeof savedChatId !== 'number' || savedChatId <= 0) return null
+  return { key: SAVED_KEY, title: label, kind: 'saved' }
 }

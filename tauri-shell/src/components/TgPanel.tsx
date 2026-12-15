@@ -33,7 +33,7 @@ import { NativeSelect } from './ui/select'
 import { useTranslation } from '../i18n'
 import { deriveRuleOrder, type RuleOrderState } from '../domains/tg/ruleOrder'
 import { selectIngestActions } from '../domains/tg/ingestActionSelection'
-import { ALL_KEY, SAVED_KEY, deriveSubscriptionSections } from '../domains/tg/subscriptionGroups'
+import { ALL_KEY, deriveSavedShortcut, deriveSubscriptionSections } from '../domains/tg/subscriptionGroups'
 import { cn } from '../lib/utils'
 import { useEvent } from '../hooks/useEvent'
 import { trace } from '../lib/appTrace'
@@ -917,7 +917,7 @@ export function TgPanel(
     () => (tgFilterId === null ? null : filters.find((f) => f.id === tgFilterId) ?? null),
     [filters, tgFilterId],
   )
-  /** 分组 key ↔ tgMode：ALL_KEY/SAVED_KEY 是面板内部键，不进 nav 契约 */
+  /** 分组 key ↔ tgMode：ALL_KEY 是面板内部键，收藏不是 group key，不进 nav 契约 */
   const groupMode = useMemo<string | null>(() => {
     if (tgMode === 'channels') return ALL_KEY
     // BUG-1364：未分组的专用 group 通路已整条删除，不留兼容别名。
@@ -1312,15 +1312,15 @@ export function TgPanel(
     [monitoredList],
   )
 
-  // ---- 第一栏下段：订阅分组（三组 + 收藏快捷入口，唯一派生真源在 subscriptionGroups.ts） ----
+  // ---- 第一栏下段：订阅分组（全部订阅 + 真实 folder；收藏由独立真源派生） ----
   const groupSections = useMemo(
-    () =>
-      deriveSubscriptionSections(
-        channels,
-        { all: t('tg.navAll'), saved: t('tg.savedMessages') },
-        savedChatId,
-      ),
-    [t, channels, savedChatId],
+    () => deriveSubscriptionSections(channels, { all: t('tg.navAll') }),
+    [t, channels],
+  )
+  // M36：收藏是节头下方的常驻独立行，不是 folder 列表的一行（左栏仍恒 2 节）。
+  const savedSection = useMemo(
+    () => deriveSavedShortcut(savedChatId, t('tg.savedMessages')),
+    [savedChatId, t],
   )
 
   const groupChannels = useMemo<MiddleChannel[]>(() => {
@@ -4165,49 +4165,54 @@ export function TgPanel(
               </Button>
             </div>
             {channelOpen && (
-              <div id="tg-channel-list" className="max-h-64 overflow-y-auto p-1.5">
-                {groupSections.map((sec) => {
-                  const isSaved = sec.key === SAVED_KEY
-                  const active = isSaved ? selectedId === savedChatId : groupMode === sec.key
-                  const cls = cn(
-                    'flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[12.5px] transition-colors',
-                    active
-                      ? 'bg-accent/10 font-medium text-fg-strong'
-                      : 'text-fg-mid hover:bg-surface-2/70',
-                  )
-                  // BUG-1364：收藏是单条快捷入口，不是分组。两条分支各自保留字面量 testid，
-                  // 入口登记脚本与判据都能按 id 定位；点击各自只有一个写面。
-                  if (isSaved) {
+              <>
+                {/* M36：收藏不是分组行。它常驻在节头下方、folder 滚动列表之外；
+                    即使以后分组多到需要滚动，收藏也不会被滚没。 */}
+                {savedSection ? (
+                  <div className="border-b border-border-subtle/60 px-1.5 pb-1">
+                    <button
+                      key={savedSection.key}
+                      data-testid="tg-saved-shortcut"
+                      onClick={() => {
+                        if (savedChatId) onTgModeChange(`channel:${savedChatId}`)
+                      }}
+                      className={cn(
+                        'flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[12.5px] transition-colors',
+                        selectedId === savedChatId
+                          ? 'bg-accent/10 font-medium text-fg-strong'
+                          : 'text-fg-mid hover:bg-surface-2/70',
+                      )}
+                    >
+                      <span className="min-w-0 flex-1 truncate">{savedSection.title}</span>
+                    </button>
+                  </div>
+                ) : null}
+                <div id="tg-channel-list" className="max-h-64 overflow-y-auto p-1.5">
+                  {groupSections.map((sec) => {
+                    const active = groupMode === sec.key
+                    const cls = cn(
+                      'flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[12.5px] transition-colors',
+                      active
+                        ? 'bg-accent/10 font-medium text-fg-strong'
+                        : 'text-fg-mid hover:bg-surface-2/70',
+                    )
                     return (
                       <button
                         key={sec.key}
-                        data-testid="tg-saved-shortcut"
+                        data-testid="tg-group-row"
                         data-group-key={sec.key}
-                        onClick={() => {
-                          if (savedChatId) onTgModeChange(`channel:${savedChatId}`)
-                        }}
+                        onClick={() => onTgModeChange(tgModeOfGroupKey(sec.key))}
                         className={cls}
                       >
                         <span className="min-w-0 flex-1 truncate">{sec.title}</span>
+                        {sec.count !== undefined ? (
+                          <span className="shrink-0 text-[12px] text-muted">{sec.count}</span>
+                        ) : null}
                       </button>
                     )
-                  }
-                  return (
-                    <button
-                      key={sec.key}
-                      data-testid="tg-group-row"
-                      data-group-key={sec.key}
-                      onClick={() => onTgModeChange(tgModeOfGroupKey(sec.key))}
-                      className={cls}
-                    >
-                      <span className="min-w-0 flex-1 truncate">{sec.title}</span>
-                      {sec.count !== undefined ? (
-                        <span className="shrink-0 text-[12px] text-muted">{sec.count}</span>
-                      ) : null}
-                    </button>
-                  )
-                })}
-              </div>
+                  })}
+                </div>
+              </>
             )}
           </section>
           {/* BUG-708：这里**故意没有**第三节。

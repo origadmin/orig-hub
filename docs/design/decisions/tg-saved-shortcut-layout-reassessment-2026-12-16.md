@@ -1,7 +1,14 @@
 ---
-status: draft
+status: decided
+topic: tg
 module: shell
-ref: git-bug BUG-1364 (c5fb8ea)
+date: 2026-12-16
+decided-by: 用户（2026-12-16 确认按 A：左栏独立常驻层落地）
+decided-at: 2026-12-16
+landed-in: BUG-1364 / M36：收藏由订阅分组末行改为左栏第二区节头下方独立常驻行；A 方案已实施
+scope: TG Saved Messages 收藏快捷入口在左栏第二区的视觉分层；不改 tgMode、session 真源与左栏 2 节约束
+enforced-by: 收藏不进 groupSections、不在 #tg-channel-list 内、无计数与 data-group-key；点击进 channel:<user_id> 且不激活分组行
+ref: docs/design/specs/feature-tg.md §9.14；docs/standards/ui-entries.md；git-bug BUG-1364 (c5fb8ea)
 created: 2026-12-16
 ---
 
@@ -77,4 +84,13 @@ created: 2026-12-16
 
 | 代号 | 原话 / 时机 | 结论 | 落点 |
 |---|---|---|---|
-| `M36` | 2026-12-16 00:04 用户「TG插件的收藏怎么不见了? 他不同于订阅分组,怎么分配功能布局,请重新评估下。」 | 收藏功能未删，但当前被渲染为订阅分组末行，用户判 NG；布局位置待 A/B/C/D 拍板 | 本文 D1；git-bug BUG-1364 `c5fb8ea` 复报评论；不改代码 |
+| `M36` | 2026-12-16 00:04 用户「TG插件的收藏怎么不见了? 他不同于订阅分组,怎么分配功能布局,请重新评估下。」 | 收藏功能未删，但当前被渲染为订阅分组末行，用户判 NG；用户拍板 A：左栏第二区独立常驻层 | 本文 D1 §7；git-bug BUG-1364 `c5fb8ea` 复报评论；实现落点 `TgPanel.tsx` / `subscriptionGroups.ts` |
+
+## 7. 裁定结果（2026-12-16）
+
+用户确认按 **A：左栏第二区独立常驻层** 落地。裁定后口径：
+
+- 收藏仍属左栏第二区，但**不是** `groupSections` 的一行；它在该区节头下方、folder 滚动列表之外的独立常驻行。
+- 订阅分组列表只保留「全部订阅 + 真实 folder」；收藏无计数、无 `0` / `—` 占位、点击仍进 `channel:<savedChatId>`。
+- 左栏恒 2 节、`tgMode` 五值、`/api/tg/session.user_id` 真源均不变。
+- 入口登记与规格同步到新位置；`verify_bug1364_subscription_groups.cjs` 改为断言「收藏不在 folder 行集合内」。
