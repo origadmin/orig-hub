@@ -1005,3 +1005,28 @@ BUG-1376 Z1=OK Z2=OK Z3=OK
 ```text
 BUG-1377 Z1=OK Z2=OK Z3=OK
 ```
+
+## 五十四、2026-12-16 筛选入库目标被上次剧集记忆覆盖（BUG-1378，实现待验收）
+
+用户原话：「数据无法正确入库. 15集->入库->其他. 这什么逻辑?」，澄清：「回复错误. 可能是没进正确的剧集,但是这不应该,因为是从筛选->入库的? 反正检查一下,找不到问题就延期.」
+
+**已核实事实**：真栈 `/api/tg/monitor/filters` 有多条 `hits=15` 规则，确认「15集」来自筛选命中数；`series 967` 有 15 集且全 `main`，今日仅新增 1 条，故不把具体错归目标认定为它。代码链坐实缺陷：筛选入库弹窗仍传 `memoryTitle`，预选优先级 `mem ?? same` 让 localStorage 的上次剧集压过筛选名同名剧；提交 `seriesId: chosen.id` 后后端按 id 钉住 `cache_task.series_key`，筛选名同名剧失去优先权。
+
+**处置**（规格 `feature-ingest.md §2.4` + `ING-7`）：
+- 新增 `domains/tg/ingestTarget.ts::pickIngestTarget()`，目标预选收敛为「默认标题/筛选名精确同名 > 上次记忆 > 不选」；`trim` 后比较，不改入参。
+- `TgPanel.tsx` 挂载预选改调纯函数，删除 `mem ?? same`；BUG-595 记忆写入与非筛选路径无同名时的回落保留。
+- 后端 `seriesId → cache_task.series_key` 与 `contentType` 语义不动。
+
+**明确不改**：不改后端归档键、不改 worker 落位、不改内容类型、不清理用户历史记忆；只改预选优先级。
+
+**验收证据**：`verify_bug1378_filter_ingest_target.cjs --teeth` 12/12（常态 S1–S5 + D1–D4 共 9/9，3 组牙齿装回记忆优先/旧优先级/去精确匹配必红）；`npm --prefix tauri-shell run build` PASS；`check-docs.py` fail=0；`check-decisions.py` warn 0；`git diff --check` clean；提交 `24bebdfc`。git-bug `BUG-1378`（`/_/issues/b37da38`，OPEN / `stage:完成`）。桌面端 bin 本轮暂未替换，等待用户授权。
+
+| 填写位 | 你核对的用户可见结果 | AI 侧判据（不用你填） | 请填 |
+|---|---|---|---|
+| W1 | 同 chat+组有上次入库记忆时，从筛选命中点「缓存入库」，弹窗预选的是筛选名同名剧 | `verify_bug1378` S2 + D1 + 牙齿 T1/T2 | `OK` 或 `NG: ...` |
+| W2 | 筛选名在剧集目录无同名剧时，仍预选上次剧集，记忆便利不丢 | 同上 D2 | `OK` 或 `NG: ...` |
+| W3 | 提交后只归入预选剧，不另建同名剧；内容类型与原来一致 | S4 + 后端 `seriesId` 钉住判据不变 | `OK` 或 `NG: ...` |
+
+```text
+BUG-1378 W1=OK W2=OK W3=OK
+```
