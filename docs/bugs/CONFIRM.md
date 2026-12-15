@@ -783,28 +783,34 @@ BUG-1362 T1=OK T2=OK
 BUG-1363 U1=OK U2=OK
 ```
 
-## 四十五、2026-12-14 订阅分组四行与全部/未分组逻辑冲突（BUG-1364，实现待验收）
+## 四十五、2026-12-14 订阅分组四行与全部/未分组逻辑冲突 + 2026-12-16 收藏独立布局 NG 复报（BUG-1364 / M36，A 方案待验收）
 
-用户原话：「4组改为3组+收藏, 全部/未分组逻辑冲突未修复. 这个提过好几次了.」补裁：**删「未分组」行；收藏不是分组、不显示计数，就是 TG 的收藏作为单条快捷入口。**
+首报原话：「4组改为3组+收藏, 全部/未分组逻辑冲突未修复. 这个提过好几次了.」补裁：**删「未分组」行；收藏不是分组、不显示计数，就是 TG 的收藏作为单条快捷入口。**
+
+M36 NG 原话：「TG插件的收藏怎么不见了? 他不同于订阅分组,怎么分配功能布局,请重新评估下.」决策档给出 A/B/C/D 后，用户拍板：「按 A 实施（推荐）」——收藏改为左栏第二区节头下方的独立常驻行。
 
 **已核实事实**：真栈四行 `全部订阅 538 / 未分组 488 / MyTop 30 / ‼️全网分组中心A‼️ 20`，`488 = 538 − 30 − 20` —— 未分组是全部订阅的子集，与真实 folder 并列本身就是逻辑冲突。`groupSections` 把两个派生伪分组和 folder 同级输出；`groupChannels` 还有 `group:__ungrouped__` 专用分支。后端 `/api/tg/folders` 只有两个真实分组。
 
+M36 复核：收藏 DOM 一直存在，但被渲染为订阅分组列表第四行，与 folder 共用 `groupSections.map()` 与行样式；用户按独立功能寻找时读作「不见了」。这是视觉分层问题，不是数据缺失。
+
 **处置**：
-- 新增 `src/domains/tg/subscriptionGroups.ts::deriveSubscriptionSections()` 作唯一派生真源：全部订阅 → 真实 folder → 收藏快捷入口；删除 `UNGROUNDED` 常量、`ungroupedCount`、`folderGroups`、`group:__ungrouped__` 映射与 `tg.ungrouped` 两语种键（P10 连专用通路一起删）。
-- 收藏行独立 `tg-saved-shortcut`，chatId 只取 `getTgSession()` 的 `user_id`；拿不到就不渲染，不硬编码、不显示占位计数；点击直接进 `channel:<user_id>` 内容流，不新增 tgMode。
-- `ui-entries.md` 登记新入口；`feature-tg.md` §9.14 + 台账 M35。
+- 首轮：新增 `src/domains/tg/subscriptionGroups.ts::deriveSubscriptionSections()` 作唯一派生真源；删除 `UNGROUNDED` 常量、`ungroupedCount`、`folderGroups`、`group:__ungrouped__` 映射与 `tg.ungrouped` 两语种键（P10 连专用通路一起删）。
+- M36：`deriveSubscriptionSections()` 收窄为「全部订阅 + 真实 folder」；新增 `deriveSavedShortcut()` 单独派生收藏行。`TgPanel.tsx` 把 `tg-saved-shortcut` 移到左栏第二区节头下方、`#tg-channel-list` 之外；收藏无 `data-group-key`、无计数，不再由 `groupSections.map()` 渲染；folder 列表计数保持不变。
+- 收藏行 chatId 只取 `getTgSession()` 的 `user_id`；拿不到就不渲染，不硬编码、不显示占位计数；点击直接进 `channel:<user_id>` 内容流，不新增 tgMode。
+- 文档：`ui-entries.md` 登记新位置；`feature-tg.md` §9.14 + 台账 M35/M36；决策档 `tg-saved-shortcut-layout-reassessment-2026-12-16.md` 标记 `decided` + §7 裁定结果。
 
-**明确不改**：默认落点「全部订阅」（BUG-1190）、真实 folder 的 pin 顺序与计数口径（BUG-196）、订阅节头不输出二手计数（BUG-340）。
+**明确不改**：默认落点「全部订阅」（BUG-1190）、真实 folder 的 pin 顺序与计数口径（BUG-196）、订阅节头不输出二手计数（BUG-340）、左栏恒 2 节、`tgMode` 五值、点击收藏进 `channel:<user_id>`。
 
-**验收证据**：`verify_bug1364_subscription_groups.cjs` 旧实现 1 passed / 14 failed + exit 1 → 16/16（S1–S6 + D1–D5 + 5 组牙齿）；`--live` 14 PASS / 0 FAIL；`tsc --noEmit` 干净；git-bug `BUG-1364`（`/_/issues/c5fb8ea`，OPEN）。
+**验收证据**：首轮 `verify_bug1364_subscription_groups.cjs` 旧实现 1 passed / 14 failed + exit 1 → 16/16；`--live` 14 PASS / 0 FAIL。M36 重写判据后 `--teeth` **19 passed / 0 failed**（含 7 组反向牙齿，收藏塞回 `groupSections` / folder 列表必红），`--live` **RESULT pass=15 fail=0**（真栈确认三条分组行、收藏在 `#tg-channel-list` 外且无计数与 `data-group-key`、点击进内容且不激活分组行）。`npm --prefix tauri-shell run build` PASS；`python scripts/check-docs.py` OK（fail=0）；`python scripts/check-decisions.py` OK（warn 0）；提交 `81a603ed`；git-bug `BUG-1364` 保持 OPEN / `stage:完成`（`/_/issues/c5fb8ea`）。桌面端 `bin/orig-hub.exe` 本轮未替换，等待用户授权。
 
 | 填写位 | 你核对的用户可见结果 | AI 侧判据（不用你填） | 请填 |
 |---|---|---|---|
-| V1 | 订阅分组区只有「全部订阅 / MyTop / ‼️全网分组中心A‼️」三行，不再出现「未分组」 | `verify_bug1364_subscription_groups.cjs` S1/D1 + L1 | `OK` 或 `NG: ...` |
-| V2 | 末行「收藏」没有计数，点进去直接是 TG 收藏（Saved Messages）内容；未登录/拿不到账号时不显示这一行 | 同上 S3–S5 + L2/L3 | `OK` 或 `NG: ...` |
+| V1 | 订阅分组滚动列表只有「全部订阅 / MyTop / ‼️全网分组中心A‼️」三行，不再出现「未分组」 | `verify_bug1364_subscription_groups.cjs` S1/D1 + L1 | `OK` 或 `NG: ...` |
+| V2 | 「收藏」显示在左栏第二区节头下方的独立常驻行，不在订阅分组滚动列表内；没有计数，点进去直接是 TG 收藏（Saved Messages）内容；未登录/拿不到账号时不显示这一行 | 同上 S3–S5/S7 + D2 + L2/L3 | `OK` 或 `NG: ...` |
+| V3 | 点收藏不激活任何订阅分组行，左栏仍只有「收集规则 / 订阅分组→频道」两节 | 同上 S6/S7 + L3 | `OK` 或 `NG: ...` |
 
 ```text
-BUG-1364 V1=OK V2=OK
+BUG-1364 V1=OK V2=OK V3=OK
 ```
 
 ## 四十六、2026-12-14 选择浮条位置与功能设计错误（BUG-1367，实现待验收）
