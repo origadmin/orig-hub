@@ -49,6 +49,7 @@ import { TranscodePanel } from '../domains/plugins/TranscodePanel'
 import { useDaemonWatchdogEvents } from '../api/useDaemonWatchdog'
 import { cn } from '../lib/utils'
 import { invalidateCache } from '../lib/fetchCache'
+import { ensurePlaybackCompatReport } from '../lib/playbackCompat'
 import { notifyMediaChanged } from '../api/daemon'
 import { refreshWithFeedback } from '../lib/refreshFeedback'
 
@@ -116,6 +117,17 @@ export function MainLayout() {
       alive = false
     }
   }, [])
+  /**
+   * BUG-1372：本机播放兼容性**首次自动检测一次并持久化**。
+   *
+   * 已有报告时 `ensurePlaybackCompatReport()` 直接返回（零探测、零网络）；
+   * 无报告时后台并发探测 5 个内置小样本并写入 localStorage，后续启动/设置页/
+   * 媒体库都复用同一份结论，不再弹提醒催用户去设置页手动检测。
+   */
+  useEffect(() => {
+    void ensurePlaybackCompatReport()
+  }, [])
+
   const { t } = useTranslation()
   /** 连接状态点唯一渲染点（BUG-169 终裁=右下角）：真源 `store/connState.ts`。 */
   const connState = useConnState()

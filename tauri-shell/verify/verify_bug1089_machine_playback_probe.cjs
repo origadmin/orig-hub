@@ -23,6 +23,8 @@ const REL = {
   settings: 'tauri-shell/src/components/SettingsPanel.tsx',
   library: 'tauri-shell/src/components/MediaLibraryPanel.tsx',
   state: 'tauri-shell/src/components/media/episodePlayState.tsx',
+  main: 'tauri-shell/src/shell/MainLayout.tsx',
+  center: 'tauri-shell/src/shell/NotificationCenter.tsx',
   zh: 'tauri-shell/src/i18n/locales/zh-CN.json',
   en: 'tauri-shell/src/i18n/locales/en-US.json',
   ui: 'docs/standards/ui-entries.md',
@@ -196,6 +198,30 @@ const CHECKS = [
         && !/timeoutMs = 2000/.test(s)
     },
   },
+  {
+    id: 'C11',
+    name: '首次自动检测一次并持久化：ensure 共享单飞、MainLayout 挂载触发、媒体库等待同一次',
+    test: (f) => {
+      const lib = code(REL.lib, f)
+      const main = code(REL.main, f)
+      const panel = code(REL.library, f)
+      return /export function ensurePlaybackCompatReport\(\)/.test(lib)
+        && /compatProbeInFlight/.test(lib)
+        && /writePlaybackCompatReport\(report\)/.test(lib)
+        && /import \{ ensurePlaybackCompatReport \} from '\.\.\/lib\/playbackCompat'/.test(main)
+        && /void ensurePlaybackCompatReport\(\)/.test(main)
+        && /await ensurePlaybackCompatReport\(\)/.test(panel)
+    },
+  },
+  {
+    id: 'C12',
+    name: '通知中心重挂载不重弹既有通知：seenIds 以 store 现有通知初始化',
+    test: (f) => {
+      const center = code(REL.center, f)
+      return /seenIds\.current = new Set\(notifications\.map\(\(n\) => n\.id\)\)/.test(center)
+        && /const seen = seenIds\.current \?\? \(seenIds\.current = new Set\(\)\)/.test(center)
+    },
+  },
 ]
 
 function runChecks(files) {
@@ -285,6 +311,20 @@ const MUTATIONS = [
     from: '"library.playbackCompatReminder.message": "尚未检测本机播放兼容性；可到 设置 → 通用 检测。",',
     to: '"library.playbackCompatReminder.message-removed": "尚未检测本机播放兼容性；可到 设置 → 通用 检测。",',
     mustRed: ['C6'],
+  },
+  {
+    name: 'M12 删除首次自动检测调用',
+    rel: REL.main,
+    from: 'void ensurePlaybackCompatReport()',
+    to: 'void Promise.resolve()',
+    mustRed: ['C11'],
+  },
+  {
+    name: 'M13 通知中心重挂载重新弹旧通知',
+    rel: REL.center,
+    from: 'seenIds.current = new Set(notifications.map((n) => n.id))',
+    to: 'seenIds.current = new Set()',
+    mustRed: ['C12'],
   },
 ]
 

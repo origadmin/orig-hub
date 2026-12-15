@@ -141,6 +141,31 @@ export async function probePlaybackCompat(
   }
 }
 
+let compatProbeInFlight: Promise<PlaybackCompatReport> | null = null
+
+/**
+ * 首次自动检测并持久化（BUG-1372）。
+ *
+ * 已有报告直接复用，不重复探测；没有报告时并发调用共享同一次探测，成功后写入
+ * localStorage 并广播。这样「检测」只需发生一次，后续启动/进入媒体库/设置页
+ * 都读同一份本机结论，不再靠提醒让用户手动去设置页点。
+ */
+export function ensurePlaybackCompatReport(): Promise<PlaybackCompatReport> {
+  const existing = readPlaybackCompatReport()
+  if (existing) return Promise.resolve(existing)
+  if (!compatProbeInFlight) {
+    compatProbeInFlight = probePlaybackCompat()
+      .then((report) => {
+        writePlaybackCompatReport(report)
+        return report
+      })
+      .finally(() => {
+        compatProbeInFlight = null
+      })
+  }
+  return compatProbeInFlight
+}
+
 export function playbackCompatCounts(report: PlaybackCompatReport | null): {
   direct: number
   transcode: number

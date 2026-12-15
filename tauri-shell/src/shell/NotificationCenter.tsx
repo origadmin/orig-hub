@@ -30,18 +30,24 @@ export function NotificationCenter() {
   const [open, setOpen] = useState(false)
   const [toastIds, setToastIds] = useState<string[]>([])
   /** BUG-1054：已计时过的通知 id。effect 依赖 toastIds，若不用 ref 去重，
-   *  ttl 到时移出后又会把仍在 store 的同一条判定为「新通知」重新加入 ⇒ 永不消失。 */
-  const seenIds = useRef<Set<string>>(new Set())
+   *  ttl 到时移出后又会把仍在 store 的同一条判定为「新通知」重新加入 ⇒ 永不消失。
+   *  BUG-1372：首次挂载时把 store 中已存在的通知记为已见 —— store 的通知长期保留，
+   *  组件重新挂载时不得把旧通知当成新通知再次弹出 toast。 */
+  const seenIds = useRef<Set<string> | null>(null)
+  if (seenIds.current === null) {
+    seenIds.current = new Set(notifications.map((n) => n.id))
+  }
 
   // 维护「近期弹出」的 toast 视图：新通知进入；带 ttl 的到时移出视图（不删 store，铃铛里仍可查）；
   // 被显式删除（铃铛列表行 / 条件解除）的通知同步移出。
   // BUG-1054：不再有错误豁免 —— 右下角弹窗一律按 ttl 自动消失（错误无 ttl 时 store 已补默认值）。
   // 无 ttl 的常驻通知（带 actions 的状态型，如 TG 离线）不计时，留在 toast 直到条件解除。
   useEffect(() => {
+    const seen = seenIds.current ?? (seenIds.current = new Set())
     const storeIds = notifications.map((n) => n.id)
-    const added = notifications.filter((n) => !seenIds.current.has(n.id))
+    const added = notifications.filter((n) => !seen.has(n.id))
     if (added.length > 0) {
-      for (const n of added) seenIds.current.add(n.id)
+      for (const n of added) seen.add(n.id)
       setToastIds((prev) => [...prev, ...added.map((n) => n.id)])
       for (const n of added) {
         if (n.ttl && n.ttl > 0) {
@@ -53,7 +59,7 @@ export function NotificationCenter() {
     }
     if (toastIds.some((id) => !storeIds.includes(id))) {
       setToastIds((prev) => prev.filter((id) => storeIds.includes(id)))
-      for (const id of toastIds) if (!storeIds.includes(id)) seenIds.current.delete(id)
+      for (const id of toastIds) if (!storeIds.includes(id)) seen.delete(id)
     }
   }, [notifications, toastIds])
 

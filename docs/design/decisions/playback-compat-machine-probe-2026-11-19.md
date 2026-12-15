@@ -63,6 +63,7 @@ ref: docs/design/decisions/hevc-support-ruling-2026-11-19.md；docs/design/specs
 | `M2` | `canPlayType` 不得成为判据，验收必须 headful | 本文 §1 / §4；验收脚本 C2 | BUG-1078 12/12 真解码与 headless 假阴性 |
 | `M3` | 检测入口只在设置；媒体库常驻卡片是错误实现，必须撤回 | 本文 §1 / §4 / §5；`feature-playback.md §6.2` | 用户复报「检测功能在设置…媒体库只是首次进入提醒…当前完全违规」 |
 | `M4` | 首入提醒走通知中心固定覆盖层，不进入媒体库布局流 | `MediaLibraryPanel.tsx` 一次性 `pushNotification`；验收 C5 | 用户强调「提醒功能不应该有任何占用、破坏、影响渲染」 |
+| `M5` | 首次自动检测一次并持久化复用；提醒仅作自动检测失败兜底；通知中心挂载不重弹既有通知 | 本文 §1 / §4；`lib/playbackCompat.ts::ensurePlaybackCompatReport`；`MainLayout.tsx`；`NotificationCenter.tsx`；验收 C11/C12 | 用户 2026-12-15「这应该一次检查,后续可用.但是现在频繁弹出这个」；BUG-1372 |
 
 ## 变更记录
 
@@ -70,3 +71,4 @@ ref: docs/design/decisions/hevc-support-ruling-2026-11-19.md；docs/design/specs
 |---|---|---|
 | 2026-11-19 | 首版裁定：方案 A，5 样本、localStorage、媒体库显示、重新检测 | BUG-1089 用户拍板；`hevc-support-ruling-2026-11-19.md` |
 | 2026-11-19 | 复报修正：检测只在设置；媒体库常驻卡撤回，改为通知中心一次性首入提醒；新增 M3/M4 | BUG-1089 复报评论；用户「破坏媒体库样式…提醒不应有任何占用」 |
+| 2026-12-15 | BUG-1372：首次启动自动检测一次并持久化，媒体库等待同一次探测；提醒降为失败兜底；通知中心挂载不重弹既有通知；新增 M5 | 用户 2026-12-15「这应该一次检查,后续可用.但是现在频繁弹出这个」；BUG-1372 |

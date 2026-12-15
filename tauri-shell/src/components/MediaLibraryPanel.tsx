@@ -75,7 +75,11 @@ async function resolveUnfiledSeriesId(item: MediaItem): Promise<number | null> {
   }
 }
 import { resolveDisplayName } from '../lib/displayName'
-import { PLAYBACK_COMPAT_REMINDER_KEY, readPlaybackCompatReport } from '../lib/playbackCompat'
+import {
+  ensurePlaybackCompatReport,
+  PLAYBACK_COMPAT_REMINDER_KEY,
+  readPlaybackCompatReport,
+} from '../lib/playbackCompat'
 import { revealItemPath, openPathInSystem } from '../lib/reveal'
 import type {
   ContentType,
@@ -266,6 +270,9 @@ function toViewerItem(i: MediaItem): ViewerItem {
  * 能力：本地目录导入、剧集（季/集）编排、标签交叉归类、图片（图集）管理、多选批量操作。
  * 播放统一交给全局播放器页（openViewer），不在本面板内嵌。
  */
+/** BUG-1372：localStorage 写不进去时，本次会话也只允许提醒一次。 */
+let playbackCompatRemindedInSession = false
+
 export function MediaLibraryPanel({ mode, onModeChange, onCounts, onOpenTg }: Props = {}) {
   // BUG-176 / BUG-299：`language` 只用于尚无 locale key 的双语内联文案。
   const { t, language } = useTranslation()
@@ -500,40 +507,55 @@ export function MediaLibraryPanel({ mode, onModeChange, onCounts, onOpenTg }: Pr
   const pushNotification = useStore((s) => s.pushNotification)
 
   /**
-   * BUG-1089 复报：媒体库不是检测入口，也不渲染任何兼容性卡片/按钮/结果。
+   * BUG-1372：媒体库不是检测入口，也不渲染任何兼容性卡片/按钮/结果。
    *
-   * 首次进入只在通知中心推一条一次性提醒（fixed 覆盖层，不进布局流、不改媒体库几何）。
-   * 提醒后写 localStorage：用户不再被反复打扰；检测入口始终只在「设置 → 通用」。
+   * 首次进入先触发自动检测并持久化（`ensurePlaybackCompatReport`，与 MainLayout
+   * 启动时那次共享同一 promise）；检测成功即直接复用结论，不再提醒。
+   * 仅在自动检测失败且从未提醒过时，才通过通知中心推一条一次性提醒；
+   * 检测入口始终只在「设置 → 通用」。
    */
   useEffect(() => {
-    if (readPlaybackCompatReport()) return
-    let reminded = false
-    try {
-      reminded = localStorage.getItem(PLAYBACK_COMPAT_REMINDER_KEY) === '1'
-    } catch {
-      reminded = false
+    let alive = true
+    void (async () => {
+      if (readPlaybackCompatReport()) return
+      try {
+        await ensurePlaybackCompatReport()
+      } catch {
+        // 自动检测失败：落到下面的一次性提醒兜底
+      }
+      if (!alive || readPlaybackCompatReport()) return
+      let reminded = false
+      try {
+        reminded = localStorage.getItem(PLAYBACK_COMPAT_REMINDER_KEY) === '1'
+      } catch {
+        reminded = playbackCompatRemindedInSession
+      }
+      if (reminded) return
+      playbackCompatRemindedInSession = true
+      try {
+        localStorage.setItem(PLAYBACK_COMPAT_REMINDER_KEY, '1')
+      } catch {
+        // 隐私模式写不进去：本次会话仍只推一次，不把提醒塞进媒体库布局
+      }
+      pushNotification({
+        id: 'playback-compat-first-entry',
+        kind: 'info',
+        message: t(
+          'library.playbackCompatReminder.message',
+          undefined,
+          '尚未检测本机播放兼容性；可到 设置 → 通用 检测。',
+        ),
+        detail: t(
+          'library.playbackCompatReminder.detail',
+          undefined,
+          '此提醒只出现一次，媒体库不会显示检测卡片或结果。',
+        ),
+        ttl: 6000,
+      })
+    })()
+    return () => {
+      alive = false
     }
-    if (reminded) return
-    try {
-      localStorage.setItem(PLAYBACK_COMPAT_REMINDER_KEY, '1')
-    } catch {
-      // 隐私模式写不进去：本次会话仍只推一次，不把提醒塞进媒体库布局
-    }
-    pushNotification({
-      id: 'playback-compat-first-entry',
-      kind: 'info',
-      message: t(
-        'library.playbackCompatReminder.message',
-        undefined,
-        '尚未检测本机播放兼容性；可到 设置 → 通用 检测。',
-      ),
-      detail: t(
-        'library.playbackCompatReminder.detail',
-        undefined,
-        '此提醒只出现一次，媒体库不会显示检测卡片或结果。',
-      ),
-      ttl: 6000,
-    })
   }, [pushNotification, t])
 
   /**

@@ -166,8 +166,8 @@ ref: docs/standards/module-spec.md；docs/standards/ui-entries.md:353；docs/des
 
 - **样本**：`tauri-shell/public/samples/compat/` 下 5 个 <100KB 样本：`h264.mp4`、`hevc.mp4`、`av1.mp4`、`h264.ts`、`hevc.mov`。URL 固定 `/samples/compat/<file>`，dev 与打包同路径。
 - **判据**：每个隐藏 `<video muted preload="auto">` 以 `readyState >= 2 && videoWidth > 0` 为真解码成功；`error` 或 1800ms 超时记 `transcode`。`canPlayType` 只可记录，不得决定结果。
-- **持久化**：`orighub_playback_compat_v1`，结构 `{ version, checkedAt, results }`；`results` 为 5 个样本 id 到 `direct | transcode` 的映射。读取逐字段校验，脏数据当未检测。localStorage = 本机 + 当前 profile + 当前 origin 的最小可用口径。
-- **入口**：设置页「检测播放兼容性 / 重新检测」是唯一检测与结果展示入口。媒体库只做一次性提醒：首次进入且未检测时，只通过通知中心推一条提醒，提示「设置 → 通用」。媒体库不渲染兼容性卡片、检测按钮、结果行或样本 badge；提醒是固定定位覆盖层，不进入布局流、不改变媒体库既有渲染。两处若需读结论，只共用 `lib/playbackCompat.ts` 这一份报告，不各写判据。
+- **持久化**：`orighub_playback_compat_v1`，结构 `{ version, checkedAt, results }`；`results` 为 5 个样本 id 到 `direct | transcode` 的映射。读取逐字段校验，脏数据当未检测。localStorage = 本机 + 当前 profile + 当前 origin 的最小可用口径。首次自动检测成功后结论即持久化复用，后续启动/进入媒体库/设置页不再重复探测或提醒（BUG-1372）。
+- **入口**：设置页「检测播放兼容性 / 重新检测」是唯一手动检测与结果展示入口。应用首次启动且无本机报告时自动运行一次检测并持久化（`MainLayout` 挂载调用 `ensurePlaybackCompatReport()`）；媒体库进入时等待同一次探测，检测成功即复用结论、不再提醒。媒体库只做一次性提醒（仅自动检测失败兜底）：自动检测失败且从未提醒时，才通过通知中心推一条提醒，提示「设置 → 通用」。媒体库不渲染兼容性卡片、检测按钮、结果行或样本 badge；提醒是固定定位覆盖层，不进入布局流、不改变媒体库既有渲染。两处若需读结论，只共用 `lib/playbackCompat.ts` 这一份报告，不各写判据。
 - **边界**：本机报告只回答「这台机器能否真解码这类样本」，不覆盖、不改写后端 `directPlayable`；不触发 ffmpeg、不改播放选源、不把能力结论外推到具体 item。
 - **重测**：设置页按钮常驻；每次成功检测刷新 `checkedAt`，写入后广播同步事件，设置页立即读到同一份结论。媒体库不提供重测入口。
 - **测量**：产品为 headful；验收脚本必须 `headless:false`，否则 `videoWidth` 恒 0 会复现 BUG-978 的假阴性。
