@@ -149,7 +149,7 @@ media_item（T0 事实登记，先于字节）
 
 | 用户动作 | 前端 branch | 提交结果 |
 |---|---|---|
-| 点选已有剧 | `chosen != null` | `seriesId = chosen.id`；`title = chosen.title`；若 `chosen.filingKey` 为空，前端直接报错，不发请求 |
+| 点选已有剧 | `chosen != null` | `seriesId = chosen.id`；`title = chosen.title`；`chosen.filingKey` 为空的手动剧集**同样合法**（BUG-1374），引擎按 id 钉住目标；id 不存在则 404，不静默新建 |
 | 手填标题且未选剧 | `chosen == null` | 不发 `seriesId`；`title = trimmed`；`seriesHint = title`；键由 worker 按 caption/group 推导 |
 | 标题为空 | `trimmed == ''` | 前端阻止提交 |
 | 近似同名但未选 | `dupWarn = true` | 仅显示警告；`forceNew`/继续提交由用户决定 |
@@ -163,7 +163,7 @@ media_item（T0 事实登记，先于字节）
 | 弹窗状态 / 操作 | `IngestChoice` 字段 | 实际下发字段 | 变因说明 |
 |---|---|---|---|
 | 标题框 | `title` | `titleHint`、`seriesHint` | 标题同时作条目兜底标题与新建剧名；`seriesHint` 不参与算键 |
-| 选已有剧 | `seriesId` | `seriesId` | 引擎在入队前换成 `filingKey`；换成失败即报错，不新建 |
+| 选已有剧 | `seriesId` | `seriesId` | 引擎在入队前换成归档键；手动剧集（`source_key IS NULL`）改钉 `series-id:<id>`，worker 按 id 命中；剧不存在 ⇒ 404，不新建 |
 | 添加到收集规则 | `addToRule` | 不进 HTTP；由 `TgPanel.submitFilterCache` 决定是否建 monitor filter | `false` 或关键词空 ⇒ 不建规则 |
 | 规则关键词 | `ruleKeyword` | 不进 HTTP | 单段标题默认取标题；多段默认空；空 ⇒ 不建规则 |
 | 内容类型 | `contentType` | `contentType` | 默认 `main`；可 `pv/pt/trailer/special/omake/other` |
@@ -236,7 +236,7 @@ effNumbering       = numberingExpanded ? 用户选的 numberingMode : inferredNu
 | `messageIds` 为空 | 400，请求结束 | 继续 |
 | `contentType` 非法枚举 | 422，请求结束 | 继续 |
 | 传了 `groupId` 且引擎知道该组更多成员 | `messageIds` 被补齐成整组（含已下载成员） | 保持传入集合 |
-| 传了 `seriesId` 且本请求没有 `seriesKey` | 查 `series_filing_key(seriesId)`：有非空键 ⇒ 作为 `filingKey`；空键 ⇒ 422；剧不存在 ⇒ 404；DB 错 ⇒ 500 | 不查 `seriesId`，沿用请求里的 `seriesKey` 或空键 |
+| 传了 `seriesId` 且本请求没有 `seriesKey` | 查 `series_filing_key(seriesId)`：有非空键 ⇒ 作为 `filingKey`；空键（手动剧集）⇒ `filingKey = series-id:<id>`（BUG-1374）；剧不存在 ⇒ 404；DB 错 ⇒ 500 | 不查 `seriesId`，沿用请求里的 `seriesKey` 或空键 |
 
 `taskKey` 是引擎内部字段：只有 `g:` / `b:` 前缀接受；前端传其他值一律 422。前端常规路径不传，于是键为 `g:{chat}:{group}` 或 `m:{chat}:{msg}`。
 
@@ -384,6 +384,11 @@ for msg_id in task.message_ids（正序）
   ├─ true → 直接复用
   └─ false：
       series_blocked ? → true → return None
+
+      task.series_key 以 `series-id:` 开头（BUG-1374 按 id 钉住手动剧）?
+        ├─ true：parse id；非法 / 剧已不存在 / 查询失败 → series_blocked=true，return None
+        │        剧存在 → 直接复用该 id；series_fresh=false；不改标题、不进同名去重
+        └─ false → 下方 source_key 路径
 
       task.series_key 非空 ?
         ├─ true：

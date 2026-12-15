@@ -722,8 +722,9 @@ export async function enqueueCacheTask(opts: {
    * BUG-595：入库弹窗里「归入已有剧集」选中的剧集 id。
    *
    * 与 `seriesKey` 二选一：`seriesKey` 是内部轴（前端不该知道），`seriesId` 是用户
-   * 真正选的东西。后端把 id 换成键；该剧集没有键（手动创建）时返回 422 ——
-   * 不会静默按 caption 另建一部同名剧。
+   * 真正选的东西。后端按 id 查归档键；手动创建的剧集没有键（BUG-1374），改按 id
+   * 钉住目标（`series-id:<id>`），worker 直接归入该剧；剧集不存在 ⇒ 404。
+   * 任何分支都不静默按 caption 另建一部同名剧。
    */
   seriesId?: number
   /**

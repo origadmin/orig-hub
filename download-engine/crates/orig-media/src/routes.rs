@@ -2155,8 +2155,9 @@ pub struct EnqueueCacheReq {
     ///
     /// 为什么不直接传 `seriesKey`：键是内部判据（`source_key`，含 `item:<N>` 这类
     /// 便利序列标识），不该进前端契约。前端只认剧集 id，由引擎换一次键。
-    /// 该剧集**没有键**（手动创建）时返回 422，而不是静默按 caption 另建一部
-    /// ——「选了却新建一个」正是 BUG-595 要消灭的形态。
+    /// 该剧集**没有键**（手动创建）时不再拒绝：BUG-1374 起按 id 钉住目标
+    /// （`series-id:<id>`），worker 直接命中该剧集 —— 媒体库里存在的剧集都必须能入库。
+    /// id 不存在返回 404，不静默按 caption 另建一部（「选了却新建一个」是 BUG-595 要消灭的形态）。
     #[serde(rename = "seriesId", default)]
     pub series_id: Option<i64>,
     /// BUG-766：入库**编号方式**（用户在弹窗三选一）。
@@ -2215,6 +2216,27 @@ pub async fn enqueue_cache_task(
 ) -> Result<impl IntoResponse, ApiError> {
     ensure_authorized(&st).await?;
     Ok(Json(enqueue_cache_task_core(st, req).await?))
+}
+
+/// BUG-1374：手动创建剧集（`source_key IS NULL`）的归档目标保留键前缀。
+///
+/// 手动剧集没有归档轴 `source_key`，但它有稳定主键 id；用户显式选中它时，把目标钉成
+/// `series-id:<id>` 写进 `cache_task.series_key`。worker `ensure_series` 见前缀即按 id
+/// 直接命中既有剧集（不改标题、不参与 caption 推导与同名去重）；剧集已删则阻断，
+/// 绝不按 caption 另建一部同名剧（BUG-595「选了却新建一个」的底线不变）。
+///
+/// 前缀取 `series-id:` 而非 `item:`/`tg:`：`item:<N>` 是 D18 便利序列键，
+/// `tg:*` 是 caption 推导键空间，互不相交。
+pub(crate) const PINNED_SERIES_ID_PREFIX: &str = "series-id:";
+
+fn pinned_series_key(sid: i64) -> String {
+    format!("{PINNED_SERIES_ID_PREFIX}{sid}")
+}
+
+fn parse_pinned_series_key(key: &str) -> Option<i64> {
+    key.strip_prefix(PINNED_SERIES_ID_PREFIX)
+        .and_then(|s| s.trim().parse::<i64>().ok())
+        .filter(|sid| *sid > 0)
 }
 
 /// BUG-545：手动入队与监控自动归档**共用**同一套去重 + 起 worker 流程。
@@ -2286,14 +2308,11 @@ pub(crate) async fn enqueue_cache_task_core(
         if let Some(sid) = req.series_id {
             match st.store.series_filing_key(sid).await {
                 Ok(Some(Some(k))) if !k.trim().is_empty() => filing_key = Some(k),
-                Ok(Some(_)) => {
-                    return Err(ApiError::new(
-                        StatusCode::UNPROCESSABLE_ENTITY,
-                        &format!(
-                            "series {sid} has no filing key (created manually); pick a TG series or create a new one"
-                        ),
-                    ))
-                }
+                // BUG-1374：手动创建剧集（`source_key IS NULL`）同样是合法归档目标。
+                // 它没有归档轴键，但主键 id 就是稳定身份 ⇒ 用保留键 `series-id:<id>`
+                // 钉住目标，worker 按 id 直接命中，不再 422 拒绝（用户裁定：媒体库里
+                // 存在的剧集都必须能入库）。
+                Ok(Some(_)) => filing_key = Some(pinned_series_key(sid)),
                 Ok(None) => {
                     return Err(ApiError::new(
                         StatusCode::NOT_FOUND,
@@ -2470,7 +2489,10 @@ pub(crate) async fn enqueue_cache_task_core(
         // BUG-595/596：名与键分离 —— 只要带了**剧名**就写，键可有可无。
         // 键留空 ⇒ worker 按 caption 推导身份（一部作品一个剧集）；
         // 名只用于新建那一刻的标题，之后用户改名不被回滚（BUG-152）。
-        if let Some(hint) = filing_hint.clone() {
+        // BUG-1374：键或名任一非空都要落库 —— 手动剧集按 id 钉住时即使调用方没给
+        // 剧名（seriesHint），目标键也不能丢；只给名（新建候选）时键留空、语义不变。
+        if filing_key.is_some() || filing_hint.is_some() {
+            let hint = filing_hint.clone().unwrap_or_default();
             let _ = st
                 .store
                 .set_cache_task_series_filing(task.id, filing_key.as_deref(), &hint)
@@ -4334,6 +4356,47 @@ impl IngestCtx {
         }
         if self.series_blocked {
             return None;
+        }
+        // BUG-1374：用户显式选中的手动创建剧集（无 source_key）按 id 钉在
+        // `series_key = series-id:<id>`。存在即直接使用（不改标题、不参与 caption
+        // 推导/同名去重）；已删/非法则阻断，绝不回退 caption 另建一部同名剧。
+        if let Some(filing) = self
+            .series_key
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| s.starts_with(PINNED_SERIES_ID_PREFIX))
+        {
+            let Some(sid) = parse_pinned_series_key(filing) else {
+                st.push_log(&format!(
+                    "cache task {}: invalid pinned series key {filing:?}; refuse to create a replacement (BUG-1374)",
+                    self.task_id
+                ));
+                self.series_blocked = true;
+                return None;
+            };
+            return match st.store.series_filing_key(sid).await {
+                Ok(Some(_)) => {
+                    self.series = Some(sid);
+                    self.series_fresh = false;
+                    Some(sid)
+                }
+                Ok(None) => {
+                    st.push_log(&format!(
+                        "cache task {}: pinned series {sid} no longer exists; refuse to create a replacement (BUG-1374)",
+                        self.task_id
+                    ));
+                    self.series_blocked = true;
+                    None
+                }
+                Err(e) => {
+                    st.push_log(&format!(
+                        "cache task {}: pinned series {sid} lookup failed: {e} (BUG-1374)",
+                        self.task_id
+                    ));
+                    self.series_blocked = true;
+                    None
+                }
+            };
         }
         // BUG-595 复报（2026-11-03）：任务钉了**归档轴键**（用户「归入已有剧集」选中）
         // ⇒ 优先按它反查，命中即用那一部 —— 标题、归属都以既有剧为准，不再碰（BUG-152）。
@@ -6843,15 +6906,20 @@ pub(crate) async fn delete_media_item_core(
             // 无 hash（存量未纳入）或归零 ⇒ 可回收；仍有共享引用 ⇒ 留给别人。
             if owned && orphan.unwrap_or(true) {
                 if let Err(e) = std::fs::remove_file(&absolute) {
-                    bytes_removed = false;
-                    bytes_error = Some(e.to_string());
-                    let msg = format!(
-                        "delete_media_item: remove_file failed for {absolute_str} (item {id}): {e}; \
-                         entry deleted anyway, bytes left behind \
-                         (reclaim via POST /api/cache/clear with JSON body scope=orphan)"
-                    );
-                    tracing::warn!("{msg}");
-                    st.push_log(&format!("WARN {msg}"));
+                    // BUG-1375：NotFound = 字节本来就不在盘上，删除目标已达成（幂等）。
+                    // 旧实现把 os error 2 也记成 bytesError ⇒ 用户看到「删除失败：系统
+                    // 找不到指定的文件」，而来源其实已经摘除。只有真实 IO 错误才上报。
+                    if e.kind() != std::io::ErrorKind::NotFound {
+                        bytes_removed = false;
+                        bytes_error = Some(e.to_string());
+                        let msg = format!(
+                            "delete_media_item: remove_file failed for {absolute_str} (item {id}): {e}; \
+                             entry deleted anyway, bytes left behind \
+                             (reclaim via POST /api/cache/clear with JSON body scope=orphan)"
+                        );
+                        tracing::warn!("{msg}");
+                        st.push_log(&format!("WARN {msg}"));
+                    }
                 }
             }
         }
@@ -18938,7 +19006,76 @@ mod tests {
         );
     }
 
-    // ---- BUG-258：剧集类型枚举 422 / 年份三态（HTTP 契约层）----
+    /// BUG-1375：本地字节已不在盘上时摘除来源是**幂等成功**，不得报 bytesError。
+    /// 反向证伪：旧实现把 NotFound 也当失败，本用例必红（响应带 bytesError）。
+    #[tokio::test]
+    async fn bug1375_missing_bytes_are_idempotent_success() {
+        let dir = scratch_dir("bug1375_notfound");
+        let st = state_in_download_dir(&dir).await;
+        let missing = dir.join("already-gone.mp4");
+        debug_assert!(!missing.exists());
+        let file_path = missing.to_string_lossy().into_owned();
+        let id = st
+            .store
+            .upsert_media_item(
+                "local",
+                "bug1375-missing",
+                "t",
+                "video",
+                Some(&file_path),
+                Some(128),
+                None,
+                None,
+            )
+            .await
+            .expect("insert item");
+
+        let body = super::delete_media_item_core(&st, id)
+            .await
+            .expect("字节不在盘上仍应成功摘除来源");
+        assert_eq!(body["bytesRemoved"], json!(true));
+        assert!(
+            body.get("bytesError").is_none(),
+            "NotFound = 删除已达成，不得给用户「删除失败 os error 2」"
+        );
+        assert!(
+            st.store.get_media_item(id).await.unwrap().is_none(),
+            "来源必须真的摘除"
+        );
+    }
+
+    /// BUG-1375 边界：真实 IO 错误（路径是目录）仍必须如实报 bytesError。
+    #[tokio::test]
+    async fn bug1375_real_io_error_still_reports_bytes_error() {
+        let dir = scratch_dir("bug1375_ioerr");
+        let st = state_in_download_dir(&dir).await;
+        let target = dir.join("directory-not-a-file.mp4");
+        std::fs::create_dir_all(&target).expect("seed directory");
+        let file_path = target.to_string_lossy().into_owned();
+        let id = st
+            .store
+            .upsert_media_item(
+                "local",
+                "bug1375-ioerr",
+                "t",
+                "video",
+                Some(&file_path),
+                Some(128),
+                None,
+                None,
+            )
+            .await
+            .expect("insert item");
+
+        let body = super::delete_media_item_core(&st, id)
+            .await
+            .expect("删除条目本身仍应成功（字节错误不中止）");
+        assert_eq!(body["bytesRemoved"], json!(false));
+        assert!(
+            body.get("bytesError").is_some(),
+            "非 NotFound 的真实 IO 错误必须保留 bytesError"
+        );
+    }
 
     /// BUG-714：自检函数本身必须**如实返回失败** —— 二进制不存在 ⇒ `Err`。
     /// （防的是「自检恒 Ok」这种更隐蔽的形态：那样等于没检。）
@@ -24122,6 +24259,132 @@ mod tests {
             .await
             .expect("fallback must still resolve");
         assert_ne!(sid2, existing, "回退路径不得复用别人的剧集");
+    }
+
+    /// BUG-1374：手动创建剧集（`source_key IS NULL`）必须可作为缓存入库目标。
+    ///
+    /// 反向证伪：旧实现入队对手动剧集 422、worker 只按 source_key 反查 ⇒ 本用例必红。
+    #[tokio::test]
+    async fn bug1374_manual_series_is_valid_filing_target() {
+        let dir = scratch_dir("bug1374_manual_series");
+        let mut cfg = crate::config::Config::default();
+        cfg.download_dir = dir.to_path_buf();
+        let st = std::sync::Arc::new(crate::state::AppState::new(
+            std::sync::Arc::new(SlowMetaClient {
+                meta: std::collections::HashMap::new(),
+                delay_ms: 0,
+            }),
+            cfg,
+            crate::state::Availability::Ready,
+            false,
+            crate::store::Store::open(":memory:").await.expect("store"),
+        ));
+        pin_download_dir(&st, &dir).await;
+        assert!(st.claim_cache_worker(), "门禁初始必须空闲");
+
+        let manual = st
+            .store
+            .create_series("手动创建的剧", None, "series", None, None)
+            .await
+            .expect("manual series");
+        assert_eq!(
+            st.store.series_filing_key(manual).await.unwrap(),
+            Some(None),
+            "前提：手动剧集没有 source_key"
+        );
+
+        // ① 入队：选中的就是这部手动剧集 —— 必须成功（旧实现这里 422）。
+        let (status, task_json) = enqueue_call(
+            st.clone(),
+            EnqueueCacheReq {
+                episode_overrides: None,
+                chat_id: 137401,
+                message_ids: vec![1],
+                group_id: None,
+                dir: None,
+                title_hint: Some("手动创建的剧".into()),
+                series_key: None,
+                series_hint: Some("手动创建的剧".into()),
+                series_id: Some(manual),
+                numbering_mode: None,
+                numbering_start: None,
+                season_no: None,
+                content_type: None,
+                task_key: None,
+                landing_rows: Vec::new(),
+                photo_targets: None,
+                explicit_numbering: false,
+                watermark_verdicts: std::collections::HashMap::new(),
+            },
+        )
+        .await
+        .expect("BUG-1374：手动剧集不得被 422 拒绝");
+        assert_eq!(status, StatusCode::OK);
+        let task_id = task_json["id"].as_i64().expect("task id");
+        let task = st
+            .store
+            .get_cache_task(task_id)
+            .await
+            .unwrap()
+            .expect("task row");
+        assert_eq!(
+            task.series_key.as_deref(),
+            Some(format!("series-id:{manual}").as_str()),
+            "手动剧集必须按 id 钉住目标，不能留空让 worker 按 caption 另建"
+        );
+
+        // ② worker：按 id 命中既有手动剧集（不新建同名剧）。
+        let mut ing = super::IngestCtx::prepare(&st, &task).await;
+        let sid = ing
+            .ensure_series(&st)
+            .await
+            .expect("manual series must resolve by pinned id");
+        assert_eq!(sid, manual, "必须归入用户选中的那部手动剧集");
+
+        // ③ 边界：目标在入队后被删 ⇒ 阻断，不按 caption 另建一部同名剧。
+        let manual2 = st
+            .store
+            .create_series("将被删除的手动剧", None, "series", None, None)
+            .await
+            .unwrap();
+        let task2 = cache_task_fixture(2, 137402, 2, Some(format!("series-id:{manual2}")));
+        st.store.delete_series(manual2).await.expect("delete target");
+        let before = st.store.list_series().await.unwrap().len();
+        let mut ing2 = super::IngestCtx::prepare(&st, &task2).await;
+        assert!(
+            ing2.ensure_series(&st).await.is_none(),
+            "已删目标必须阻断，不得回退 caption 新建"
+        );
+        let after = st.store.list_series().await.unwrap().len();
+        assert_eq!(before, after, "阻断后不得新建任何剧集");
+
+        // ④ 失败：不存在的 seriesId 仍在入队侧 404，不静默另建。
+        let err = enqueue_call(
+            st.clone(),
+            EnqueueCacheReq {
+                episode_overrides: None,
+                chat_id: 137403,
+                message_ids: vec![3],
+                group_id: None,
+                dir: None,
+                title_hint: Some("不存在".into()),
+                series_key: None,
+                series_hint: Some("不存在".into()),
+                series_id: Some(999_999),
+                numbering_mode: None,
+                numbering_start: None,
+                season_no: None,
+                content_type: None,
+                task_key: None,
+                landing_rows: Vec::new(),
+                photo_targets: None,
+                explicit_numbering: false,
+                watermark_verdicts: std::collections::HashMap::new(),
+            },
+        )
+        .await
+        .expect_err("不存在的剧集 id 必须拒绝");
+        assert_eq!(err.0, StatusCode::NOT_FOUND);
     }
 
     // ── BUG-1204：多选入库里「有的已入库、有的没入库」，判型真源必须是落库 kind ──

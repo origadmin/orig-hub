@@ -75,6 +75,8 @@ flowchart LR
 4. **目标预填**：同 chat+组再次入库时预选上次剧集（BUG-595）；这是预选不是代提交。
 5. **归属可修**：已入库内容可用「修正归属 / 重归到剧集」改槽，重下字节不发生（BUG-1168）。
 6. **面判定**：入库面零播放（BUG-768）；播放只能从浏览面 `store.openViewer` 发起。
+7. **存在即可归入**（BUG-1374，用户裁定）：媒体库里已存在的剧集**全部**可作为入库目标，包含手动创建（`source_key IS NULL`）的剧集。前端不再按 `filingKey` 禁用/过滤；提交带 `seriesId`，引擎把手动剧集钉成 `series-id:<id>` 写进 `cache_task.series_key`，worker 按 id 命中既有剧集（不改标题、不参与 caption 推导与同名去重），目标已删则阻断，绝不另建同名剧；id 不存在 ⇒ 404。手工剧不参与自动同名的规范化查重（`MEDIA-RULES.md` V6）保持不变。
+8. **幂等删字节**（BUG-1375）：摘除来源时本地文件已不存在（`NotFound`）视为删除成功，不再报 `os error 2`；真实 IO 错误仍如实带 `bytesError`。
 
 ## 3. 入库流水线 → 下载域：关联关系
 
@@ -147,3 +149,4 @@ flowchart LR
 | `ING-3` | 面板标准已有但**流程与跨层关联**缺失，本档补端到端链；媒体库错误原因链为确认缺口并给可执行落点 | §2–§4 | 2026-12-04 用户「没有设计,没有方案,没有逻辑,没有任何有效信息」 |
 | `ING-4` | 已随 `ING-2` 撤档：原明细口径收敛到后端 `gapMsgIds`；详情明细与专属判据已删，后端 `derive_gap_msg_ids` / `compute_series_gaps` 作为补缓存真源保留 | 本文 §6；`media.rs` / `routes.rs` 后端链路 | 2026-12-04 交付前自查；2026-12-08 BUG-1306 裁定 |
 | `ING-5` | 组缺口提示冲突回抛后用户选择「移除并撤档」：UI、文案、入口登记、旧判据一起撤，禁止旁路摘要或多处并存 | 本文 §6；`verify_bug1306_remove_series_gap.cjs`；BUG-1306 `3c7d3bd` | 2026-12-08 用户选择「Remove and retract」 |
+| `ING-6` | BUG-1330 的「手动剧集不可选」被用户推翻：存在的剧集必须能入库；按 `seriesId` 钉住目标（`series-id:<id>`），worker 按 id 命中，不新建同名剧 | 本文 §2 判据 7；`ingest-decision-tree-current-2026-11-21.md` §3.3/§4.1/§5.1/§6.5；`routes.rs::enqueue_cache_task_core` / `IngestCtx::ensure_series`；`TgPanel.tsx`；`verify_bug1374_manual_series_filing.cjs` | 2026-12-15 用户「存在且绝对存在的媒体库剧集，无法入库，这是连基础逻辑都不遵守了吗？」 |

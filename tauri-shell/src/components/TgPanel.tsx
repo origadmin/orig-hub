@@ -6303,11 +6303,10 @@ function FilterCacheDialog(props: {
         if (!alive) return
         setSeries(rows)
         /* 预选顺序：记忆 > 与预填名同名的剧集 > 不选（= 新建候选）。
-           ★ BUG-1330：只预选**有归档键**的剧集 —— 手动创建的剧集（filingKey 空）
-           不能作为归档目标，预选它等于把用户直接送进「提交才报错」的死胡同。 */
-        const filing = rows.filter((r) => !!r.filingKey)
-        const mem = memoryTitle ? filing.find((r) => r.title === memoryTitle) : undefined
-        const same = filing.find((r) => r.title === defaultName.trim())
+           ★ BUG-1374：手动创建的剧集（filingKey 空）同样是合法归档目标，预选不再跳过它
+           （引擎按 seriesId 钉住目标，见 EnqueueCacheReq::series_id）。 */
+        const mem = memoryTitle ? rows.find((r) => r.title === memoryTitle) : undefined
+        const same = rows.find((r) => r.title === defaultName.trim())
         const pick = mem ?? same
         if (pick) setSelectedId(pick.id)
       })
@@ -6630,14 +6629,8 @@ function FilterCacheDialog(props: {
      */
     const episodeOverrides = landingOverrides(landingRows)
     if (chosen) {
-      if (!chosen.filingKey) {
-        setErr(
-          zh
-            ? '该剧集是手动创建的，没有可归档的键，无法归入；请选择由 TG 入库创建的剧集，或新建一个。'
-            : 'This series was created manually and has no filing key; pick a TG-ingested series or create a new one.',
-        )
-        return
-      }
+      /* BUG-1374：手动创建剧集（filingKey 空）同样是合法归档目标 —— 提交带 seriesId，
+         引擎按 id 钉住目标并按季/集号落位，不再以「没有归档键」拒绝。 */
       props.onSubmit({
         seriesId: chosen.id,
         title: chosen.title,
@@ -6982,32 +6975,24 @@ function FilterCacheDialog(props: {
           ) : (
             visible.map((s) => {
               const active = chosen?.id === s.id
-              /* ★ BUG-1330：手动创建的剧集（filingKey 空）不可作为归档目标。
-                 从**源头**禁用选择，而不是等用户点了入库再报「没有可归档的键」。 */
-              const notFilable = !s.filingKey
               return (
                 <div
                   key={s.id}
                   className={cn(
                     'flex items-center gap-2 border-b border-border-subtle/40 px-2 py-1.5 last:border-b-0',
                     active && 'bg-surface-2/70',
-                    notFilable && 'opacity-60',
                   )}
                 >
                   <button
                     type="button"
-                    disabled={notFilable}
-                    title={notFilable ? (zh ? '手动创建的剧集，没有可归档的键，无法归入' : 'Manually created series has no filing key and cannot be a target') : undefined}
                     onClick={() => {
-                      if (notFilable) return
                       setSelectedId(active ? null : s.id)
-                        setErr(null)
+                      setErr(null)
                     }}
-                    className="flex min-h-9 min-w-0 flex-1 items-center gap-2 text-left disabled:cursor-not-allowed"
+                    className="flex min-h-9 min-w-0 flex-1 items-center gap-2 text-left"
                     data-testid="tg-filter-cache-series"
                     data-series-id={s.id}
                     data-selected={active ? 'true' : 'false'}
-                    data-filable={notFilable ? 'false' : 'true'}
                   >
                     <span
                       className={cn(
@@ -7020,15 +7005,9 @@ function FilterCacheDialog(props: {
                     <span className="min-w-0 flex-1">
                       <span className="block truncate text-[12px] text-fg-mid">{s.title}</span>
                       <span className="block text-[11px] text-muted">
-                        {notFilable ? (
-                          zh ? '手动创建 · 不可归入' : 'Manual · not filable'
-                        ) : (
-                          <>
-                            {zh ? `${s.episodeCount ?? 0} 集` : `${s.episodeCount ?? 0} ep`}
-                            {' · '}
-                            {fmtTime(s.updatedAt)}
-                          </>
-                        )}
+                        {zh ? `${s.episodeCount ?? 0} 集` : `${s.episodeCount ?? 0} ep`}
+                        {' · '}
+                        {fmtTime(s.updatedAt)}
                       </span>
                     </span>
                   </button>

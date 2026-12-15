@@ -474,10 +474,10 @@ export interface MediaSeries {
    */
   hasBytes?: boolean
   /**
-   * BUG-595：**可归档键** —— 只有「能被入库归入」的剧集才有（TG 入库创建的）。
+   * BUG-595：剧集的**归档轴键**（`media_series.source_key`，TG 入库创建的剧集有）。
    *
-   * 入库弹窗据此决定「归入」是否可点：手动创建的剧集没有键，点「归入」只会
-   * 让引擎按 caption 另建一部同名剧，所以那颗按钮必须禁用并说明原因。
+   * BUG-1374 起这只是「身份来源」说明，**不再决定能否归入**：手动创建的剧集
+   * （`filingKey` 为空）同样能被缓存入库归入（前端带 `seriesId`，引擎按 id 钉住目标）。
    */
   filingKey?: string
   /**

@@ -908,3 +908,46 @@ BUG-1370 Y1=OK Y2=OK
 ```text
 BUG-1373 Z1=OK Z2=OK Z3=OK
 ```
+
+## 五十、2026-12-15 手动创建的已有剧集无法入库（BUG-1374，实现待验收）
+
+用户原话：「该剧集是手动创建的，没有可归档的键，无法归入；请选择由 TG 入库创建的剧集，或新建一个。存在且绝对存在的媒体库剧集，无法入库，这是连基础逻辑都不遵守了吗？什么逻辑？」
+
+**已核实事实**：① 入库弹窗剧集列表对 `filingKey` 为空的手动剧集 `disabled` 并标注「手动创建 · 不可归入」，预选也跳过它（`TgPanel.tsx` BUG-1330 修复）；② 后端 `enqueue_cache_task_core` 对 `seriesId` 指向手动剧集（`source_key IS NULL`）返回 422；③ worker `ensure_series` 只按 `source_key` 反查，没有按剧集 id 定位目标的路径。
+
+**处置**（推翻 BUG-1330 的「手动剧集不可选」，规格 `feature-ingest.md §2` 判据 7 / `ING-6`）：
+- 前端：预选不再按 `filingKey` 过滤；列表任何剧集都可点选并显示集数/更新时间；submit 带 `seriesId`，不再以 `!chosen.filingKey` 拒绝。
+- 后端：`seriesId` 指向存在的手动剧集时钉 `series-id:<id>` 到 `cache_task.series_key`（保留键，与 `tg:*` / `item:*` 键空间不相交）；worker `ensure_series` 见该前缀即按 id 命中既有剧集，不改标题、不参与 caption 推导与同名去重；目标已删/键非法 ⇒ 阻断，不另建同名剧；id 不存在 ⇒ 404。有 `filingKey` 的剧集仍走 `source_key` 反查。
+
+**明确不改**：手工剧不参与自动同名的 `find_series_by_canonical_title`（MEDIA-RULES V6）、入库编号与季逻辑、未选剧时的新建路径。
+
+**验收证据**：`verify_bug1374_manual_series_filing.cjs` 常态 9/9 + teeth 4/4 = 13/13；`verify_bug1330_filing_target_guard.cjs` 改口径后 6/6；Rust 单测 `bug1374_manual_series_is_valid_filing_target` 1/1（入队成功 + 按 id 钉住 + worker 命中 + 目标已删阻断 + 不存在 id 404）。git-bug `BUG-1374`（`/_/issues/afa7684`，OPEN）。
+
+| 填写位 | 你核对的用户可见结果 | AI 侧判据（不用你填） | 请填 |
+|---|---|---|---|
+| Z1 | 入库弹窗里手动创建的剧集可点选，不再显示「不可归入」，行上显示集数与更新时间 | `verify_bug1374` F1/F2/F5 | `OK` 或 `NG: ...` |
+| Z2 | 选手动剧集后点入库：本批内容归入该剧对应季/集，不新建同名剧、不报 422 | 同上 F4 + Rust C1/C2 | `OK` 或 `NG: ...` |
+| Z3 | 记忆/同名预选可命中手动剧集；有归档键的剧集仍按原口径归入；目标剧被删则不另建 | 同上 F3/B3/B4 + Rust C3 | `OK` 或 `NG: ...` |
+
+```text
+BUG-1374 Z1=OK Z2=OK Z3=OK
+```
+
+## 五十一、2026-12-15 摘除来源时本地字节已不存在误报失败（BUG-1375，实现待验收）
+
+用户原文（日志）：「[2026-12-15T10:54:14.460Z] 来源已摘除，但本地字节删除失败：系统找不到指定的文件。 (os error 2)」
+
+**已核实事实**：`delete_media_item_core` 的 `std::fs::remove_file` 分支把所有错误（含 `ErrorKind::NotFound`）记成 `bytes_error`，前端 `SeriesDetail.confirmDetach` 见 `bytesError` 就弹失败提示；来源本身已成功摘除。
+
+**处置**：`NotFound` = 字节已不在盘上、删除目标已达成（幂等），不记 `bytes_error`、不 warn、不弹失败；其余真实 IO 错误保持原样（如实 `bytesError` + warn + 兜底回收提示）。规格 `feature-ingest.md §2` 判据 8。
+
+**验收证据**：`verify_bug1375_missing_bytes_idempotent.cjs` 常态 3/3 + teeth 2/2 = 5/5；Rust 单测 `bug1375_missing_bytes_are_idempotent_success` / `bug1375_real_io_error_still_reports_bytes_error` 2/2。git-bug `BUG-1375`（`/_/issues/89f3c39`，OPEN）。
+
+| 填写位 | 你核对的用户可见结果 | AI 侧判据（不用你填） | 请填 |
+|---|---|---|---|
+| Z1 | 摘除来源且文件已不存在时，不再弹「删除失败 os error 2」 | `verify_bug1375` B1/B2 + Rust C1 | `OK` 或 `NG: ...` |
+| Z2 | 真实删除失败（如路径是目录/权限不足）仍弹出失败原因 | 同上 B3 + Rust C2 | `OK` 或 `NG: ...` |
+
+```text
+BUG-1375 Z1=OK Z2=OK
+```
