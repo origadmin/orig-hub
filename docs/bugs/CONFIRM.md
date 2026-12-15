@@ -1019,7 +1019,7 @@ BUG-1377 Z1=OK Z2=OK Z3=OK
 
 **明确不改**：不改后端归档键、不改 worker 落位、不改内容类型、不清理用户历史记忆；只改预选优先级。
 
-**验收证据**：`verify_bug1378_filter_ingest_target.cjs --teeth` 12/12（常态 S1–S5 + D1–D4 共 9/9，3 组牙齿装回记忆优先/旧优先级/去精确匹配必红）；`npm --prefix tauri-shell run build` PASS；`check-docs.py` fail=0；`check-decisions.py` warn 0；`git diff --check` clean；提交 `24bebdfc`。git-bug `BUG-1378`（`/_/issues/b37da38`，OPEN / `stage:完成`）。桌面端 bin 本轮暂未替换，等待用户授权。
+**验收证据**：`verify_bug1378_filter_ingest_target.cjs --teeth` 12/12（常态 S1–S5 + D1–D4 共 9/9，3 组牙齿装回记忆优先/旧优先级/去精确匹配必红）；`npm --prefix tauri-shell run build` PASS；`check-docs.py` fail=0；`check-decisions.py` warn 0；`git diff --check` clean；提交 `24bebdfc`。git-bug `BUG-1378`（`/_/issues/b37da38`，OPEN / `stage:完成`）。用户已授权出 bin；2026-12-16 03:06 已停 release 并重打壳替换 `bin/orig-hub.exe`（sha256 `3546eeefc12e4abf26b50c97e3807faa2ff5554c3c47b6c856846e9a45586b74`）；`check-delivery.py PASS`，probe 无占用无 pending。
 
 | 填写位 | 你核对的用户可见结果 | AI 侧判据（不用你填） | 请填 |
 |---|---|---|---|
