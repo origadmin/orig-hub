@@ -33,6 +33,7 @@ import { NativeSelect } from './ui/select'
 import { useTranslation } from '../i18n'
 import { deriveRuleOrder, type RuleOrderState } from '../domains/tg/ruleOrder'
 import { selectIngestActions } from '../domains/tg/ingestActionSelection'
+import { pickIngestTarget } from '../domains/tg/ingestTarget'
 import { ALL_KEY, deriveSavedShortcut, deriveSubscriptionSections } from '../domains/tg/subscriptionGroups'
 import { cn } from '../lib/utils'
 import { useEvent } from '../hooks/useEvent'
@@ -6321,9 +6322,8 @@ function FilterCacheDialog(props: {
         /* 预选顺序：记忆 > 与预填名同名的剧集 > 不选（= 新建候选）。
            ★ BUG-1374：手动创建的剧集（filingKey 空）同样是合法归档目标，预选不再跳过它
            （引擎按 seriesId 钉住目标，见 EnqueueCacheReq::series_id）。 */
-        const mem = memoryTitle ? rows.find((r) => r.title === memoryTitle) : undefined
-        const same = rows.find((r) => r.title === defaultName.trim())
-        const pick = mem ?? same
+        // BUG-1378：筛选名/默认标题的同名剧集优先于上次记忆；记忆只在无同名候选时回落。
+        const pick = pickIngestTarget(rows, defaultName, memoryTitle)
         if (pick) setSelectedId(pick.id)
       })
       .catch((e) => {
