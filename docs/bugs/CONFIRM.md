@@ -988,7 +988,7 @@ BUG-1376 Z1=OK Z2=OK Z3=OK
 
 **明确不改**：不改 OCR 模型/阈值；不自动写 verdict；判定权仍 100% 在人；不改 BL15 黑白未知组合语义；不在 TG 入库前探测持久化人工候选。
 
-**验收证据**：`verify_bug1377_manual_watermark_correction.cjs` 常态 `--live` 18/18（静态 9 + 纯函数 5 + 真浏览器 R0–R3，含补录 `xunse.org`/95%、纠正 `xuns e.org`→`xunse.org`/90% 保留原识别、登记黑名单后候选即时命中，全程 verdict 仍为 0）、`--teeth` 16/16；`cargo test --manifest-path download-engine/Cargo.toml -p orig-media --lib -- --test-threads=4` 568 passed / 0 failed；`npm --prefix tauri-shell run build` 通过；`check-docs.py` fail=0 warn=4 skip=2。git-bug `BUG-1377`（`/_/issues/4ed59ea`，OPEN）。
+**验收证据**：`verify_bug1377_manual_watermark_correction.cjs` 常态 `--live` 18/18（静态 9 + 纯函数 5 + 真浏览器 R0–R3，含补录 `xunse.org`/95%、纠正 `xuns e.org`→`xunse.org`/90% 保留原识别、登记黑名单后候选即时命中，全程 verdict 仍为 0）、`--teeth` 16/16；`cargo test --manifest-path download-engine/Cargo.toml -p orig-media --lib -- --test-threads=4` 568 passed / 0 failed；`npm --prefix tauri-shell run build` 通过；`check-docs.py` fail=0 warn=4 skip=2。交付：用户授权后由 `hub.py` 停 release，`deliver.sh --engine` 重建并落 `bin/`；`orig-hub.exe` 22:19:36（sha256 `99255942…dcb388`），`orig-daemon.exe` 22:12:16（sha256 `3111caa7…bf59`），`orig-tg.exe` 22:12:07（sha256 `49d0d086…fb3d`）；pending sidecar 已 apply、无残留占用，最终 `check-delivery.py` PASS。git-bug `BUG-1377`（`/_/issues/4ed59ea`，OPEN）。
 
 | 填写位 | 你核对的用户可见结果 | AI 侧判据（不用你填） | 请填 |
 |---|---|---|---|
