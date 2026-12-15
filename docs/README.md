@@ -409,6 +409,7 @@
 | `docs/design/decisions/tg-filter-precise-filter-evaluation-2026-11-26.md` | tg | engine+shell | draft | 2026-11-26 | 否 | 本档（问题评估与方案对比，不改产品代码） |
 | `docs/design/decisions/tg-five-issue-root-cause-forensics-2026-12-07.md` | tg | engine+shell | decided | 2026-12-07 | 否 | 取证档（本轮只定位五条根因并建 BUG-1284~1288，不补丁、不选边；修复逐条走规格先行 + 判据） |
 | `docs/design/decisions/tg-ingest-surface-unification-2026-11-03.md` | tg | engine+shell | draft | 2026-11-03 | 否 | 无 |
+| `docs/design/decisions/tg-ingest-watermark-ui-unification-2026-12-15.md` | ux | shell | decided | 2026-12-15 | 否 | 代码位置（见 §5：TgPanel.tsx / TgMediaCard.tsx / domains/tg/ingestActionSelection.ts / components/tg/TgWatermarkProbe.tsx） |
 | `docs/design/decisions/tg-media-confusion-assessment-handover-2026-09-22.md` | tg | engine+shell | draft | 2026-09-22 | 否 | 无 |
 | `docs/design/decisions/tg-media-unified-style-2026-11-03.md` | tg | engine+shell | draft | 2026-11-03 | 否 | 无 |
 | `docs/design/decisions/tg-media-ux-confusion-assessment-2026-09-22.md` | tg | engine+shell | draft | 2026-09-22 | 否 | 无 |
@@ -458,7 +459,7 @@
 | `docs/design/specs/feature-tg-precheck.md` | tg | engine+shell | decided | 2026-12-08 | 否 | routes.rs / store.rs / TgFilterPanel.tsx / TgPanel.tsx / api/tg.ts |
 | `docs/design/specs/feature-tg.md` | tg | engine+shell | decided | 2026-11-13 | 否 | tauri-shell/src/domains/tg/playbackSequence.ts（序列判据纯函数真源）、tauri-shell/src/components/TgPanel.tsx（openPlayable / toViewerItems）、tauri-shell/src/types.ts（ViewerItem.delivery） |
 | `docs/design/specs/feature-transcode-budget.md` | delivery | engine | decided | 2026-11-14 | 否 | download-engine/crates/orig-media/src/routes.rs（transcode_concurrency_limit / live_concurrency_limit；播放期 spawn 停用见 feature-playback.md §6.1）；tauri-shell/src/components/media/VideoPlayer.tsx |
-| `docs/design/specs/feature-watermark-blacklist.md` | media-library | engine+shell | decided | 2026-12-09 | 否 | 2026-12-09（BUG-1250 黑名单标识）；2026-12-11 扩为三态名单；2026-12-11 终局标记改 verdict 真源（BL5）；2026-12-11 半透明水印 OCR 能力修复（BL7）；2026-12-11 OCR 后端终局换 PP-OCRv5（BL8） |
+| `docs/design/specs/feature-watermark-blacklist.md` | media-library | engine+shell | decided | 2026-12-09 | 否 | 2026-12-09（BUG-1250 黑名单标识）；2026-12-11 扩为三态名单；2026-12-11 终局标记改 verdict 真源（BL5）；2026-12-11 半透明水印 OCR 能力修复（BL7）；2026-12-11 OCR 后端终局换 PP-OCRv5（BL8）；2026-12-15 组合判定（BL15 / BUG-1373） |
 | `docs/design/specs/feature-watermark-candidate-backend.md` | media-library | engine | implemented | 2026-12-02 | 是 | BUG-1230 候选表与三端点；BUG-1250 插件接入见 feature-watermark-detect-plugin.md |
 | `docs/design/specs/feature-watermark-detect-plugin.md` | media-library | engine+plugin | decided | 2026-12-09 | 否 | pending |
 | `docs/design/specs/feature-watermark-function-marks.md` | media-library | shell | decided | 2026-12-03 | 否 | — |

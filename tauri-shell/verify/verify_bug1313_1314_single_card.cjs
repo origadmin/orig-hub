@@ -148,11 +148,17 @@ async function liveChecks() {
     await page.screenshot(path.join(OUT, 'single-card-fixed-actions.png'))
     check('R1 展开后仅一层带边框卡壳', after.bordered === 1, JSON.stringify({ bordered: after.bordered, shells: after.shells }))
     check('R2 深内容只有一份标题', after.titles === 1, `titles=${after.titles}`)
-    check('R3 每类功能按钮恰好一次', ['ingest', 'ingestGroup', 'openInApp'].every((a) =>
-      after.actions.filter((x) => x === a).length === 1), JSON.stringify(after.actions))
+    /* BUG-1376：主入库动作合计一次（相册只留 ingestGroup，单条只留 ingest），
+       BUG-1313/1314 的单外壳与固定槽 constraint 保持不变。 */
+    const primaryCount = after.actions.filter((x) => x === 'ingest' || x === 'ingestGroup').length
+    check('R3 主入库动作合计一次且跳转一次',
+      primaryCount === 1 && after.actions.filter((x) => x === 'openInApp').length === 1,
+      JSON.stringify(after.actions))
     check('R4 展开详情零按钮', after.detailActions === 0, `detailActions=${after.detailActions}`)
     const same = (a, b) => !!a && !!b && Math.abs(a.cx - b.cx) <= 2 && Math.abs(a.cy - b.cy) <= 2
-    check('R5 入库按钮展开前后位置不变', same(before.ingest, after.ingest), JSON.stringify([before.ingest, after.ingest]))
+    const primaryBefore = before.ingest ?? before.group
+    const primaryAfter = after.ingest ?? after.group
+    check('R5 主入库按钮展开前后位置不变', same(primaryBefore, primaryAfter), JSON.stringify([primaryBefore, primaryAfter]))
     check('R6 应用内打开展开前后位置不变', same(before.open, after.open), JSON.stringify([before.open, after.open]))
     check('R7 整组入库展开前后位置不变', same(before.group, after.group), JSON.stringify([before.group, after.group]))
   } finally {

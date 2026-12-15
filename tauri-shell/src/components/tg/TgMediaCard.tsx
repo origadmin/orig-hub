@@ -287,8 +287,10 @@ export function TgCardDetail(props: {
   status?: ReactNode
   /** 字节进度节点（下载期间唯一活着的证据） */
   progress?: ReactNode
-  /** 面专属动作（入库面 = 缓存入库；链接卡 = 单条/整组入库） */
+  /** 面专属动作（入库面 = 缓存入库；链接卡 = 主入库动作） */
   actions?: ReactNode
+  /** BUG-1376：普通频道内容详情的水印探测承载面，不进入动作白名单。 */
+  watermarkProbe?: ReactNode
   /**
    * BUG-1314：动作行固定在本卡折叠行，不在展开详情里再画一遍。
    * 深链 replacement 面传 true —— 同一功能一行一按钮，展开/收缩不改变按钮位置。
@@ -313,7 +315,8 @@ export function TgCardDetail(props: {
 }) {
   const { t } = useTranslation()
   const {
-    view, tone = 'nested', variant = 'inline', caption, status, progress, actions, hideActionRow = false,
+    view, tone = 'nested', variant = 'inline', caption, status, progress, actions, watermarkProbe,
+    hideActionRow = false,
     hideOpenAction = false,
     belowCaption, onMediaActivate, onOpenContent, openLabel, openTestId = 'tg-hit-view-in-tg',
     testId, dataAttrs, children,
@@ -377,6 +380,8 @@ export function TgCardDetail(props: {
           {belowCaption}
         </div>
       </div>
+      {/* BUG-1376：水印探测是内容详情的一段，不占用卡片动作白名单槽位。 */}
+      {watermarkProbe}
       {/* BUG-1211 M1 / §4 动作行：openInApp 恒在且真实可调；其余动作按白名单顺序追加。
           移出缩略图右侧列，作为外壳内独立的底部行（分隔线 + 内距 + 右对齐）——
           窄列下不再随文字换行到卡片边界之外。 */}

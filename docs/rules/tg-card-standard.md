@@ -70,10 +70,10 @@ className、动作按钮的 `data-card-action` 序列与 className 必须**完�
 | --- | --- | --- | --- |
 | 1 | `expand` | chevron（模板固有） | 折叠行首 |
 | 2 | `openInApp` | 文字按钮「在 TG 中查看」 | 折叠行尾 + 展开详情动作区首 |
-| 3 | `ingest` | 文字按钮「缓存入库」 | 展开详情动作区（三面都有） |
-| 4 | `ingestGroup` | 文字按钮「整组入库」 | 仅相册单元，展开详情动作区末 |
+| 3 | `ingest` | 文字按钮「缓存入库」 | 单条内容单元的折叠行主位；相册单元不显示（BUG-1376） |
+| 4 | `ingestGroup` | 文字按钮「整组入库」 | 相册单元的折叠行主位；与 `ingest` 互斥，同卡只出现一颗（BUG-1376） |
 | 5 | `reingest` | 文字按钮「修正归属」 | BUG-1267 固定尾槽 + `TgCardReingestButton` 唯一出口、同一张卡只有一颗、展开详情不重复；**BUG-1280 NG（2026-12-05 用户裁定）推翻「恒定显示」**：与入库动作按登记态二选一——未入库只有入库动作（无修正归属），已入库只有修正归属（无入库按钮）。判据 = `media_item` 登记态（feed 同源带出 `registered`），禁用 `downloaded` 冒充；不得异步 by-refs 推断（闪烁）。preview 无登记态证据时按未入库处理。 |
-| — | **BUG-1313/1314（2026-12-09 用户裁定）** | 深链 `replacement` 面 | 深内容在宿主卡内**内联**呈现，不再画第二张带边框卡；`openInApp` / `ingest` / `ingestGroup` **只在宿主折叠行固定槽**各出现一次，展开详情通过 `hideActionRow` 关掉整条动作行——同一功能不画两遍，按钮坐标不随展开/收缩变化。其余三面的行槽/详情动作口径不变。判据：`verify_bug1313_1314_single_card.cjs`。 |
+| — | **BUG-1313/1314（2026-12-09 用户裁定；BUG-1376 修订 2026-12-15）** | 深链 `replacement` 面 | 深内容在宿主卡内**内联**呈现，不再画第二张带边框卡；`openInApp` 只在宿主折叠行固定槽出现一次，主入库动作（`ingest` 或 `ingestGroup`）**合计一次**，相册只留 `ingestGroup`、单条只留 `ingest`；展开详情通过 `hideActionRow` 关掉整条动作行，按钮坐标不随展开/收缩变化。其余三面的行槽/详情动作口径不变。判据：`verify_bug1313_1314_single_card.cjs`、`verify_bug1376_tg_ingest_watermark_ui.cjs`。 |
 
 - 所有文字按钮**只能**由 `TgCardActionButton` 渲染，外观从 `TG_CARD_SPEC.actionClass` 取。
 - **禁止动作**：`external` / `openInBrowser` / `<a target="_blank">` / `ExternalLink` 图标 /
@@ -96,7 +96,7 @@ className、动作按钮的 `data-card-action` 序列与 className 必须**完�
 | ★ 相册成员行 = 展开终止层（2026-11-27 复报） | 展开到成员即止：成员行传 `expandable={false}`，不渲染 chevron、不再展开 `TgHitDetail`；点缩略图看图，溯源走行尾「在 TG 中查看」 |
 | ★ 展开层级（2026-11-27 M5 复报） | 折叠行是**唯一**卡片外壳；展开的详情 / 成员区 = 同一卡片内部的内容段（`variant="inline"`），不画第二层圆角 / 边框 / 底色，靠 `border-t` 分隔线 + `mt-2` 间距分层；内容结构与动作槽仍与折叠行共用同一模板 |
 | ~~点任意缩略图 → APP 内定位~~（旧，已推翻） | ★ 新：**点缩略图 = 看图** —— photo 走 Lightbox 放大，video 由宿主注入 `onMediaActivate` 进播放器；不再劫持为跳转 |
-| ★ 入库（核心动作，主位） | 折叠行常驻 `primaryAction` 插槽放「缓存入库 / 整组入库」；已入库留状态痕迹，按钮不消失 |
+| ★ 入库（核心动作，主位） | 折叠行常驻 `primaryAction` 插槽；单条放「缓存入库」、相册放「整组入库」，两颗互斥（BUG-1376）；已入库留状态痕迹，按钮不消失 |
 | ~~卡片内不提供播放~~（旧，已修订） | ★ 新：视频缩略图点击进播放器（宿主注入 `onMediaActivate` 整组连播优先；未注入时 `TgThumb` 兜底 `store.openViewer` 单条播放），属"看图"语义，**三面一致含入库面（A）** |
 | ★ 看图界面关闭（2026-11-27 复报） | 点图片 / 点遮罩 / Esc / 贴图片右上角的 X 都能关；X 不再锚屏幕角（修复前实测距图 660px），图片不得 `stopPropagation` 吃掉关闭 |
 | 跳转出口（降级为修补） | `onOpenContent`（切频道 + 定位消息），仅「在 TG 中查看」文字链用；无专属 `tail` 时模板兜底渲染，不再占主位、不再与媒体点击耦合 |

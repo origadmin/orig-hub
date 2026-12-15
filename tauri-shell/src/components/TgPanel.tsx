@@ -32,6 +32,7 @@ import { Switch } from './ui/switch'
 import { NativeSelect } from './ui/select'
 import { useTranslation } from '../i18n'
 import { deriveRuleOrder, type RuleOrderState } from '../domains/tg/ruleOrder'
+import { selectIngestActions } from '../domains/tg/ingestActionSelection'
 import { ALL_KEY, SAVED_KEY, deriveSubscriptionSections } from '../domains/tg/subscriptionGroups'
 import { cn } from '../lib/utils'
 import { useEvent } from '../hooks/useEvent'
@@ -104,6 +105,7 @@ import { refreshWithFeedback } from '../lib/refreshFeedback'
 import { isTauri, copyToClipboard } from '../lib/env'
 import { openPathInSystem } from '../lib/reveal'
 import { TgFilterPanel } from './TgFilterPanel'
+import { TgWatermarkProbe } from './tg/TgWatermarkProbe'
 import type { IngestGroupDesc } from './TgFilterPanel'
 /* BUG-1258：链接卡纠错与收集规则面板共用同一份落位/分流纯函数，禁止第二套算法。 */
 import {
@@ -5244,6 +5246,11 @@ const LinkEmbeds = memo(function LinkEmbeds({
         const cacheItems = previewCacheItems(p, linkTitle)
         const cacheSingle = previewCacheSingle(p, linkTitle)
         const cacheGroup = album ? cacheItems : undefined
+        /* BUG-1376：单条与整组是同一内容单元的两种粒度，不是两颗并列按钮。 */
+        const embedActions = selectIngestActions({
+          hasSingle: !!onIngest && !!cacheSingle,
+          groupSize: onIngestGroup && cacheGroup ? cacheGroup.length : 0,
+        })
         const channelTitle = p.title || (p.username ? `@${p.username}` : p.url)
         /* ★ BUG-1003 终局：链接卡与入库面**同一个视图模型 + 同一套模板**。
            此前这里把「@会话名」当标题、正文 line-clamp-3 截断、meta 全无，
@@ -5343,7 +5350,7 @@ const LinkEmbeds = memo(function LinkEmbeds({
                     <>
                       {/* BUG-769 处置 2：不跳转就能入库。fromLive 是与频道消息流同一个视图模型
                           转换函数；id 用 preview.messageId 钉死（不信任 item.id 是否回填）。 */}
-                      {onIngest && cacheSingle ? (
+                      {embedActions.single && onIngest && cacheSingle ? (
                         <TgCardActionButton
                           action="ingest"
                           label={t('tg.linkIngest')}
@@ -5352,9 +5359,8 @@ const LinkEmbeds = memo(function LinkEmbeds({
                           onClick={() => onIngest(cacheSingle)}
                         />
                       ) : null}
-                      {/* BUG-1003 P1-①：整组入库（仅当后端解出了 album）。复用 onAlbumCacheIngest
-                          走 album 入队链路；成员以 preview.chatId 为归属，channelTitle 用被引用会话标题。 */}
-                      {onIngestGroup && cacheGroup && cacheGroup.length > 1 ? (
+                      {/* BUG-1003 P1-①：整组入库（仅当后端解出了 album）。BUG-1376：相册只保留这一颗。 */}
+                      {embedActions.group && onIngestGroup && cacheGroup && cacheGroup.length > 1 ? (
                         <TgCardActionButton
                           action="ingestGroup"
                           label={t('tg.linkIngestGroup', { n: cacheGroup.length })}
@@ -5694,25 +5700,26 @@ const MessageBubble = memo(function MessageBubble(props: {
         onClick={handleCacheIngest}
       />
     ) : null
-  /* BUG-1314：按钮唯一出口 = 折叠行。深链解析后，单条/整组入库与定位都落行槽，
-     展开详情只呈现内容，不再生成同功能第二颗按钮。 */
+  /* BUG-1314：按钮唯一出口 = 折叠行。BUG-1376：深链相册只保留整组入库，单条才显示
+     缓存入库；两颗并列会让同一组消息号出现两个入口。 */
+  const fixedActions = replacement
+    ? selectIngestActions({
+        hasSingle: !!onLinkIngest && !!replacement.single,
+        groupSize: onLinkIngestGroup && replacement.group ? replacement.group.length : 0,
+      })
+    : null
   const fixedIngest = replacement ? (
     <span className="flex shrink-0 items-center gap-2">
-      {onLinkIngest ? (
+      {fixedActions?.single && onLinkIngest && replacement.single ? (
         <TgCardActionButton
           action="ingest"
           label={t('tg.linkIngest')}
           testId="tg-link-ingest"
           title={t('tg.linkIngestHint')}
-          onClick={() => {
-            /* BUG-1269：深链是相册时「缓存入库」入队被引用 album 全体成员，
-               与展开前走 deep.resolve() 的写路径同语义（不是收藏消息自身）。 */
-            if (replacement.group) onLinkIngestGroup?.(replacement.group)
-            else onLinkIngest?.(replacement.single)
-          }}
+          onClick={() => onLinkIngest(replacement.single)}
         />
       ) : null}
-      {replacement.group ? (
+      {fixedActions?.group && onLinkIngestGroup && replacement.group ? (
         <TgCardActionButton
           action="ingestGroup"
           label={t('tg.linkIngestGroup', { n: replacement.group.length })}
@@ -5791,6 +5798,10 @@ const MessageBubble = memo(function MessageBubble(props: {
               onMediaActivate={mediaActivate}
               onOpenContent={onOpenLink}
               openTestId="tg-link-open-app"
+              /* BUG-1376：普通频道视频详情常驻探测入口；不挂进动作白名单。 */
+              watermarkProbe={m.type === 'video' ? (
+                <TgWatermarkProbe channelId={m.chatId} messageId={m.messageId} />
+              ) : undefined}
               belowCaption={
                 <LinkEmbeds
                   text={m.caption}
