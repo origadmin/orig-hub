@@ -963,7 +963,7 @@ BUG-1375 Z1=OK Z2=OK
 - `TgCardDetail` 新增 `watermarkProbe` 承载槽，不进 `data-card-action` 白名单；普通频道视频详情挂载 `TgWatermarkProbe`，复用 `/api/tg/monitor/probe` 与 BL15 `deriveWatermarkVerdictFromStates()`，显示三态判定与逐条名单态，探测失败不影响入库动作。
 - 不改水印名单读写、入库目标选择、BL15 组合语义与既有按钮顺序。
 
-**验收证据**：`verify_bug1376_tg_ingest_watermark_ui.cjs` 常态静态 9/9 + teeth 12/12 + `--live` 12/12；`verify_bug1313_1314_single_card.cjs` teeth 5/5 + live 10/10（主入库动作合计一次）；`verify_bug1269_deep_link_ingest.cjs` 静态+牙齿 18/18 + live 27/27；`verify_bug1373_watermark_combination_verdict.cjs` 6/6、`verify_bug1362_unregistered_watermark_hidden.cjs` 5/5、`verify_tg_card_standard.cjs` 与 `verify_bug1363_action_order.cjs` 均 PASS。`npm run build`（tsc+vite）通过；`check-docs.py` fail=0。git-bug `BUG-1376`（`/_/issues/0af60ab`，OPEN）。
+**验收证据**：`verify_bug1376_tg_ingest_watermark_ui.cjs` 常态静态 9/9 + teeth 12/12 + `--live` 12/12；`verify_bug1313_1314_single_card.cjs` teeth 5/5 + live 10/10（主入库动作合计一次）；`verify_bug1269_deep_link_ingest.cjs` 静态+牙齿 18/18 + live 27/27；`verify_bug1373_watermark_combination_verdict.cjs` 6/6、`verify_bug1362_unregistered_watermark_hidden.cjs` 5/5、`verify_tg_card_standard.cjs` 与 `verify_bug1363_action_order.cjs` 均 PASS。`npm run build`（tsc+vite）通过；`check-docs.py` fail=0。交付：`bin/orig-hub.exe` 于 2026-12-15 19:55:59 更新（sha256 `1b7f770d…d6cd1a2f`，可回退备份 `bin/orig-hub.exe.retired-20261215-195624`），两个 sidecar 未变更；`check-delivery.py` PASS。git-bug `BUG-1376`（`/_/issues/0af60ab`，OPEN）。
 
 | 填写位 | 你核对的用户可见结果 | AI 侧判据（不用你填） | 请填 |
 |---|---|---|---|
