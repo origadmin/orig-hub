@@ -988,13 +988,13 @@ BUG-1376 Z1=OK Z2=OK Z3=OK
 
 **明确不改**：不改 OCR 模型/阈值；不自动写 verdict；判定权仍 100% 在人；不改 BL15 黑白未知组合语义；不在 TG 入库前探测持久化人工候选。
 
-**验收证据**：`verify_bug1377_manual_watermark_correction.cjs` 常态 `--live` 17/17（静态 9 + 纯函数 5 + 真浏览器 R0–R2，含补录 `xunse.org`/95% 与纠正 `xuns e.org`→`xunse.org`/90% 且 verdict 仍为 0）、`--teeth` 16/16；`cargo test --manifest-path download-engine/Cargo.toml -p orig-media --lib -- --test-threads=4` 568 passed / 0 failed；`npm --prefix tauri-shell run build` 通过；`check-docs.py` fail=0 warn=4 skip=2。git-bug `BUG-1377`（`/_/issues/4ed59ea`，OPEN）。
+**验收证据**：`verify_bug1377_manual_watermark_correction.cjs` 常态 `--live` 18/18（静态 9 + 纯函数 5 + 真浏览器 R0–R3，含补录 `xunse.org`/95%、纠正 `xuns e.org`→`xunse.org`/90% 保留原识别、登记黑名单后候选即时命中，全程 verdict 仍为 0）、`--teeth` 16/16；`cargo test --manifest-path download-engine/Cargo.toml -p orig-media --lib -- --test-threads=4` 568 passed / 0 failed；`npm --prefix tauri-shell run build` 通过；`check-docs.py` fail=0 warn=4 skip=2。git-bug `BUG-1377`（`/_/issues/4ed59ea`，OPEN）。
 
 | 填写位 | 你核对的用户可见结果 | AI 侧判据（不用你填） | 请填 |
 |---|---|---|---|
 | Z1 | 媒体库条目编辑框的水印候选区可输入 `xunse.org` 与可信度 95，补录后列表出现「人工 95%」 | `verify_bug1377` R1 + S1/S7/S8 | `OK` 或 `NG: ...` |
 | Z2 | 已识别错字可原位纠正文字与可信度，列表显示「原识别」，条目的官方/污染判定不被自动改写 | 同上 R2 + S3/S5 | `OK` 或 `NG: ...` |
-| Z3 | 老库升级后原 OCR 候选仍可见，补录/纠正重复文字不产生第二行；人工可信度只显示不参与自动裁定 | `verify_bug1377` S2/T1/T2 + Rust 迁移与幂等单测 | `OK` 或 `NG: ...` |
+| Z3 | 老库升级后原 OCR 候选仍可见，补录/纠正重复文字不产生第二行；登记黑名单后候选即时命中，人工可信度只显示不参与自动裁定 | `verify_bug1377` S2/R3/T1/T2 + Rust 迁移与幂等单测 | `OK` 或 `NG: ...` |
 
 ```text
 BUG-1377 Z1=OK Z2=OK Z3=OK

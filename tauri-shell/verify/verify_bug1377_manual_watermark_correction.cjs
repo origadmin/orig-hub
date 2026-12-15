@@ -145,7 +145,8 @@ async function installStub(page) {
       blacklisted: false, matchedText: null, listState: 'new', createdAt: 1765000000,
       source: 'ocr', confidence: 0, originalText: null,
     }
-    window.__bug1377 = { calls: [], candidates: [candidate], verdict: 0 }
+    window.__bug1377 = { calls: [], candidates: [candidate], blacklist: [], verdict: 0 }
+    const fold = (s) => String(s || '').trim().toLowerCase()
     window.fetch = async (input, init) => {
       const url = typeof input === 'string' ? input : input.url
       const method = ((init && init.method) || 'GET').toUpperCase()
@@ -169,7 +170,13 @@ async function installStub(page) {
         return json({ ok: true, itemVerdictWritten: body.verdict !== undefined })
       }
       if (/\/api\/media\/items\/777001\/watermark\/candidates/.test(url)) {
-        return json({ ok: true, itemId: item.id, candidates: window.__bug1377.candidates })
+        const candidates = window.__bug1377.candidates.map((c) => {
+          const hit = window.__bug1377.blacklist.find((b) => fold(b.text) === fold(c.text))
+          return hit
+            ? { ...c, blacklisted: true, matchedText: hit.text, listState: hit.state }
+            : { ...c, blacklisted: false, matchedText: null, listState: 'new' }
+        })
+        return json({ ok: true, itemId: item.id, candidates })
       }
       if (/\/api\/media\/items\?/.test(url) && method === 'GET') {
         return json({ items: [item], total: 1 })
@@ -177,8 +184,15 @@ async function installStub(page) {
       if (/\/api\/media\/items\/by-ref\?/.test(url) && method === 'GET') {
         return json({ id: item.id })
       }
-      if (/\/api\/media\/watermark-blacklist/.test(url) && method === 'POST') {
-        return json({ ok: true, id: 1 })
+      if (/\/api\/media\/watermark-blacklist$/.test(url) && method === 'GET') {
+        return json({ items: window.__bug1377.blacklist })
+      }
+      if (/\/api\/media\/watermark-blacklist$/.test(url) && method === 'POST') {
+        const id = window.__bug1377.blacklist.length + 1
+        window.__bug1377.blacklist.push({
+          id, text: body.text, state: body.state || 'black', createdAt: 1765000000,
+        })
+        return json({ id })
       }
       if (/\/api\/media\/items\/777001$/.test(url) && method === 'GET') return json(item)
       return native(input, init)
@@ -290,6 +304,28 @@ async function liveChecks() {
       corrected.calls.length === 1 && corrected.calls[0].body.confidence === 90 &&
       corrected.original.some((x) => x.includes('xuns e.org')) && corrected.verdict === 0,
       JSON.stringify(corrected))
+
+    // C5/C7：补录后的文字登记黑名单，候选命中即时刷新；名单写入不得代写 item verdict。
+    await page.evaluate(() => {
+      const input = document.querySelector('[data-testid="watermark-blacklist-input"]')
+      if (input) {
+        const setter = Object.getOwnPropertyDescriptor(input.constructor.prototype, 'value').set
+        setter.call(input, 'xunse.org')
+        input.dispatchEvent(new Event('input', { bubbles: true }))
+      }
+      document.querySelector('[data-testid="watermark-blacklist-add"]')?.click()
+    })
+    await page.waitForFunction(() => !!document.querySelector('[data-testid="watermark-candidate-blacklist-hit"]'), { timeout: 10000 })
+    const blacklisted = await page.evaluate(() => ({
+      hitRows: Array.from(document.querySelectorAll('[data-testid="watermark-candidate-row"]'))
+        .filter((r) => r.textContent?.includes('xunse.org') && r.querySelector('[data-testid="watermark-candidate-blacklist-hit"]')).length,
+      posts: window.__bug1377.calls.filter((c) => c.method === 'POST' && c.url.includes('/api/media/watermark-blacklist')),
+      verdict: window.__bug1377.verdict,
+    }))
+    check('R3 补录文字登记黑名单后候选即时命中且不写 verdict',
+      blacklisted.hitRows >= 1 && blacklisted.posts.length === 1 &&
+      blacklisted.posts[0].body.text === 'xunse.org' && blacklisted.verdict === 0,
+      JSON.stringify(blacklisted))
 
     await page.screenshot(path.join(OUT, 'manual-correction.png'))
   } finally {
