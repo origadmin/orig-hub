@@ -881,3 +881,30 @@ BUG-1368 X1=OK X2=OK
 ```text
 BUG-1370 Y1=OK Y2=OK
 ```
+
+## 四十九、2026-12-15 水印组合判定与黑水印行标记（BUG-1373，实现待验收）
+
+用户原话：「黑水印被检出,但是原标示位没有标示. 错误死循环…」「水印逻辑也是脑残, 黑->污染水印,白名单->官方水印无法去除,剩下的是未筛选的水印,没选择不清楚什么水印,我给你个水印你能直接告诉我是不是官方水印吗? 什么乱七八糟的逻辑. 如果一个视频有黑+白->污染视频,如果一个视频全白->官方视频,如果一个视频白+未知->???」
+
+**已核实事实**：① `TgFilterPanel.tsx::watermarkMarkVerdict` 只读已入库 `media_item.watermark_verdict`，未入库探测 verdict 被丢弃 ⇒ 探测出黑水印行上标示位仍为空；② 后端 `probe_mark_verdict(admitted_texts, ocr_ok)` 只要 OCR 有准入文字就判脏 2，白名单文字与未登记文字一视同仁；③ 名单态文案是「黑（水印）/白（非水印）/新」，与用户语义相反。
+
+**处置**（BL15，规格 `feature-watermark-blacklist.md §14`）：
+- 语义：黑名单=污染水印、白名单=官方水印、未登记=未知；视频态组合推导：有黑（含黑+白）→污染 2；全白（非空）→官方 1；白+未知 / 仅未知 / 中间态 / 无识别文字→未定 0；OCR 不可用→未标注 0。
+- 后端 `probe_mark_verdict(list_states, ocr_ok)` 按组合推导，`probe_frames_watermark_mark` 先查 `probe_list_states_for_texts()` 再判 verdict；前端 `deriveWatermarkVerdictFromStates()` 同口径。
+- 前端 `watermarkMarkVerdict` 组合已入库 verdict 与未入库探测派生 verdict（`Math.max`），未入库行渲染层仍只展示黑水印（BL13 保留）；登记黑/白后即时重算探测 verdict；组级聚合按组合语义；按集跳过规则命中污染判定。
+- 入库透传只写确定态 1/2（`ingestWatermarkVerdicts` / 后端 `ingest_source_verdict` 按源写入）。
+- 文案：黑=污染水印、白=官方水印、未登记=未知（媒体库 verdict 文案同步为 官方水印/污染水印）。
+
+**明确不改**：未入库行不展示 OCR 原文、水印不拦截入库（BL6/BL13）、名单三态配置与候选派生、verdict 真源字段 `media_item.watermark_verdict`。
+
+**验收证据**：`verify_bug1373_watermark_combination_verdict.cjs` 常态 6/6 + `--teeth` 14/14；`verify_watermark_manual_verdict_source.cjs` 17/17；`verify_watermark_verdict_mark.cjs` 15/15；`verify_watermark_group_probe.cjs` 33/33；`verify_bug1370_ingest_watermark_by_source.cjs` 20/20；`verify_watermark_probe_recognized_texts.cjs` 16/16；`verify_watermark_color_ingest_confirm.cjs` 14/14；Rust 单测 `watermark_candidate_tests` 14/14。`npm run build` 通过。git-bug `BUG-1373`（`/_/issues/49ec1dd`，OPEN）。
+
+| 填写位 | 你核对的用户可见结果 | AI 侧判据（不用你填） | 请填 |
+|---|---|---|---|
+| Z1 | 探测检出黑名单水印后，TG 命中行原标示位直接出现「污染水印」标记（不用先入库） | `verify_bug1373` C3 + `verify_watermark_verdict_mark` V4 | `OK` 或 `NG: ...` |
+| Z2 | 探测结果每条水印文字直接显示态：黑名单=污染水印、白名单=官方水印、未登记=未知；登记为黑/白后行标记即时刷新 | 同上 C2/C4/C6 | `OK` 或 `NG: ...` |
+| Z3 | 视频组合判定：黑+白=污染、全白=官方、白+未知或仅未知=未定；入库后媒体库按源显示对应状态 | 同上 C1/C5 + `verify_bug1370` B2/B3 | `OK` 或 `NG: ...` |
+
+```text
+BUG-1373 Z1=OK Z2=OK Z3=OK
+```

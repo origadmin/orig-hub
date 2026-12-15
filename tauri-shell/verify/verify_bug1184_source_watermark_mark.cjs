@@ -208,7 +208,7 @@ async function main() {
       !!altPatch && !/title|contentType/.test(altPatch.body), JSON.stringify(altPatch))
     let altAfter = await markState(page, altTestId)
     check('B10 alt badge flips to dirty state',
-      altAfter?.verdict === '2' && altAfter.badge.some((x) => x.includes('第三方脏水印')),
+      altAfter?.verdict === '2' && altAfter.badge.some((x) => x.includes('污染水印')),
       JSON.stringify(altAfter))
     await page.screenshot(path.resolve(__dirname, '../../verify_shots/bug1184-source-mark-dirty.png'))
 
@@ -223,7 +223,7 @@ async function main() {
       JSON.stringify(calls))
     altAfter = await markState(page, altTestId)
     check('B13 alt badge gone after clear',
-      altAfter?.verdict === '0' && !altAfter.badge.some((x) => x.includes('第三方脏水印')),
+      altAfter?.verdict === '0' && !altAfter.badge.some((x) => x.includes('污染水印')),
       JSON.stringify(altAfter))
 
     await clearWire(page)

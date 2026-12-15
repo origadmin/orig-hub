@@ -11,20 +11,20 @@
  *   - BUG-1362 W4「入库不被水印拦截」⇒ 入库照常、无确认闸门；
  *   - 本判据补的是「把识别到的脏标到源上」，与前两条正交。
  *
- * ## 判据
- *   S1 纯函数真源 `domains/tg/ingestWatermarkVerdict.ts`：按源(messageId)映射、只保留脏(2)
+ * 判据（BUG-1370，BUG-1373 扩为确定态 1/2）：
+ *   S1 纯函数真源 `domains/tg/ingestWatermarkVerdict.ts`：按源(messageId)映射、只保留确定态 1/2
  *   S2 前端 submitIngest 收集逐源 verdict 并经 enqueueCacheTask 新字段透传
  *   S3 api/tg.ts::enqueueCacheTask 参数契约带 watermarkVerdicts
  *   S4 后端 EnqueueCacheReq 带同名字段（serde rename）
  *   S5 T0 登记循环按 msg_id 写 media_item.watermark_verdict（源级真源，非集/剧级）
- *   S6 只写脏：写入条件 verdict===2；0/1/缺失不写
+ *   S6 只写确定态：写入条件 verdict===1||2；0/非法/缺失不写
  *   S7 入库不拦截：无确认闸门（W4 语义保留）
  *   S8 规格 §12.3 + CONFIRM 签收项登记
- *   B1–B6 真跑纯函数：逐源映射 / 只脏 / 同集多源互斥 / 缺失 / 非法 / 幂等
- *   T1–T6 牙齿：去透传 / 去后端字段 / 写集级 / 写正常 / 恢复闸门 / 复制第二套映射
+ *   B1–B6 真跑纯函数：逐源映射 / 确定态 1 与 2 / 同集多源互斥 / 缺失 / 非法 / 幂等
+ *   T1–T6 牙齿：去透传 / 去后端字段 / 写集级 / 写未定态 / 恢复闸门 / 复制第二套映射
  *
  * ## 真栈（--live）
- *   L1 现有库里假源注入：enqueue 带 watermarkVerdicts{msg:2} → by-refs 回读该源 verdict=2
+ *   L1 现有库里假源注入：enqueue 带 watermarkVerdicts{msg:2,msg2:1} → by-refs 回读对应 verdict
  *   L2 同批不带 verdict 的源保持 0（不误写）
  *
  * 用法：node tauri-shell/verify/verify_bug1370_ingest_watermark_by_source.cjs [--teeth] [--live]
@@ -57,9 +57,9 @@ const spec = read(SPEC_REL)
 const confirm = read(CONFIRM_REL)
 
 // --- S：结构 ---------------------------------------------------------------
-ok('S1 纯函数真源 ingestWatermarkVerdict.ts（按源映射、只保留脏 2）',
+ok('S1 纯函数真源 ingestWatermarkVerdict.ts（按源映射、只保留确定态 1/2）',
   /export function ingestWatermarkVerdicts/.test(mod)
-  && /=== 2/.test(mod)
+  && /verdict !== 1 && verdict !== 2/.test(mod)
   && /messageId/.test(mod)
   && !/update_media_item|\.execute\(|INSERT INTO/.test(mod), // 前端不写库（注释提及列名不算）
   'modLen=' + mod.length)
@@ -69,10 +69,11 @@ const submitBody = submitStart >= 0 ? panel.slice(submitStart, submitStart + 900
 ok('S2 submitIngest 收集逐源 verdict 并在 enqueue 调用里透传',
   submitBody.length > 0
   && /ingestWatermarkVerdicts\(orderedPicked, probes\)/.test(submitBody)
-  && /watermarkVerdicts:\s*ids\.length/.test(submitBody))
+  && /watermarkVerdicts:\s*\(\(\)\s*=>/.test(submitBody)
+  && /payload\[String\(id\)\] = v/.test(submitBody))
 
 ok('S3 enqueueCacheTask 参数契约 + body 序列化带 watermarkVerdicts',
-  /watermarkVerdicts\??:\s*Record<string, 2>/.test(api)
+  /watermarkVerdicts\??:\s*Record<string, 1 \| 2>/.test(api)
   && /watermarkVerdicts:\s*opts\.watermarkVerdicts/.test(api)
   && /export async function enqueueCacheTask/.test(api))
 
@@ -80,23 +81,25 @@ ok('S4 EnqueueCacheReq 带 watermarkVerdicts（serde rename）',
   /watermarkVerdicts/.test(routes)
   && /rename = "watermarkVerdicts"/.test(routes))
 
-// T0 登记循环片段：从 for msg_id 起 2000 字符
+// T0 登记循环片段：从 for msg_id 起 2200 字符
 const t0at = routes.indexOf('for msg_id in &req.message_ids')
 const t0body = t0at >= 0 ? routes.slice(t0at, t0at + 2200) : ''
-const ingestDirtyFn = (routes.match(/pub fn ingest_source_is_dirty[\s\S]{0,420}?\n}/) || [''])[0]
+const ingestVerdictFn = (routes.match(/pub fn ingest_source_verdict[\s\S]{0,520}?\n}/) || [''])[0]
 ok('S5 T0 登记循环按 msg_id 写源级 watermark_verdict',
   t0body.length > 0
   && /register_media_item_t0/.test(t0body)
   && /watermark_verdict/.test(t0body)
   && /update_media_item/.test(t0body)
-  && /ingest_source_is_dirty\(&req\.watermark_verdicts/.test(t0body))
+  && /ingest_source_verdict\(&req\.watermark_verdicts/.test(t0body))
 
-// 锚定真实 Rust 判定纯函数里的严格脏值，不能用注释里的 `=== 2`（牙齿会是假的）。
-ok('S6 只写脏：纯函数严格判 2（0/1/非法不写）',
-  /fn ingest_source_is_dirty/.test(ingestDirtyFn)
-  && /Some\(&crate::media::WATERMARK_VERDICT_DIRTY\)|Some\(&2\)/.test(ingestDirtyFn)
-  && !/Some\(&1\)|>=\s*0/.test(ingestDirtyFn),
-  'fnLen=' + ingestDirtyFn.length)
+// 锚定真实 Rust 判定纯函数里的确定态 1/2，不能用注释里的值（牙齿会是假的）。
+ok('S6 只写确定态 1/2：纯函数接受 ORIGINAL/DIRTY，其余 None',
+  /fn ingest_source_verdict/.test(ingestVerdictFn)
+  && /WATERMARK_VERDICT_ORIGINAL/.test(ingestVerdictFn)
+  && /WATERMARK_VERDICT_DIRTY/.test(ingestVerdictFn)
+  && /_ => None/.test(ingestVerdictFn)
+  && !/>=\s*0/.test(ingestVerdictFn),
+  'fnLen=' + ingestVerdictFn.length)
 
 ok('S7 入库不拦截：主入口无确认闸门',
   !/confirmWatermarkAccept/.test(submitBody)
@@ -124,16 +127,16 @@ const probe = (verdict) => ({ pending: false, error: null, result: verdict === n
 
 if (m && typeof m.ingestWatermarkVerdicts === 'function') {
   const f = m.ingestWatermarkVerdicts
-  ok('B1 脏单元按源映射（单元 A 两源都写 2）',
+  ok('B1 污染单元按源映射（单元 A 两源都写 2）',
     JSON.stringify(f([unit('a', [11, 12])], { a: probe(2) })) === JSON.stringify({ 11: 2, 12: 2 }),
     JSON.stringify(f([unit('a', [11, 12])], { a: probe(2) })))
 
-  ok('B2 正常/未标注单元不写（0/1 留给人裁定）',
-    Object.keys(f([unit('a', [11])], { a: probe(1) })).length === 0
+  ok('B2 官方(1)按源写 1；未定(0)不写',
+    JSON.stringify(f([unit('a', [11])], { a: probe(1) })) === JSON.stringify({ 11: 1 })
     && Object.keys(f([unit('b', [12])], { b: probe(0) })).length === 0)
 
-  ok('B3 同集多源互斥（只有脏单元的源被写）',
-    JSON.stringify(f([unit('a', [11]), unit('b', [12])], { a: probe(2), b: probe(1) })) === JSON.stringify({ 11: 2 }),
+  ok('B3 同集多源互斥（污染=2 / 官方=1 各写各的）',
+    JSON.stringify(f([unit('a', [11]), unit('b', [12])], { a: probe(2), b: probe(1) })) === JSON.stringify({ 11: 2, 12: 1 }),
     JSON.stringify(f([unit('a', [11]), unit('b', [12])], { a: probe(2), b: probe(1) })))
 
   ok('B4 无探测/探测未完成不写',
@@ -162,8 +165,8 @@ if (m && typeof m.ingestWatermarkVerdicts === 'function') {
 if (process.argv.includes('--teeth')) {
   const mutant = (label, broken) => ok('牙齿 ' + label, broken, '改坏未让判据变红')
 
-  const noPass = panel.replace('watermarkVerdicts: ids.length', 'goneVerdicts: ids.length')
-  mutant('T1 前端去透传必红', noPass !== panel && !/watermarkVerdicts:\s*ids\.length/.test(noPass))
+  const noPass = panel.replace('watermarkVerdicts: (() =>', 'goneVerdicts: (() =>')
+  mutant('T1 前端去透传必红', noPass !== panel && !/watermarkVerdicts:\s*\(\(\)\s*=>/.test(noPass))
 
   const noApiField = api.replace('watermarkVerdicts: opts.watermarkVerdicts', 'goneVerdicts: opts.goneVerdicts')
   mutant('T2 去 API body 序列化必红', noApiField !== api && !/watermarkVerdicts:\s*opts\.watermarkVerdicts/.test(noApiField))
@@ -171,8 +174,8 @@ if (process.argv.includes('--teeth')) {
   const toSeries = t0body.replace('watermark_verdict', 'series_watermark_verdict')
   mutant('T3 写集级字段必红', toSeries !== t0body && !t0body.includes('series_watermark_verdict') && /series_watermark_verdict/.test(toSeries))
 
-  const writeClean = ingestDirtyFn.replace('Some(&crate::media::WATERMARK_VERDICT_DIRTY)', 'Some(&1)')
-  mutant('T4 写正常态必红', writeClean !== ingestDirtyFn && /Some\(&1\)/.test(writeClean) && !/Some\(&crate::media::WATERMARK_VERDICT_DIRTY\)/.test(writeClean))
+  const writeUnknown = ingestVerdictFn.replace('_ => None', '_ => Some(0)')
+  mutant('T4 写未定态必红', writeUnknown !== ingestVerdictFn && !/_ => None/.test(writeUnknown))
 
   const restoreGate = submitBody.replace('setIngesting(true)', 'await confirmWatermarkAccept(); setIngesting(true)')
   mutant('T5 恢复入库闸门必红', restoreGate !== submitBody && /confirmWatermarkAccept/.test(restoreGate))
@@ -214,8 +217,9 @@ async function live() {
 
   const chat = 99001370
   const dirtyMsg = 9900137001
-  const cleanMsg = 9900137002
-  const refs = [`${chat}:${dirtyMsg}`, `${chat}:${cleanMsg}`]
+  const officialMsg = 9900137002
+  const cleanMsg = 9900137003
+  const refs = [`${chat}:${dirtyMsg}`, `${chat}:${officialMsg}`, `${chat}:${cleanMsg}`]
   const refQuery = `/api/media/items/by-refs?source=tg&refs=${encodeURIComponent(refs.join(','))}&withWatermark=true`
   let taskId = null
   let createdIds = []
@@ -252,9 +256,9 @@ async function live() {
 
     const enq = await post(ep.tg + '/api/tg/cache/tasks', {
       chatId: chat,
-      messageIds: [dirtyMsg, cleanMsg],
+      messageIds: [dirtyMsg, officialMsg, cleanMsg],
       titleHint: 'verify-bug1370',
-      watermarkVerdicts: { [String(dirtyMsg)]: 2 },
+      watermarkVerdicts: { [String(dirtyMsg)]: 2, [String(officialMsg)]: 1 },
     })
     ok('L0 带逐源 verdict 入队成功', enq.status === 200 || enq.status === 201, JSON.stringify(enq).slice(0, 200))
     if (enq.status !== 200 && enq.status !== 201) return
@@ -263,12 +267,13 @@ async function live() {
 
     const rd = await readRefs()
     createdIds = Object.values(rd.ids || {}).map(Number).filter(Number.isFinite)
-    ok('L1 by-refs 回读成功（T0 入队前已落库）', createdIds.length === 2, JSON.stringify(rd).slice(0, 240))
-    if (createdIds.length !== 2) return
+    ok('L1 by-refs 回读成功（T0 入队前已落库）', createdIds.length === 3, JSON.stringify(rd).slice(0, 240))
+    if (createdIds.length !== 3) return
     const wms = rd.watermarks || {}
-    ok('L2 脏源按源写入 verdict=2', wms[refs[0]]?.verdict === 2, JSON.stringify(wms))
-    ok('L3 同批未标的源保持 0（不误写、不按集扩散）',
-      wms[refs[1]] === undefined || wms[refs[1]]?.verdict === 0,
+    ok('L2 污染源按源写入 verdict=2', wms[refs[0]]?.verdict === 2, JSON.stringify(wms))
+    ok('L3 官方源按源写入 verdict=1', wms[refs[1]]?.verdict === 1, JSON.stringify(wms))
+    ok('L3b 同批未定的源保持 0（不误写、不按集扩散）',
+      wms[refs[2]] === undefined || wms[refs[2]]?.verdict === 0,
       JSON.stringify(wms))
   } finally {
     // 真栈夹具清理：本判据只写两个专用假 ref，删失败必须 FAIL，不能静默污染真库。

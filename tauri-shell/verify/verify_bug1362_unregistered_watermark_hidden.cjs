@@ -49,11 +49,15 @@ ok('W3 入库前无水印确认闸门',
   && !/ingestWatermarkConfirm/.test(P)
   && !/tg-watermark-ingest-targets/.test(P))
 
-// W4：入库提交不读水印状态。
+// W4：入库提交不读水印状态做闸门（BUG-1370/1373 只按源透传标示载荷，不拦入库）。
 const submitStart = P.indexOf('const submitIngest')
-const submitBody = submitStart >= 0 ? P.slice(submitStart, submitStart + 4000) : ''
-ok('W4 入库提交不读水印状态',
-  submitBody.length > 0 && !/watermark|wmTargets/i.test(submitBody))
+const submitBody = submitStart >= 0 ? P.slice(submitStart, submitStart + 9000) : ''
+ok('W4 入库提交不读水印状态做闸门',
+  submitBody.length > 0
+  && !/confirmWatermarkAccept/.test(submitBody)
+  && !/watermarkConfirmTargetsOf/.test(submitBody)
+  && !/ingestWatermarkConfirm/.test(submitBody)
+  && !/if\s*\([^)]*watermark/i.test(submitBody))
 
 // W5：媒体库三态标识仍在。
 const MEDIA = read('tauri-shell/src/components/media/MediaCard.tsx')

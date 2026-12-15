@@ -2561,27 +2561,27 @@ pub(crate) async fn enqueue_cache_task_core(
                 ));
             }
         };
-        // BUG-1370：探测识别出的脏水印按**源**写入 media_item.watermark_verdict。
-        // 只写脏值 2（严格相等：0/1/非法一律不写，不替人标正常=D1）；
+        // BUG-1373：探测识别出的水印判定按**源**写入 media_item.watermark_verdict。
+        // 只写确定态：1（官方：全白）/ 2（污染：含黑）；0/非法/缺失一律不写（保持未标注）。
         // 键是 messageId 字符串，写入目标是刚登记的**该源条目**（不是剧集/集）。
         // 复用 PATCH 同一个 update_media_item 内核（含三态校验），不造第二条写路径。
         // 标示失败不阻断入库（与 W4「不被水印拦截」一致）：如实记日志，不谎报成功也不回滚。
-        if ingest_source_is_dirty(&req.watermark_verdicts, *msg_id) {
+        if let Some(verdict) = ingest_source_verdict(&req.watermark_verdicts, *msg_id) {
             let patch = crate::media::ItemPatch {
-                watermark_verdict: Some(2),
+                watermark_verdict: Some(verdict),
                 ..Default::default()
             };
             match st.store.update_media_item(item_id, &patch).await {
                 Ok(true) => st.push_log(&format!(
-                    "BUG-1370: tg:{}:{} (item {}) marked watermark_verdict=2 from probe at T0",
+                    "BUG-1373: tg:{}:{} (item {}) marked watermark_verdict={verdict} from probe at T0",
                     req.chat_id, msg_id, item_id
                 )),
                 Ok(false) => st.push_log(&format!(
-                    "BUG-1370 WARN: item {item_id} disappeared before watermark mark (tg:{}:{msg_id})",
+                    "BUG-1373 WARN: item {item_id} disappeared before watermark mark (tg:{}:{msg_id})",
                     req.chat_id
                 )),
                 Err(e) => st.push_log(&format!(
-                    "BUG-1370 WARN: failed to mark watermark_verdict=2 on item {item_id} (tg:{}:{msg_id}): {e}",
+                    "BUG-1373 WARN: failed to mark watermark_verdict={verdict} on item {item_id} (tg:{}:{msg_id}): {e}",
                     req.chat_id
                 )),
             }
@@ -8696,36 +8696,48 @@ fn probe_cancelled_result(reason: &str) -> serde_json::Value {
         "cached": false,
         "cancelled": true,
         "frames": frames,
-        "watermark": probe_mark_verdict_at(&[], false, "probe-cancelled"),
+        "watermark": probe_mark_verdict_at(&[], &[], false, "probe-cancelled"),
     })
 }
 
-/// 探测帧 OCR → 行级标记真源（2026-12-11 用户终局裁定 #38–#40）。
-/// 只有两态可见：脏水印(verdict=2)/正常(verdict=1)；`ocr_ok=false` ⇒ 未标注(0)，
-/// 绝不静默出「正常」。名单配置（黑/白/中间）与此正交：名单不是标记。
+/// 探测帧 OCR → 行级标记真源（BUG-1373，2026-12-15 用户裁定：黑=污染、白=官方、未知=未定）。
 ///
-/// `admitted_texts` = 已过「文字长度 + 命中≥2帧 + 首末跨度≥30s」准入的归并簇文字。
+/// 组合推导（`list_states` = 每条已准入识别文字在 `watermark_blacklist` 里的态）：
+///   - OCR 不可用/无帧 → 0 未标注（绝不冒充官方）
+///   - 任一条命中黑名单 → 2 污染视频（黑+白 也判污染）
+///   - 非空且全部命中白名单 → 1 官方视频
+///   - 其余（白+未知 / 仅未知 / 中间态 / 无识别文字）→ 0 未定
 /// 纯函数：不读库、不碰插件、不写 verdict 真源，判据可脱离 OCR 单测。
-pub fn probe_mark_verdict(admitted_texts: &[String], ocr_ok: bool) -> i64 {
+pub fn probe_mark_verdict(list_states: &[&str], ocr_ok: bool) -> i64 {
     if !ocr_ok {
         return crate::media::WATERMARK_VERDICT_UNKNOWN
     }
-    if admitted_texts.is_empty() {
-        crate::media::WATERMARK_VERDICT_ORIGINAL
-    } else {
-        crate::media::WATERMARK_VERDICT_DIRTY
+    if list_states.iter().any(|s| *s == "black") {
+        return crate::media::WATERMARK_VERDICT_DIRTY
     }
+    if !list_states.is_empty() && list_states.iter().all(|s| *s == "white") {
+        return crate::media::WATERMARK_VERDICT_ORIGINAL
+    }
+    crate::media::WATERMARK_VERDICT_UNKNOWN
 }
 
-/// BUG-1370：入队载荷里某个**源**（messageId）是否要在入库那一刻写入脏水印标示。
+/// BUG-1373：入队载荷里某个**源**（messageId）在入库那一刻要写入的水印判定。
 ///
-/// 纯函数：只读映射，不碰 DB / 名单 / OCR。严格 `== Some(&2)` —— 0/1/null/非法/缺失
-/// 一律不写（BUG-1352 D1：不替人标正常；BUG-1362 W4：不拦入库）。判据可脱离 HTTP 真跑。
-pub fn ingest_source_is_dirty(
+/// 只接受确定态：1（官方：全白）/ 2（污染：含黑）；0/非法/缺失一律不写（保持未标注）。
+/// 纯函数：只读映射，不碰 DB / 名单 / OCR。BUG-1362 W4：不拦入库。
+pub fn ingest_source_verdict(
     verdicts: &std::collections::HashMap<String, i64>,
     msg_id: i64,
-) -> bool {
-    verdicts.get(&msg_id.to_string()) == Some(&crate::media::WATERMARK_VERDICT_DIRTY)
+) -> Option<i64> {
+    match verdicts.get(&msg_id.to_string()).copied() {
+        Some(v)
+            if v == crate::media::WATERMARK_VERDICT_ORIGINAL
+                || v == crate::media::WATERMARK_VERDICT_DIRTY =>
+        {
+            Some(v)
+        }
+        _ => None,
+    }
 }
 
 /// 把探测抽出的 JPEG 帧（dataUrl）拼成一张内存雪碧图，直接送 watermark-detect 插件 OCR。
@@ -8742,7 +8754,7 @@ async fn probe_frames_watermark_mark(
     use base64::Engine;
     let detector = match st.watermark_detector.as_ref() {
         Some(d) => d,
-        None => return probe_mark_verdict_at(&[], false, "watermark-ocr-engine-unavailable"),
+        None => return probe_mark_verdict_at(&[], &[], false, "watermark-ocr-engine-unavailable"),
     };
     // dataUrl → JPEG 字节 → 统一缩放到同一格尺寸（探测帧分辨率本就一致；防御性归一化）。
     let mut tiles: Vec<image::RgbImage> = Vec::with_capacity(frames.len());
@@ -8754,12 +8766,12 @@ async fn probe_frames_watermark_mark(
         tiles.push(img.to_rgb8());
     }
     if tiles.is_empty() {
-        return probe_mark_verdict_at(&[], false, "no-decodable-probe-frames")
+        return probe_mark_verdict_at(&[], &[], false, "no-decodable-probe-frames")
     }
     let tw = tiles.iter().map(|t| t.width()).max().unwrap_or(0);
     let th = tiles.iter().map(|t| t.height()).max().unwrap_or(0);
     if tw == 0 || th == 0 {
-        return probe_mark_verdict_at(&[], false, "probe-frame-zero-size")
+        return probe_mark_verdict_at(&[], &[], false, "probe-frame-zero-size")
     }
     let cols = tiles.len() as u32;
     let mut sprite = image::RgbImage::new(tw * cols, th);
@@ -8773,7 +8785,7 @@ async fn probe_frames_watermark_mark(
         uuid::Uuid::new_v4()
     ));
     if sprite.save(&tmp).is_err() {
-        return probe_mark_verdict_at(&[], false, "probe-sprite-write-failed")
+        return probe_mark_verdict_at(&[], &[], false, "probe-sprite-write-failed")
     }
     // 五帧等距抽自 10/30/50/70/90% ⇒ 相邻帧间隔 = 时长 * 20%。
     // 这样 span_sec 与时间轴同口径，复用候选准入的 T_min=30s 判据。
@@ -8802,17 +8814,21 @@ async fn probe_frames_watermark_mark(
                     admitted.push(cluster.text.clone());
                 }
             }
-            // 2026-12-11 用户 NG：识别出的文字必须「可见 + 带名单态 + 可登记」。
-            // listStates 只是给人快速确认的可视化选择，绝不参与 verdict、不拦截入库。
-            let mut payload = probe_mark_verdict_at(&admitted, true, "");
+            // BUG-1373：先查每条识别文字的名单态，再按组合规则推导视频 verdict
+            // （黑=污染 / 全白=官方 / 白+未知或仅未知=未定）。名单是判定的输入，不是门禁。
             let states = probe_list_states_for_texts(st, &admitted).await;
+            let state_names: Vec<&str> = states
+                .iter()
+                .filter_map(|v| v.get("state").and_then(|x| x.as_str()))
+                .collect();
+            let mut payload = probe_mark_verdict_at(&admitted, &state_names, true, "");
             if let serde_json::Value::Object(ref mut m) = payload {
                 m.insert("listStates".to_string(), json!(states));
             }
             payload
         }
         Err(e) => {
-            probe_mark_verdict_at(&[], false, &format!("watermark-detect-plugin-failed: {e}"))
+            probe_mark_verdict_at(&[], &[], false, &format!("watermark-detect-plugin-failed: {e}"))
         }
     };
     let _ = std::fs::remove_file(&tmp);
@@ -8859,9 +8875,14 @@ async fn probe_list_states_for_texts(
 }
 
 /// verdict 标记的完整下发结构（verdict 真源 + 证据文字 + 原因）。
-fn probe_mark_verdict_at(texts: &[String], ocr_ok: bool, reason: &str) -> serde_json::Value {
+fn probe_mark_verdict_at(
+    texts: &[String],
+    list_states: &[&str],
+    ocr_ok: bool,
+    reason: &str,
+) -> serde_json::Value {
     json!({
-        "verdict": probe_mark_verdict(texts, ocr_ok),
+        "verdict": probe_mark_verdict(list_states, ocr_ok),
         "texts": texts,
         "reason": if reason.is_empty() { serde_json::Value::Null } else { json!(reason) },
         "ocrOk": ocr_ok,
@@ -9237,7 +9258,7 @@ pub async fn probe_tg_media(
             "cached": false,
             "cancelled": false,
             "frames": OFFSETS.iter().map(|pct| probe_unknown_frame(*pct, "探测未完成")).collect::<Vec<_>>(),
-            "watermark": probe_mark_verdict_at(&[], false, "probe-incomplete"),
+            "watermark": probe_mark_verdict_at(&[], &[], false, "probe-incomplete"),
         }),
     };
     value["cached"] = json!(false);
@@ -24791,38 +24812,55 @@ mod ohc_route_tests {
 mod watermark_candidate_tests {
     use super::*;
 
-    /// BUG-1370：按源判定只认脏值 2；0/1/非法/缺失一律不写（D1 不替人标正常）。
+    /// BUG-1373：按源判定只写确定态 1/2；0/非法/缺失一律不写（保持未标注）。
     #[test]
-    fn ingest_source_is_dirty_only_accepts_exact_two_bug1370() {
+    fn ingest_source_verdict_writes_only_determinate_bug1373() {
         use std::collections::HashMap;
         let mut m = HashMap::new();
         m.insert("11".to_string(), 2);
         m.insert("12".to_string(), 1);
         m.insert("13".to_string(), 0);
         m.insert("14".to_string(), 3);
-        assert!(ingest_source_is_dirty(&m, 11));
-        assert!(!ingest_source_is_dirty(&m, 12));
-        assert!(!ingest_source_is_dirty(&m, 13));
-        assert!(!ingest_source_is_dirty(&m, 14));
-        assert!(!ingest_source_is_dirty(&m, 99)); // 未探测的源不写
+        assert_eq!(ingest_source_verdict(&m, 11), Some(2));
+        assert_eq!(ingest_source_verdict(&m, 12), Some(1));
+        assert_eq!(ingest_source_verdict(&m, 13), None);
+        assert_eq!(ingest_source_verdict(&m, 14), None);
+        assert_eq!(ingest_source_verdict(&m, 99), None); // 未探测的源不写
         let empty: HashMap<String, i64> = HashMap::new();
-        assert!(!ingest_source_is_dirty(&empty, 11));
+        assert_eq!(ingest_source_verdict(&empty, 11), None);
     }
 
     #[test]
-    fn probe_mark_verdict_has_only_dirty_and_normal_bug_wm_mark() {
-        // 用户 #40：只有脏水印(2)/正常(1)；ocr_ok=false ⇒ 未标注(0)，不冒充正常。
-        assert_eq!(probe_mark_verdict(&[], false), crate::media::WATERMARK_VERDICT_UNKNOWN);
-        assert_eq!(probe_mark_verdict(&[], true), crate::media::WATERMARK_VERDICT_ORIGINAL);
+    fn probe_mark_verdict_combines_list_states_bug1373() {
+        use crate::media::{
+            WATERMARK_VERDICT_DIRTY, WATERMARK_VERDICT_ORIGINAL, WATERMARK_VERDICT_UNKNOWN,
+        };
+        // OCR 不可用/无帧 ⇒ 未标注(0)，绝不冒充官方。
+        assert_eq!(probe_mark_verdict(&[], false), WATERMARK_VERDICT_UNKNOWN);
+        assert_eq!(probe_mark_verdict(&["white"], false), WATERMARK_VERDICT_UNKNOWN);
+        // 全白（非空且全部白名单）⇒ 官方(1)。
+        assert_eq!(probe_mark_verdict(&["white"], true), WATERMARK_VERDICT_ORIGINAL);
         assert_eq!(
-            probe_mark_verdict(&["yeguodj.com".to_string()], true),
-            crate::media::WATERMARK_VERDICT_DIRTY
+            probe_mark_verdict(&["white", "white"], true),
+            WATERMARK_VERDICT_ORIGINAL
         );
-        // 名单配置不参与：同一个 admitted 列表在不同名单下 verdict 恒定。
+        // 有黑（含黑+白）⇒ 污染(2)。
+        assert_eq!(probe_mark_verdict(&["black"], true), WATERMARK_VERDICT_DIRTY);
         assert_eq!(
-            probe_mark_verdict(&["yeguodj.com".to_string()], true),
-            crate::media::WATERMARK_VERDICT_DIRTY
+            probe_mark_verdict(&["black", "white"], true),
+            WATERMARK_VERDICT_DIRTY
         );
+        // 白+未知 / 仅未知 / 中间态 / 无识别文字 ⇒ 未定(0)。
+        assert_eq!(
+            probe_mark_verdict(&["white", "new"], true),
+            WATERMARK_VERDICT_UNKNOWN
+        );
+        assert_eq!(probe_mark_verdict(&["new"], true), WATERMARK_VERDICT_UNKNOWN);
+        assert_eq!(
+            probe_mark_verdict(&["white", "middle"], true),
+            WATERMARK_VERDICT_UNKNOWN
+        );
+        assert_eq!(probe_mark_verdict(&[], true), WATERMARK_VERDICT_UNKNOWN);
     }
 
     #[test]

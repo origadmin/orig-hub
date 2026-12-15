@@ -3,10 +3,10 @@ status: decided
 topic: media-library
 module: engine+shell
 date: 2026-12-09
-decided-by: 用户裁定（2026-12-09「检查出的视频帧水印带上标识,是否是黑名单列表中的. 入库筛选看标识快速确认」；2026-12-11「识别->登记列表->配置黑/白/中间态名单，新->标识提示，旧->标注黑」；2026-12-11 终局 #38–#40「两处都要 / 标记一条，配置名单不是一条 / 只有脏水印标记和正常标记」；2026-12-11 23:55「水印颜色代表黑/白/未确认，水印本身标识内容，入库需确认是否接受该水印」）
-decided-at: 2026-12-09 / 2026-12-11
-landed-in: 2026-12-09（BUG-1250 黑名单标识）；2026-12-11 扩为三态名单；2026-12-11 终局标记改 verdict 真源（BL5）；2026-12-11 半透明水印 OCR 能力修复（BL7）；2026-12-11 OCR 后端终局换 PP-OCRv5（BL8）
-superseded-by: BL4 的「new/黑/白/中间 分类徽标作为标记」部分由 BL5 取代（名单**配置**三态继续有效）
+decided-by: 用户裁定（2026-12-09「检查出的视频帧水印带上标识,是否是黑名单列表中的. 入库筛选看标识快速确认」；2026-12-11「识别->登记列表->配置黑/白/中间态名单，新->标识提示，旧->标注黑」；2026-12-11 终局 #38–#40「两处都要 / 标记一条，配置名单不是一条 / 只有脏水印标记和正常标记」；2026-12-11 23:55「水印颜色代表黑/白/未确认，水印本身标识内容，入库需确认是否接受该水印」；2026-12-15「黑->污染水印,白名单->官方水印,剩下的是未筛选的水印…如果一个视频有黑+白->污染视频,如果一个视频全白->官方视频」）
+decided-at: 2026-12-09 / 2026-12-11 / 2026-12-15
+landed-in: 2026-12-09（BUG-1250 黑名单标识）；2026-12-11 扩为三态名单；2026-12-11 终局标记改 verdict 真源（BL5）；2026-12-11 半透明水印 OCR 能力修复（BL7）；2026-12-11 OCR 后端终局换 PP-OCRv5（BL8）；2026-12-15 组合判定（BL15 / BUG-1373）
+superseded-by: BL4 的「new/黑/白/中间 分类徽标作为标记」部分由 BL5 取代；BL12 的「探测 verdict 不参与判定」由 BL15 取代（名单**配置**三态继续有效）
 scope: ① 行级水印标记（verdict 0/1/2，展示为黑/白/未确认三色）——入库前探测帧 OCR 与入库后 detect 同源，单条与组同路径；② 水印候选文字三态名单（黑/白/中间）作为**配置**：可编辑文字列表 + 候选面板注释；③ 未入库行只展示黑水印、不展示 OCR 原文；④ 水印不影响入库；入库后媒体库正确标识（BL13 推翻 BL11 的③④）。标记与名单正交，不把判定权交给机器
 enforced-by: 规格先行于代码；行级标记唯一真源 = watermark_verdict（BL5）；名单命中只是配置注释不写 verdict；原厂/第三方裁定权 100% 在人（WM6 不推翻）
 ref: BUG-1250；docs/design/specs/feature-watermark-candidate-backend.md；docs/design/decisions/watermark-detection-plugin-assessment-2026-12-02.md §4.3/WM5/WM6
@@ -40,7 +40,8 @@ ref: BUG-1250；docs/design/specs/feature-watermark-candidate-backend.md；docs/
 | `BL10` | 2026-12-11 用户功能层 NG：识别已可用，但「针对单个视频、一组有多个视频」「识别组件占位太大」「配置里没有黑/白名单设置」「水印入哪里、下次直接失败规则从哪里来」。裁定：① 组内**全部** video 成员逐个探测，有界并发 3 路，verdict 取最脏、文字去重；② 主/副入口探测结果**默认折叠一行**，展开才渲染五帧与文字；③ 设置页补黑/白/中间名单配置，探测登记态可选；④ 新增**独立、默认关闭**的水印命中筛选规则，按集生效、可手动覆盖，规则来源=探测脏 verdict 或名单黑态，不推翻 BL6「黑 != 不可入库」 | 本文件 §11；`verify_watermark_group_probe.cjs` | 「一组有多个视频，且整个识别组件在卡片中占位太大…这些都是之前讨论确定的内容」/「探测组内全部视频（推荐）」/「默认折叠一行（推荐）」/「2,3 可以针对集做规则水印验证」 |
 | `BL11` | 2026-12-11 23:55 用户截图（红字「第三方脏水印」）语义裁定：① 水印**颜色**代表黑/白/未确认三态（verdict 2→黑、1→白、0→未确认，未确认必须可见，不再隐藏）；② **水印文字本身是内容标识**，让用户确认「是什么水印」，折叠行可见、与展开区同源；③ **入库前必须让用户确认是否接受该水印**，取消整批不入队、确认才入队。三者是 verdict 展示语义 + 会话闸门，不写库、不新增决策状态、不推翻 BL5/BL10 的 verdict 唯一真源与三态不门禁 | 本文件 §12；`verify_watermark_color_ingest_confirm.cjs` | 「水印颜色代表黑/白/未确认. 水印本身标识内容,确认是什么水印. 用户入库需要确认是否能接受该水印」 |
 | `BL13` | 2026-12-14 用户截图（行内 `未标注 hddj42.comwb 黄豆短剧`）裁定：① 未入库**不展示** OCR 解析出的水印原文；② 该位置**只展示黑水印**（verdict=2），未标注/干净不占位；③ 水印是否黑**不影响入库**（无确认闸门）；④ 入库后媒体库三态标识必须正确。推翻 BL11 的文字内容标识与入库确认闸门，保留 BL5/BL12 的 verdict 唯一真源与「黑 != 不可入库」 | 本文件 §12；`TgFilterPanel.tsx`；`TgPanel.tsx`；`verify_bug1362_unregistered_watermark_hidden.cjs`；`verify_watermark_color_ingest_confirm.cjs`；git-bug BUG-1362 `6d4967e` | 「没入库的水印不应该展示…这里不是展示你解析出来水印的地方,而是展示黑水印的地方」 |
-| `BL12` | 2026-12-12 用户 D1 裁定「配置中人为标示,不然为什么要3个选项,而不是黑/白?」：verdict 只由用户在配置里人工写入，探测 OCR 认出文字不得机器标脏；TG 行标记与按集跳过规则都不读探测 verdict，只读人工 verdict / 配置黑态名单。收紧 BL2/BL5 的「裁定权在人」，不改 BL11 三色语义与 BUG-1350 选主 | 本文件 §13；`watermarkVerdict.ts`；`verify_watermark_manual_verdict_source.cjs`；`verify_watermark_verdict_mark.cjs` V4/V5 | 「水印没有标脏,但是回馈显示"第三方脏水印"」/「D1 配置中人为标示」 |
+| `BL12` | 2026-12-12 用户 D1 裁定「配置中人为标示,不然为什么要3个选项,而不是黑/白?」：verdict 只由用户在配置里人工写入，探测 OCR 认出文字不得机器标脏；TG 行标记与按集跳过规则都不读探测 verdict，只读人工 verdict / 配置黑态名单。收紧 BL2/BL5 的「裁定权在人」，不改 BL11 三色语义与 BUG-1350 选主。**2026-12-15 由 BL15 取代**（探测 verdict 改由名单态组合推导，不再只认人为黑态；人工 verdict 仍在媒体库条目编辑与已入库汇总中保留） | 本文件 §13；`watermarkVerdict.ts`；`verify_watermark_manual_verdict_source.cjs`；`verify_watermark_verdict_mark.cjs` V4/V5 | 「水印没有标脏,但是回馈显示"第三方脏水印"」/「D1 配置中人为标示」 |
+| `BL15` | 2026-12-15 用户截图 NG：黑水印被检出但行标示位为空；水印逻辑混乱。裁定：**黑名单=污染水印、白名单=官方水印、未登记=未知**；视频态按组合推导——有黑（黑+白）=污染(2)、全白=官方(1)、白+未知/仅未知/中间态/无文字=未定(0)、OCR 不可用=未标注(0)；探测先查名单态再判 verdict，前端行标记组合已入库与探测派生 verdict（未入库行仍只渲染黑，BL13 保留），入库透传确定态 1/2；文案改 污染水印/官方水印/未知。**推翻 BL12 的「探测 verdict 不参与、只认人为黑态」**，保留 BL6/BL13「不拦入库」 | 本文件 §14；`routes.rs::probe_mark_verdict`；`TgFilterPanel.tsx::watermarkMarkVerdict`；`verify_bug1373_watermark_combination_verdict.cjs`；`verify_watermark_manual_verdict_source.cjs`；`verify_watermark_verdict_mark.cjs`；git-bug BUG-1373 `49ec1dd` | 「黑水印被检出,但是原标示位没有标示」/「黑->污染水印,白名单->官方水印,剩下的是未筛选的水印…如果一个视频有黑+白->污染视频,如果一个视频全白->官方视频,如果一个视频白+未知->???」 |
 
 ## 1. 模块定位与边界
 
@@ -64,7 +65,7 @@ ref: BUG-1250；docs/design/specs/feature-watermark-candidate-backend.md；docs/
 4. 空白/纯标点名单项拒绝写入（避免全命中）。
 5. 派生结果字段 `listState: 'new'|'black'|'white'|'middle'` + `matchedText: string|null`（命中的那条名单原文），随候选 view 下发，**仅作候选面板的配置注释**；`blacklisted: bool` 保留为 `listState==='black'` 的兼容字段。
 6. 未登记（无命中）= `new`，是候选面板的**待配置对象**（不是行级标记）；已登记按该条 state 标注，多条命中时按 black > middle > white 取代表态。**TG 入库行的标记不走这套分类**（BL5）。
-7. **行级标记（BL5 唯一真源）**：verdict 0 未标注 / 1 正常 / 2 脏水印。入库前 `probe_tg_media` 把抽样帧拼雪碧图送 watermark-detect OCR，按文字归并命中≥2 帧且首末跨度≥30s 准入 → 有准入文字判脏(2)、OCR 正常执行无准入文字判正常(1)、OCR 不可用/无帧判未标注(0)；入库后 `GET by-refs?withWatermark=true` 直接下发 `media_item.watermark_verdict`。单条视频与相册组同一路径（不按 isAlbum 分支）。空名单也能出标记。
+7. **行级标记（BL5 唯一真源，BL15 组合口径）**：verdict 0 未标注 / 1 官方 / 2 污染。入库前 `probe_tg_media` 把抽样帧拼雪碧图送 watermark-detect OCR，按文字归并命中≥2 帧且首末跨度≥30s 准入 → 查每条准入文字在 `watermark_blacklist` 的态 → 组合推导：有黑(含黑+白)判污染(2)、非空全白判官方(1)、其余(白+未知/仅未知/中间态/无文字)判未定(0)、OCR 不可用/无帧判未标注(0)；入库后 `GET by-refs?withWatermark=true` 直接下发 `media_item.watermark_verdict`。单条视频与相册组同一路径（不按 isAlbum 分支）。
 
 ## 3. 数据模型
 
@@ -91,13 +92,13 @@ CREATE TABLE IF NOT EXISTS watermark_blacklist (
 
 - 候选端点 `GET /api/media/items/:id/watermark/candidates` 的每条候选带 `listState` / `blacklisted`（兼容） / `matchedText`（实时派生）。
 - `GET /api/media/items/by-refs?...&withWatermark=true` 附带 `watermarks: { ref: {verdict} }`（BL5：0/1/2，来自 `media_item.watermark_verdict`），一次请求给 TG 入库行标记，禁止逐行 N+1；未入库的 ref 不出现，不误报成正常。后端 bool 只认 `true/false`，传 `1` 会 400。
-- `POST /api/tg/monitor/probe` 结果附带 `watermark: {verdict,texts,reason,ocrOk}`（BL5：入库前探测帧 OCR 标记），与单条/相册共用；不写库、不读名单。
+- `POST /api/tg/monitor/probe` 结果附带 `watermark: {verdict,texts,reason,ocrOk,listStates}`（BL5/BL15：入库前探测帧 OCR 标记，名单态参与组合推导），与单条/相册共用；不写库。
 - 名单端点与候选读端点都是纯读/轻写，**不触发** ffprobe / 缩略图生成。
 
 ## 5. 前端落点
 
 - **TG 命中/组行——唯一主标记（BL5）**：`TgFilterPanel.tsx` 渲染 `data-testid="tg-filter-watermark-mark"` + `data-verdict={0|1|2}`，文案只取 `watermarkVerdictLabelKey()` 两态——脏水印(2，`text-danger`)/ 正常(1，`text-success`)；verdict=0 不渲染可见标记。**只有脏水印/正常两种标记，没有 new/old/黑/白/中间分类徽标**（`tg-filter-watermark-badge` 已删）。
-  - 真源二选一汇合于同一渲染函数 `watermarkMarkVerdict(u)`：未入库单元取入库前 `probes[u.key]?.result?.watermark?.verdict`（探测帧 OCR）；已入库单元取 `by-refs?withWatermark=true` 的 `watermarks[ref].verdict`（一次请求，禁 N+1）。脏优先于正常，两者优先于未标注。**空名单、未入库、未探测均不读名单**。
+  - 真源汇合于同一渲染函数 `watermarkMarkVerdict(u)`：已入库单元取 `by-refs?withWatermark=true` 的 `watermarks[ref].verdict`（一次请求，禁 N+1），未入库单元取入库前 `probes[u.key]?.result` 的识别文字名单态经 `deriveWatermarkVerdictFromStates()` 组合推导（BL15）；两者取组合（污染优先）。未入库行渲染层仍只展示黑水印(verdict=2)（BL13）；识别文字登记为黑/白后即时重算该单元探测 verdict。
   - 探测入口 `probeUnit` 挂在 `TgHitRow` 的 `children` 模板里，**单条视频与相册组共用**（用户复报「帧在组、视频单独」已按入口层收敛）；探测卡文案 `tg.probeFrames` 明示「已 OCR 自动识别水印（识别结果见本行标记）」。
   - 入库决策仍是勾选框唯一入口，**标记只提示不拦截**（BUG-1329 用户裁定不变）。
 - 候选面板 `ItemEditDialog.tsx`（BL5 降级为**名单配置注释**，不再是行级标记）：候选行 `watermark-candidate-new` / 三态着色 / `watermark-new-count` / `watermark-candidate-blacklist-hit` 均**仅描述该文字在名单中的配置态**，供人在候选处配黑/白/中间，不进 TG 入库行、不写 `watermark_verdict`。
@@ -288,7 +289,7 @@ daemon 回私有实现 / 缺 provider 静默 / 换注册表路径 / 放开非回
   收敛成只含 verdict=2 的映射，随 `enqueueCacheTask.watermarkVerdicts` 下发。
 - 后端 `EnqueueCacheReq::watermark_verdicts` 接收；T0 登记循环（`routes.rs`）在那个**源条目**建好后、
   入队响应返回前，用同一个 `update_media_item` 内核写 `media_item.watermark_verdict=2`。
-- **只写脏**：verdict=0/1/null/非法一律不写——「正常/原厂」的裁定权仍在人（BL12/D1 保留）。
+- **只写确定态（BL15 起 1 官方 / 2 污染）**：verdict=0/非法/缺失一律不写——未定不冒充官方、也不冒充污染。
 - **不拦入库**：标示失败只记日志、不阻断入队（W4 保留）；不弹确认、不改勾选。
 - **绑定源不绑集**：键是 messageId、写入目标是单条 `media_item`；同集多源各自判定，不聚合到剧集/集级字段。
 
@@ -299,7 +300,9 @@ daemon 回私有实现 / 缺 provider 静默 / 换注册表路径 / 放开非回
 - `verify_watermark_verdict_mark.cjs` V5、`verify_watermark_manual_verdict_source.cjs` MV4 同步改口径。
 - `verify_bug1370_ingest_watermark_by_source.cjs`（BL14）：S1–S8 结构 + B1–B6 真跑纯函数（按源/只脏/同集互斥/缺失/非法/幂等）+ 6 组牙齿；`--live` 按源回读 22/22（脏源=2、同批未标源=0、清理无残留）。旧实现 1/13 exit 1。
 
-## 13. verdict 只由人工标示驱动（BL12，BUG-1352，2026-12-12）
+## 13. verdict 只由人工标示驱动（BL12，BUG-1352，2026-12-12；2026-12-15 由 BL15 取代）
+
+> 2026-12-15 BUG-1373（BL15）推翻本节「探测 verdict 不参与判定」的口径：verdict 改由名单态组合推导；人工 verdict 仍保留在媒体库条目编辑与已入库标记汇总中。本节其余内容仅作历史沿革保留。
 
 用户 2026-12-12 裁定原话：「D1 配置中人为标示,不然为什么要3个选项,而不是黑/白?」
 这条收紧 BL2/BL5 的「裁定权在人」：探测 OCR 认出文字只回答"是什么水印"，
@@ -317,3 +320,41 @@ daemon 回私有实现 / 缺 provider 静默 / 换注册表路径 / 放开非回
   MV2/MV3/MV4 数据流锚点 + 4 组反向证伪 = 12/12；`verify_watermark_verdict_mark.cjs`
   V4/V5 同步改为人工标示与三色可见，15/15。真栈正向受 BUG-1340 探测帧限制时如实 SKIP，
   不以探测 unknown 冒充实现失败。
+
+## 14. 水印组合判定（BL15，BUG-1373，2026-12-15）
+
+用户 2026-12-15 截图 NG 两条：① 黑水印被探测检出但 TG 行原标示位为空；② 名单/判定语义混乱。
+裁定原话：「黑->污染水印,白名单->官方水印,剩下的是未筛选的水印,没选择不清楚什么水印,我给你个水印你能直接告诉我是不是官方水印吗? … 如果一个视频有黑+白->污染视频,如果一个视频全白->官方视频,如果一个视频白+未知->???」
+
+### 14.1 语义与组合规则
+
+| 名单态 | 语义 |
+|---|---|
+| `black` | 污染水印（第三方） |
+| `white` | 官方水印 |
+| `middle` | 中间态（未定性） |
+| `new`（未登记） | 未知 |
+
+视频级 verdict 由该视频**全部已准入识别文字**的名单态组合推导（Rust `probe_mark_verdict(list_states, ocr_ok)`，前端 `deriveWatermarkVerdictFromStates()` 同口径）：
+
+| 组合 | verdict | 说明 |
+|---|---|---|
+| OCR 不可用/无帧 | `0` 未标注 | 绝不冒充官方 |
+| 任一命中 `black`（含黑+白） | `2` 污染 | 有黑即污染 |
+| 非空且全部 `white` | `1` 官方 | 全白=官方 |
+| 白+未知 / 仅未知 / 含 `middle` / 无识别文字 | `0` 未定 | 无法确认官方，也不判污染 |
+
+### 14.2 落点
+
+- 后端 `probe_frames_watermark_mark` 先 `probe_list_states_for_texts()` 再 `probe_mark_verdict_at(&admitted, &state_names, true, "")`；`listStates` 随 `watermark` 下发。名单仍不拦截入库（BL6）。
+- 前端 `watermarkMarkVerdict(u)` = `manualWatermarkVerdict(...)` 与未入库探测派生 verdict 的组合（`Math.max`）；未入库行渲染层仍只展示 `verdict=2` 黑水印（BL13）。`registerRecognizedText` 登记黑/白后即时重算该单元 `probes` 的 `listStates` 与 `verdict`。
+- 组级 `mergeProbeOutcomes` 改组合语义：任一成员污染⇒2、全部成员官方⇒1、其余⇒0（不再用 1 压过 0）。
+- 按集跳过规则 `watermarkRuleHitOf` 命中污染（`verdict=2` 或名单黑态）。
+- 入库透传 `ingestWatermarkVerdicts` 只写确定态 1/2；后端 `ingest_source_verdict` 按源写 `media_item.watermark_verdict`。
+- 文案：`media.watermark.stateBlack`「污染水印」/`stateWhite`「官方水印」/`newBadge`「未知」/`dirty`「污染水印」/`original`「官方水印」/`tg.watermarkColor.black`「污染水印」/`white`「官方水印」/`unconfirmed`「未确认」。
+
+### 14.3 判据
+
+- `verify_bug1373_watermark_combination_verdict.cjs`：C1–C6 结构+真跑，`--teeth` 8 组反向全红（14/14）。
+- `verify_watermark_manual_verdict_source.cjs` 改写为组合口径（17/17）；`verify_watermark_verdict_mark.cjs` V1/V2/V4 改组合口径（15/15）；`verify_watermark_group_probe.cjs` A3/D3 改组合口径（33/33）；`verify_bug1370_ingest_watermark_by_source.cjs` 扩为确定态 1/2（20/20）。
+- Rust 单测 `probe_mark_verdict_combines_list_states_bug1373` / `ingest_source_verdict_writes_only_determinate_bug1373` 全过（14/14）。

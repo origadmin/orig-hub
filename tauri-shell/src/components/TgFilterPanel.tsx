@@ -45,7 +45,7 @@ import {
   type WatermarkVerdict,
 } from '../api/media'
 import { TgHitDetail, TgHitRow } from './tg/TgHitUnit'
-import { manualWatermarkVerdict } from '../domains/tg/watermarkVerdict'
+import { deriveWatermarkVerdictFromStates, manualWatermarkVerdict } from '../domains/tg/watermarkVerdict'
 import { ingestWatermarkVerdicts } from '../domains/tg/ingestWatermarkVerdict'
 import { episodeSlotKey, parseSeasonOf } from '../domains/tg/episodeSlot'
 import { contentTitleOf } from './tg/contentTitle'
@@ -420,9 +420,10 @@ const PROBE_CONCURRENCY = 3
 type ProbeOutcome = { result: TgMediaProbeResult | null; error: string | null }
 
 /**
- * 组级聚合：verdict 取最脏（2 > 1 > 0），OCR 文字与名单态按 text 去重，
- * 帧/格式取第一条成功结果（折叠态默认不展示，展开时给人目检用）。
- * 单条视频走同一函数但只有一个 outcome，行为与之前逐字一致。
+ * 组级聚合（BUG-1373）：verdict 按组合语义合并——有任一成员污染(2) ⇒ 2；
+ * 全部成员官方(1) ⇒ 1；其余（含未知/未定/OCR 不可用）⇒ 0。
+ * 不能简单取 max：1（官方）压过 0（未定）会把「白+未知」误判成官方。
+ * OCR 文字与名单态按 text 去重，帧/格式取第一条成功结果。
  */
 function mergeProbeOutcomes(outcomes: ProbeOutcome[]): ProbeOutcome {
   const results = outcomes.map((o) => o.result).filter(Boolean) as TgMediaProbeResult[]
@@ -430,24 +431,33 @@ function mergeProbeOutcomes(outcomes: ProbeOutcome[]): ProbeOutcome {
   if (results.length === 0) return { result: null, error: errors.join('；') }
   const texts: string[] = []
   const states: TgProbeRecognizedText[] = []
-  let verdict: 0 | 1 | 2 = WATERMARK_VERDICT_UNKNOWN
+  let anyDirty = false
+  let allOfficial = true
+  let sawWatermark = false
   let ocrOk = false
   let reason: string | null = null
   for (const r of results) {
     const wm = r.watermark
-    if (!wm) continue
+    if (!wm) {
+      allOfficial = false
+      continue
+    }
+    sawWatermark = true
     if (wm.ocrOk) ocrOk = true
     if (!reason && wm.reason) reason = wm.reason
     const v = wm.verdict ?? WATERMARK_VERDICT_UNKNOWN
-    if (v === WATERMARK_VERDICT_DIRTY) verdict = WATERMARK_VERDICT_DIRTY
-    else if (v === WATERMARK_VERDICT_ORIGINAL && verdict === WATERMARK_VERDICT_UNKNOWN) {
-      verdict = WATERMARK_VERDICT_ORIGINAL
-    }
+    if (v === WATERMARK_VERDICT_DIRTY) anyDirty = true
+    if (!wm.ocrOk || v !== WATERMARK_VERDICT_ORIGINAL) allOfficial = false
     for (const text of wm.texts ?? []) if (!texts.includes(text)) texts.push(text)
     for (const s of wm.listStates ?? []) {
       if (!states.some((x) => x.text === s.text)) states.push(s)
     }
   }
+  const verdict: 0 | 1 | 2 = anyDirty
+    ? WATERMARK_VERDICT_DIRTY
+    : sawWatermark && allOfficial
+      ? WATERMARK_VERDICT_ORIGINAL
+      : WATERMARK_VERDICT_UNKNOWN
   const first = results.find((r) => r.status === 'ok') ?? results[0]
   const merged: TgMediaProbeResult = {
     status: results.some((r) => r.status === 'ok') ? 'ok' : 'unknown',
@@ -462,15 +472,15 @@ function mergeProbeOutcomes(outcomes: ProbeOutcome[]): ProbeOutcome {
 }
 
 /**
- * BL10：水印命中规则的唯一判据（默认关闭、按集生效）。
- * 来源只有两处：入库前探测的脏 verdict（2）与识别文字命中黑态名单。
- * 不写 verdict、不改名单、不碰 BL5/6 全局语义；开启只做自动跳过，
- * 用户仍可逐集手动勾选覆盖（黑 != 不可入库）。
+ * BL10 / BUG-1373：水印命中规则的唯一判据（默认关闭、按集生效）。
+ * 命中 = 该集判定为污染（含黑名单水印）：由组合推导出的 verdict=2，
+ * 或识别文字名单态里有黑态（登记后即时生效）。不写 verdict、不改名单、
+ * 不碰全局语义；开启只做自动跳过，用户仍可逐集手动勾选覆盖（黑 != 不可入库）。
  */
 function watermarkRuleHitOf(u: HitUnit, mark?: TgMediaProbeResult['watermark']): boolean {
   void u // 按集调用：受体是这一条/这一组，不跨集传播。
-  // BUG-1352 / D1：跳过规则也只按人为配置的黑态名单，机器 OCR verdict 不参与。
-  return (mark?.listStates ?? []).some((s) => s.state === 'black')
+  return mark?.verdict === WATERMARK_VERDICT_DIRTY
+    || (mark?.listStates ?? []).some((s) => s.state === 'black')
 }
 
 /** 把平铺命中收敛成单元（保序：后端保证同单元相邻，首次出现序即单元序）。 */
@@ -875,7 +885,29 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
         await addBlacklist(text, state)
         const list = await listBlacklist()
         const hit = list.find((b) => b.text === text)
-        if (hit) setRegisteredOverrides((prev) => ({ ...prev, [text]: hit.state }))
+        if (hit) {
+          setRegisteredOverrides((prev) => ({ ...prev, [text]: hit.state }))
+          // BUG-1373：登记为黑/白后即时重算该单元探测 verdict（黑=污染、全白=官方），
+          // 行上黑水印标示位与后续入库透传立刻反映，不用重新探测。
+          setProbes((prev) => {
+            let changed = false
+            const next = { ...prev }
+            for (const [key, p] of Object.entries(prev)) {
+              const wm = p.result?.watermark
+              if (!wm?.listStates?.some((s) => s.text === text)) continue
+              const listStates = wm.listStates.map((s) =>
+                s.text === text ? { ...s, state: hit.state as TgProbeRecognizedText['state'] } : s,
+              )
+              const verdict = deriveWatermarkVerdictFromStates(
+                listStates.map((s) => s.state),
+                wm.ocrOk === true,
+              )
+              next[key] = { ...p, result: { ...p.result!, watermark: { ...wm, listStates, verdict } } }
+              changed = true
+            }
+            return changed ? next : prev
+          })
+        }
       } finally {
         setRegisteringText(null)
       }
@@ -900,14 +932,23 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
   )
 
   /**
-   * BUG-1352 / D1：verdict 只来自用户在配置里的人工标示（`media_item.watermark_verdict`）。
-   * 探测 OCR 认出文字 ≠ 标脏：它只作为「是什么水印」的内容标识与入库确认提示，
-   * 不能让机器替用户写出「第三方脏水印」反馈。
+   * BUG-1373：行标记 = 已入库人工/入库写入的 verdict 与未入库探测派生 verdict 的组合。
+   * 探测派生按名单组合（黑=污染、全白=官方、其余=未定），且识别文字登记后即时生效。
+   * 脏(2) 优先，其余取较确定态；未入库行渲染层仍只展示黑水印（BL13）。
    */
   const watermarkMarkVerdict = useCallback(
-    (u: (typeof units)[number]): WatermarkVerdict =>
-      manualWatermarkVerdict(unitRefs(u).map((x) => x.ref), watermarkVerdicts),
-    [watermarkVerdicts, unitRefs],
+    (u: (typeof units)[number]): WatermarkVerdict => {
+      const ingested = manualWatermarkVerdict(unitRefs(u).map((x) => x.ref), watermarkVerdicts)
+      const result = probes[u.key]?.result
+      const wm = result?.watermark
+      if (!wm) return ingested
+      const probeVerdict = deriveWatermarkVerdictFromStates(
+        recognizedTextsOf(result).map((x) => x.state),
+        wm.ocrOk === true,
+      )
+      return Math.max(ingested, probeVerdict) as WatermarkVerdict
+    },
+    [watermarkVerdicts, probes, unitRefs, recognizedTextsOf],
   )
 
   /* ---- BUG-1362（用户 2026-12-14）：未入库行不展示 OCR 水印原文，也不弹入库确认；
@@ -1302,9 +1343,9 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
       choice.numbering?.mode === 'byTitle' ? 'fromStart' : choice.numbering?.mode ?? 'append'
     const season = choice.numbering?.season ?? 1
     const landingRowIds = (choice.landingRows ?? []).map((r) => r.messageId)
-    /* BUG-1370：探测识别出的脏水印按**源**透传——只挑 verdict=2，按 messageId 映射。
-       与勾选/闸门无关（W4 不拦截），也不替人标正常（D1）；映射真源是纯函数。 */
-    const watermarkVerdicts = ingestWatermarkVerdicts(orderedPicked, probes)
+    /* BUG-1370 / BUG-1373：探测识别出的水印判定按**源**透传——确定态 1/2，
+       按 messageId 映射。与勾选/闸门无关（W4 不拦截），未定(0)不写。映射真源是纯函数。 */
+    const sourceWatermarkVerdicts = ingestWatermarkVerdicts(orderedPicked, probes)
     for (const u of orderedPicked) {
       // 组 = 入库单位：整组缺字节成员一次入队（不是「匹配到的那一条」）。
       // ★ BUG-766（用户「倒置顺序视频」）：members 是后端返回序（message_id **降序**，
@@ -1337,13 +1378,16 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
           numberingMode: wireNumberingMode,
           numberingStart: choice.numbering?.startNo,
           seasonNo: season,
-          /* BUG-1370：只下发本单元涉及的源，按 messageId 映射（脏=2）；
-             未探测/正常/非法的源不在映射里，后端据此跳过写入。 */
-          watermarkVerdicts: ids.length > 0
-            ? Object.fromEntries(
-                ids.filter((id) => watermarkVerdicts[String(id)] === 2).map((id) => [String(id), 2 as const]),
-              )
-            : {},
+          /* BUG-1370 / BUG-1373：只下发本单元涉及的源，按 messageId 映射（1 官方 / 2 污染）；
+             未探测/未定(0)/非法的源不在映射里，后端据此跳过写入。 */
+          watermarkVerdicts: (() => {
+            const payload: Record<string, 1 | 2> = {}
+            for (const id of ids) {
+              const v = sourceWatermarkVerdicts[String(id)]
+              if (v === 1 || v === 2) payload[String(id)] = v
+            }
+            return payload
+          })(),
           /* BUG-883：与单条 / 相册入库同一个弹窗选定的内容类型，逐单元下发。 */
           contentType: choice.contentType ?? 'main',
           /* ★ BUG-1051：显式落位真源 + 图片归属，按本组消息号切片后下发。 */

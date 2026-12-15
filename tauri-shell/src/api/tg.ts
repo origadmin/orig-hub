@@ -765,7 +765,8 @@ export async function enqueueCacheTask(opts: {
    * 只有 verdict=2 的源出现在映射里；值恒为 2，键是 messageId 字符串。
    * 不拦入库、不替人标正常（BUG-1362 W4 / BUG-1352 D1）。
    */
-  watermarkVerdicts?: Record<string, 2>
+  /** BUG-1370 / BUG-1373：探测确定态水印判定按源透传（1 官方 / 2 污染）。 */
+  watermarkVerdicts?: Record<string, 1 | 2>
 }): Promise<TgCacheTask & { alreadyIngested?: boolean }> {
   return request<TgCacheTask & { alreadyIngested?: boolean }>('/api/tg/cache/tasks', {
     method: 'POST',

@@ -47,7 +47,8 @@ const a2 = (s = S) => /const PROBE_CONCURRENCY = 3/.test(s.FILTER)
   && /Promise\.all\(/.test(fsec(s))
   && /probeSeqRef\.current\[u\.key\] !== seq\) return/.test(fsec(s))
 const a3 = (s = S) => /function mergeProbeOutcomes\(/.test(s.FILTER)
-  && /v === WATERMARK_VERDICT_DIRTY\) verdict = WATERMARK_VERDICT_DIRTY/.test(s.FILTER)
+  && /anyDirty\s*\?[\s\S]{0,40}WATERMARK_VERDICT_DIRTY/.test(s.FILTER)
+  && /allOfficial\s*\?[\s\S]{0,40}WATERMARK_VERDICT_ORIGINAL/.test(s.FILTER)
   && /if \(!texts\.includes\(text\)\) texts\.push\(text\)/.test(s.FILTER)
   && /x\.text === s\.text/.test(s.FILTER)
 
@@ -94,10 +95,9 @@ const d2 = (s = S) => /useStore\(\(s\) => s\.settings\.tgSkipWatermarkHit\)/.tes
 const d3 = (s = S) => {
   const i = s.FILTER.indexOf('function watermarkRuleHitOf(')
   if (i < 0) return false
-  // 只看函数体，不全局否定 WATERMARK_VERDICT_DIRTY —— A3 的组级 verdict 仍要取最脏。
-  const body = s.FILTER.slice(i, i + 260)
-  return /\(mark\?\.listStates \?\? \[\]\)\.some\(\(s\) => s\.state === 'black'\)/.test(body)
-    && !/WATERMARK_VERDICT_DIRTY/.test(body)
+  const body = s.FILTER.slice(i, i + 300)
+  return /mark\?\.verdict === WATERMARK_VERDICT_DIRTY/.test(body)
+    && /s\.state === 'black'/.test(body)
 }
 const d4 = (s = S) => /skipWatermarkHitRef\.current/.test(s.FILTER)
   && /watermarkRuleHitOf\(u[,\)]/.test(s.FILTER)
@@ -122,7 +122,7 @@ const d8 = (s = S) => ['tg.filterSkipWatermark', 'tg.filterWatermarkSkipped', 't
 const CHECKS = [
   ['A1 组内所有 video 成员都是探测受体，按 channel:message 去重', a1],
   ['A2 有界并发 3 路 + 旧 seq 丢弃', a2],
-  ['A3 组级 verdict 取最脏，识别文字/名单态按 text 去重', a3],
+  ['A3 组级 verdict 按组合语义合并（有污染判污染/全官方才官方），识别文字/名单态按 text 去重', a3],
   ['B1 折叠态默认关闭 + 一行摘要开关', b1],
   ['B2 五帧与文字列表只在展开后渲染', b2],
   ['B3 副入口也默认折叠成一行', b3],
@@ -131,7 +131,7 @@ const CHECKS = [
   ['C3 探测登记态可选，不再硬编码 black', c3],
   ['D1 筛选规则独立且默认关闭（持久化设置）', d1],
   ['D2 面板开关读设置、可切换、显式 active 态', d2],
-  ['D3 规则来源只认人为配置的黑态名单，探测 verdict 不参与（BL12）', d3],
+  ['D3 规则命中污染判定（verdict=2 或名单黑态）', d3],
   ['D4 规则命中集自动从勾选态剔除', d4],
   ['D5 规则命中集不进全选作用域', d5],
   ['D6 命中集有可见跳过标记与计数', d6],
@@ -147,7 +147,7 @@ if (process.argv.includes('--teeth')) {
   }
   mutant('FILTER', /const probeTargetsOf = useCallback/, 'const probeTargetsOfOLD = useCallback', a1, 'A1 只看第一成员')
   mutant('FILTER', /const PROBE_CONCURRENCY = 3/, 'const PROBE_CONCURRENCY = 99', a2, 'A2 取消并发上限')
-  mutant('FILTER', /v === WATERMARK_VERDICT_DIRTY\) verdict = WATERMARK_VERDICT_DIRTY/, 'v === WATERMARK_VERDICT_DIRTY) verdict = 0', a3, 'A3 verdict 不取最脏')
+  mutant('FILTER', /\? WATERMARK_VERDICT_DIRTY/, '? WATERMARK_VERDICT_UNKNOWN', a3, 'A3 有污染不再判污染')
   mutant('FILTER', /useState<Record<string, boolean>>\(\{\}\)/, 'useState<Record<string, boolean>>({ x: true })', b1, 'B1 默认展开')
   mutant('PANEL', /const \[cacheProbeExpanded, setCacheProbeExpanded\] = useState\(false\)/, 'const [cacheProbeExpanded, setCacheProbeExpanded] = useState(true)', b3, 'B3 副入口默认展开')
   mutant('SETTINGS', /data-testid="watermark-list-settings"/, 'data-testid="gone"', c1, 'C1 去掉名单配置区')
@@ -155,7 +155,7 @@ if (process.argv.includes('--teeth')) {
   mutant('FILTER', /await addBlacklist\(text, state\)/, "await addBlacklist(text, 'black')", c3, 'C3 登记硬编码 black')
   mutant('STORE', /tgSkipWatermarkHit: false/, 'tgSkipWatermarkHit: true', d1, 'D1 规则默认开启')
   mutant('FILTER', /s\.settings\.tgSkipWatermarkHit/, 's.settings.never', d2, 'D2 开关不读设置')
-  mutant('FILTER', /state === 'black'/, "state === 'nope'", d3, 'D3 丢名单来源')
+  mutant('FILTER', /mark\?\.verdict === WATERMARK_VERDICT_DIRTY/, 'false', d3, 'D3 丢污染判定')
   mutant('FILTER', /for \(const k of prev\) if \(skipped\.has\(k\)\) next\.delete\(k\)/, 'for (const k of prev) void k', d4, 'D4 不做自动去选')
   mutant('FILTER', /&& \(!skipWatermarkHit \|\| !watermarkRuleHitOf\(u, probes\[u\.key\]\?\.result\?\.watermark\)\),/, '', d5, 'D5 全选仍含命中集')
   mutant('FILTER', /data-skipped=\{skipWatermarkHit \? skippedKeys\.length/, 'data-skipped={undefined}', d6, 'D6 隐藏跳过计数')

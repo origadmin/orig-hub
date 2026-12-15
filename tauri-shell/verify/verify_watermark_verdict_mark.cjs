@@ -13,20 +13,21 @@
  * 根因：0bf4b7b9 把徽标挂在 `by-refs?withWatermark`（new/black/white/middle）上，
  *       未入库 / 未检测 / 空名单 ⇒ state=none ⇒ 前端过滤成 null。
  *
- * 判据（不随实现代码改写）：
- *   V1  后端有纯函数 probe_mark_verdict(admitted_texts, ocr_ok) → verdict 0/1/2：
- *       ocr_ok=false ⇒ 0（未标注）；无 admitted ⇒ 1（正常）；有 admitted ⇒ 2（脏水印）。
+ * 判据（BUG-1373 起按组合判定口径；不随实现代码改写）：
+ *   V1  后端有纯函数 probe_mark_verdict(list_states, ocr_ok) → verdict 0/1/2：
+ *       ocr_ok=false ⇒ 0（未标注）；有黑 ⇒ 2（污染）；非空且全白 ⇒ 1（官方）；
+ *       其余（白+未知/仅未知/无文字）⇒ 0（未定）。
  *   V2  入库前探测把抽样帧直接送 watermark-detect 插件 OCR（frames → detect()），
- *       不依赖黑名单配置。OCR 不可用 ⇒ verdict=0，绝不静默出「正常」。
+ *       再查名单态并作为判定输入（黑=污染、白=官方）；OCR 不可用 ⇒ verdict=0。
  *   V3  探测结果 JSON 带 watermark{verdict,texts,reason,ocrOk}；单条视频与相册组同一路径。
- *   V4  前端 TG 行标记取自 probes[k].result.watermark.verdict，单条与组共用同一 status 槽。
- *   V5  行标记只有两态：verdict=2 脏水印 / verdict=1 正常 / verdict=0 不渲染（未标注不误报）。
+ *   V4  前端 TG 行标记组合已入库 verdict 与探测派生 verdict，单条与组共用同一 status 槽。
+ *   V5  行标记只有两态：verdict=2 污染水印 / verdict=1 官方 / verdict=0 不渲染（未定不误报）。
  *       使用既有 verdict label 真源（media.watermark.dirty/original），不新造分类词。
  *   V6  TG 行不存在 new/black/white/middle 分类徽标（tg-filter-watermark-badge / listState）。
  *   V7  by-refs 水印摘要下发 verdict（入库后同一真源），不再下发 listState 分类态。
  *
- * 反向证伪（--teeth）：去掉 OCR / 让纯函数恒 0 / 徽标回退名单态 / 只给相册组标记 /
- *   只留单条标记 / 恢复分类徽标 ⇒ 对应判据必红。
+ * 反向证伪（--teeth）：去掉 OCR / 让纯函数改名 / 探测不读名单 / 结果去 watermark /
+ *   徽标回退名单态 / 行标记丢人工或丢探测 / by-refs 回退分类态 ⇒ 对应判据必红。
  *
  * Run: node tauri-shell/verify/verify_watermark_verdict_mark.cjs [--teeth]
  */
@@ -72,17 +73,18 @@ function checks(s) {
   // V1 纯函数 verdict 映射（0/1/2 或同名常量真源）
   const v1 = /pub fn probe_mark_verdict\s*\(/.test(routes)
     && /!ocr_ok/.test(verdictFn) && UNKNOWN.test(verdictFn)
-    && /admitted_texts\.is_empty\(\)/.test(verdictFn)
+    && /"black"/.test(verdictFn) && /"white"/.test(verdictFn)
+    && /\.all\(/.test(verdictFn)
     && ORIGINAL.test(verdictFn) && DIRTY.test(verdictFn)
     && !/\[[^\]]*for[^\]]*\]|loop\s*\{/.test(verdictFn)
 
-  // V2 探测帧送插件 OCR，verdict 不依赖名单。
-  // BL6 起 probe 会读名单，但**只为可视化字段 listStates**；verdict 仍由 OCR 准入文字决定。
-  // 精确判据：verdict 出自 probe_mark_verdict(&admitted,...)，且纯函数 verdictFn 内无名单访问。
+  // V2 探测帧送插件 OCR，再查名单态作为判定输入（黑=污染 / 全白=官方）。
+  // 纯函数 verdictFn 本身不直接访问名单表；名单态由 probe_list_states_for_texts 传入。
   const v2 = /st\.watermark_detector/.test(probeFn)
     && /\.detect\(req\)/.test(probeFn)
     && /data:image\/jpeg;base64,/.test(probeFn)
-    && /probe_mark_verdict_at\(\s*&admitted\s*,\s*true/.test(probeFn)
+    && /probe_list_states_for_texts\(st, &admitted\)/.test(probeFn)
+    && /probe_mark_verdict_at\(\s*&admitted\s*,\s*&state_names\s*,\s*true/.test(probeFn)
     && !/watermark_blacklist|list_watermark_blacklist|blacklist_fold/.test(verdictFn)
 
   // V3 结果带 watermark 且单条/组同路径（inner 里调用一次，无 isAlbum 分支）
@@ -90,11 +92,13 @@ function checks(s) {
     && /"watermark"\s*:\s*watermark/.test(innerFn)
     && !/\bif\s*\([^)]*isAlbum|isAlbum\s*\?/.test(probeFn) // 代码分支才算，注释提及不算
 
-  // V4 BUG-1352 / D1：前端标记只由人工标示（media_item.watermark_verdict）汇总，
-  // 探测 verdict 不得冒充用户判定；单条与组仍共用同一 status 槽。
-  const v4 = /manualWatermarkVerdict\(/.test(s.tg)
-    && /watermarkVerdicts/.test(s.tg)
-    && !/watermark\?\.verdict/.test(s.tg)
+  // V4 BUG-1373：前端行标记 = 已入库 verdict 与未入库探测派生 verdict 的组合；
+  // 单条与组仍共用同一 status 槽（只看 watermarkMarkVerdict 函数体，避免旁路命中）。
+  const markFn = slice(s.tg, 'const watermarkMarkVerdict', '/* ---- BUG-1362')
+  const v4 = /manualWatermarkVerdict\(/.test(markFn)
+    && /watermarkVerdicts/.test(markFn)
+    && /deriveWatermarkVerdictFromStates\(/.test(markFn)
+    && /probes\[u\.key\]\?\.result/.test(markFn)
     && /data-testid="tg-filter-watermark-mark"/.test(s.tg)
     && /const\s+\w*[Mm]ark\w*\s*=/.test(s.tg)
 
@@ -123,10 +127,10 @@ function checks(s) {
 
 function run() {
   const c = checks(src())
-  ok('V1 纯函数 probe_mark_verdict 映射 0/1/2', c.v1)
-  ok('V2 探测帧送 OCR 插件，不依赖名单', c.v2)
+  ok('V1 纯函数 probe_mark_verdict 组合映射 0/1/2', c.v1)
+  ok('V2 探测帧送 OCR 后按名单态组合判定（黑=污染/全白=官方）', c.v2)
   ok('V3 探测结果带 watermark，单条与组同路径', c.v3)
-  ok('V4 TG 行标记只来自人工标示 verdict，探测 verdict 不冒充', c.v4)
+  ok('V4 TG 行标记组合已入库 verdict 与探测派生 verdict', c.v4)
   ok('V5 黑/白/未确认三色可见，复用 verdict label', c.v5)
   ok('V6 TG 行无 new/black/white/middle 分类徽标', c.v6)
   ok('V7 by-refs 下发 verdict 真源', c.v7)
@@ -139,20 +143,16 @@ function run() {
       ['探测结果去掉 watermark', (x) => ({ ...x, routes: x.routes.replace('"watermark": watermark', '"watermarkX": watermark') }), 'v3'],
       ['恢复分类徽标 testid', (x) => ({ ...x, tg: x.tg.replace('data-testid="tg-filter-watermark-mark"', 'data-testid="tg-filter-watermark-badge"') }), 'v6'],
       ['TG 行标记不再来自人工标示', (x) => ({ ...x, tg: x.tg.replace('manualWatermarkVerdict(', 'manualWatermarkVerdictX(') }), 'v4'],
-      ['TG 行恢复机器判脏优先', (x) => ({ ...x, tg: x.tg.replace('manualWatermarkVerdict(unitRefs(u)', 'probes[u.key]?.result?.watermark?.verdict ?? manualWatermarkVerdict(unitRefs(u)') }), 'v4'],
+      ['TG 行标记丢掉探测派生', (x) => ({ ...x, tg: x.tg.replace('const result = probes[u.key]?.result', 'const result = null') }), 'v4'],
       ['by-refs 回退分类态', (x) => ({ ...x, routes: x.routes.replace('"verdict": verdict', '"state": state') }), 'v7'],
-      // BL6 事故防护：verdict 一旦从名单态派生（而不是 OCR 准入文字），V2 必红。
-      // 用户裁定「黑!=不可入库，名单是可视化选择不是门禁」——这条牙齿钉死它。
-      ['verdict 改由名单态派生（黑=门禁）', (x) => {
-        const m = x.routes.replace(
-          'probe_mark_verdict_at(&admitted, true, "")',
-          'probe_mark_verdict_at(&admitted, true, "")/*TEETH-GATE*/',
-        ).replace(
-          'let mut payload = probe_mark_verdict_at(&admitted, true, "")/*TEETH-GATE*/;',
-          'let list = st.store.list_watermark_blacklist().await.ok(); let mut payload = probe_mark_verdict_at(&[], list.is_some(), "");',
-        )
-        return { ...x, routes: m }
-      }, 'v2'],
+      // BUG-1373 事故防护：探测不读名单（回到「有文字即脏」）⇒ V2 必红。
+      ['探测不读名单（回到有文字即脏）', (x) => ({
+        ...x,
+        routes: x.routes.replace(
+          'probe_mark_verdict_at(&admitted, &state_names, true, "")',
+          'probe_mark_verdict_at(&admitted, &["black"], true, "")',
+        ),
+      }), 'v2'],
     ]
     for (const [name, mutate, key] of mutations) {
       const m = mutate(base)

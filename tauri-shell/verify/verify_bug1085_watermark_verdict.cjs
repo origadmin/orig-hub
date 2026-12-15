@@ -222,12 +222,12 @@ async function cdpGate(fixture) {
       optionTexts.length === 4
       && optionTexts.some((x) => x.includes('全部内容源'))
       && optionTexts.some((x) => x.includes('未标注'))
-      && optionTexts.some((x) => x.includes('原厂'))
-      && optionTexts.some((x) => x.includes('脏')),
+      && optionTexts.some((x) => x.includes('官方'))
+      && optionTexts.some((x) => x.includes('污染')),
       JSON.stringify(optionTexts))
     const picked = await p.evaluate(() => {
       const opts = Array.from(document.querySelectorAll('[role="option"]'))
-      const el = opts.find((o) => (o.textContent || '').includes('脏'))
+      const el = opts.find((o) => (o.textContent || '').includes('污染'))
       if (!el) return false
       el.click(); return true
     })

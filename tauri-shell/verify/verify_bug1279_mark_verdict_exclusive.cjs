@@ -405,12 +405,12 @@ async function live() {
           badge: document.querySelector('[data-testid="episode-source-verdict"]')?.textContent.trim() || '',
           inline: document.querySelector('[data-testid="episode-source-verdict"]')?.textContent.trim() || '',
         }))
-        if (healed.watermarkVerdict === 0 && !dom.badge.includes('原厂') && dom.inline.includes(targetName)) break
+        if (healed.watermarkVerdict === 0 && !dom.badge.includes('官方') && dom.inline.includes(targetName)) break
         await sleep(150)
       }
       check(
         'R6 存量冲突打开后自愈且徽标消失',
-        healed?.watermarkVerdict === 0 && !dom?.badge.includes('原厂') && dom?.inline.includes(targetName),
+        healed?.watermarkVerdict === 0 && !dom?.badge.includes('官方') && dom?.inline.includes(targetName),
         JSON.stringify({ verdict: healed?.watermarkVerdict, dom }),
       )
     }
