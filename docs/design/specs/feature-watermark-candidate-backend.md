@@ -181,3 +181,39 @@ frameCount = |frame_indices|              # 归并后命中帧数
 与 `bin/orig-tg.exe` 并同步 `tauri-shell/src-tauri/target/release/`，否则真栈仍跑旧口径。
 本轮曾因只更新 `bin/`、从 `tauri-shell/src-tauri/target/release/` 启动旧 daemon 而复现
 「源码改了没送到运行物」的假红，已纠正。
+
+## 10. 人工补录与纠正（BUG-1377）
+
+### 10.1 证据字段
+
+候选表在既有 OCR 证据外新增三列：`source TEXT NOT NULL DEFAULT 'ocr'`、`confidence REAL NOT NULL DEFAULT 0`、
+`original_text TEXT`。新库写入 `CORE_DDL`，旧库由 `migrate()` 逐列 pragma 探测后 ALTER，不并入建表批。
+
+- `source`：`ocr` = 机器识别；`manual` = 人工补录或纠正。机器通道永远不写 `manual`。
+- `confidence`：0–100 有限数，人工录入；OCR 候选默认 0 表示未知，不冒充机器概率。
+- `original_text`：纠正前的原识别文字；自然识别候选为 `null`。
+
+候选视图下发 `source` / `confidence` / `originalText`；`blacklisted` / `listState` 仍按修正后的 `text`
+与当前名单实时派生，不落候选表。人工候选在列表排序中置前，避免落在滚动区外。
+
+### 10.2 端点与写入边界
+
+| 方法 | 路径 | 行为 |
+|---|---|---|
+| POST | `/api/media/items/:id/watermark/candidates/manual` | body `{text, confidence}`；只写候选表；重复文字按 `blacklist_fold(text)` 更新已有候选可信度。 |
+| PATCH | `/api/media/items/:id/watermark/candidates/:cid` | 可选 `{text, confidence}` 只改证据；可选 `{verdict}` 沿用原人工裁定事务写 item。 |
+
+- 空文字、纯标点、非数字、NaN、越界 confidence 返回 422；不落库、不广播成功。
+- 同一条目内纠正成已有文字时合并到既有候选，删除被纠正的原候选行，保留 `originalText` 证据。
+- 补录/纠正响应 `itemVerdictWritten: false`；只有携带合法 `verdict` 才写 `media_item.watermark_verdict`。
+- 可信度只作展示与排序证据，不参与候选准入、名单派生或 verdict 自动判定（WM6 / BL2 / BL15 不变）。
+
+### 10.3 界面与验收
+
+媒体库条目编辑候选区提供固定锚点：`watermark-manual-text`、`watermark-manual-confidence`、
+`watermark-manual-add`、`watermark-candidate-correct`、`watermark-candidate-correct-text`、
+`watermark-candidate-correct-confidence`、`watermark-candidate-correct-save`、`watermark-candidate-original`。
+补录/纠正成功只刷新候选列表，用户仍用既有三按钮裁定 verdict。
+
+验收：旧库三列迁移与幂等、纯函数合法/非法输入、`blacklist_fold` 幂等合并、补录/纠正不写 item verdict、
+静态 teeth 装回旧契约必红、真浏览器补录 `xunse.org` 与纠正 `xuns e.org` 可见；构建与文档门禁通过。

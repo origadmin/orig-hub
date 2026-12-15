@@ -2164,5 +2164,16 @@
   "media.watermark.blacklistDelete": "移出黑名单",
   "media.watermark.blacklistEmpty": "暂无黑名单项",
   "tg.probeFrameMissing": "該時間點未取到畫面",
-  "tg.probeFrameZoom": "點擊放大檢視第 {pct}% 位置（燈箱內可翻頁）"
+  "tg.probeFrameZoom": "點擊放大檢視第 {pct}% 位置（燈箱內可翻頁）",
+  "media.watermark.manualTitle": "Add watermark text manually",
+  "media.watermark.manualHint": "Add text OCR missed. Confidence is evidence only; it never decides original vs dirty.",
+  "media.watermark.manualPlaceholder": "e.g. xunse.org",
+  "media.watermark.confidencePlaceholder": "Confidence 0-100",
+  "media.watermark.manualAdd": "Add candidate",
+  "media.watermark.manualInvalid": "Enter visible text and a confidence value from 0 to 100",
+  "media.watermark.manualSource": "Manual",
+  "media.watermark.originalText": "Original: {text}",
+  "media.watermark.correctCandidate": "Correct text",
+  "media.watermark.manualSave": "Save correction",
+  "media.watermark.manualCancel": "Cancel"
 }

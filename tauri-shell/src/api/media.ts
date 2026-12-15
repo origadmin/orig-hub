@@ -1656,6 +1656,12 @@ export interface WatermarkCandidate {
   matchedText?: string | null
   /** 2026-12-11：new=未登记的新水印（需提示）；black/white/middle=名单态。 */
   listState: WatermarkListState
+  /** BUG-1377：ocr=机器识别；manual=人工补录/纠正。 */
+  source?: 'ocr' | 'manual'
+  /** BUG-1377：人工可信度 0–100；OCR 候选默认 0（未知）。 */
+  confidence?: number
+  /** BUG-1377：纠正前的原识别文字。 */
+  originalText?: string | null
 }
 
 /** 水印名单三态 + 未登记的新态。机器只标识，裁定权在人（BL2）。 */
@@ -1676,6 +1682,54 @@ export async function detectWatermarkCandidates(
   id: number,
 ): Promise<{ ok: boolean; itemId: number; candidates: number }> {
   return request(`/api/media/items/${id}/watermark/detect`, { method: 'POST' })
+}
+
+/** BUG-1377：人工补录漏检文字；只写候选表，不写 item 判定。 */
+export async function addManualWatermarkCandidate(
+  id: number,
+  text: string,
+  confidence: number,
+): Promise<{
+  ok: boolean
+  itemId: number
+  candidateId: number
+  itemVerdictWritten: boolean
+}> {
+  const out = await request<{
+    ok: boolean
+    itemId: number
+    candidateId: number
+    itemVerdictWritten: boolean
+  }>(`/api/media/items/${id}/watermark/candidates/manual`, {
+    method: 'POST',
+    body: JSON.stringify({ text, confidence }),
+  })
+  notifyMediaChanged()
+  return out
+}
+
+/** BUG-1377：原位纠正候选文字/可信度；不携带 verdict 时不写 item 判定。 */
+export async function correctWatermarkCandidate(
+  id: number,
+  cid: number,
+  correction: { text?: string; confidence?: number },
+): Promise<{
+  ok: boolean
+  itemId: number
+  candidateId: number
+  itemVerdictWritten: boolean
+}> {
+  const out = await request<{
+    ok: boolean
+    itemId: number
+    candidateId: number
+    itemVerdictWritten: boolean
+  }>(`/api/media/items/${id}/watermark/candidates/${cid}`, {
+    method: 'PATCH',
+    body: JSON.stringify(correction),
+  })
+  notifyMediaChanged()
+  return out
 }
 
 /** 唯一人工裁定入口：候选表与 item 判定同事务写。 */

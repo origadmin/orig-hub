@@ -8361,6 +8361,11 @@ pub struct WatermarkCandidateView {
     /// 2026-12-11 三态派生：`new`=未登记（新水印需提示）/ black / white / middle。
     /// 只标识，不写 verdict（BL2 不变）。
     pub list_state: String,
+    /// BUG-1377：ocr=机器候选；manual=人工补录/纠正。可信度只作证据展示，不写 verdict。
+    pub source: String,
+    pub confidence: f64,
+    /// BUG-1377：纠正前原文；自然识别候选为 null。
+    pub original_text: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -8445,6 +8450,9 @@ fn watermark_candidate_from_row(
         decided_by: row.get(13).map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()))?,
         decided_at: row.get(14).map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()))?,
         created_at: row.get(15).map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()))?,
+        source: row.get(16).map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()))?,
+        confidence: row.get(17).map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()))?,
+        original_text: row.get(18).map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()))?,
     })
 }
 
@@ -8466,10 +8474,11 @@ pub async fn media_watermark_candidates(
         .query(
             "SELECT id, item_id, text, bbox_x, bbox_y, bbox_w, bbox_h,
                     first_t, last_t, span_sec, coverage, frame_indices,
-                    verdict, decided_by, decided_at, created_at
+                    verdict, decided_by, decided_at, created_at,
+                    source, confidence, original_text
                FROM media_watermark_candidate
               WHERE item_id = ?1 AND (?2 = 1 OR verdict <> ?3)
-              ORDER BY span_sec DESC, first_t DESC, id DESC",
+              ORDER BY (source = 'manual') DESC, span_sec DESC, first_t DESC, id DESC",
             params![id, i64::from(q.include_ignored), WATERMARK_CANDIDATE_IGNORED],
         )
         .await
@@ -9592,26 +9601,216 @@ async fn upsert_watermark_candidate(
     Ok(())
 }
 
-#[derive(Debug, Deserialize)]
-pub struct WatermarkCandidatePatch {
-    /// 0 未裁定 / 1 原厂 / 2 第三方脏。忽略走 DELETE，不在这里混语义。
-    pub verdict: i64,
+// ---- BUG-1377：候选证据人工补录/纠正。只写候选表，verdict 真源仍由人工裁定端点写。 ----
+
+/// 人工文字：裁剪首尾空白；纯空白/纯标点不形成证据。
+fn normalize_manual_candidate_text(raw: &str) -> Option<String> {
+    let text = raw.trim();
+    if text.is_empty() || !text.chars().any(|c| c.is_alphanumeric()) {
+        return None;
+    }
+    Some(text.to_string())
 }
 
-/// PATCH /api/media/items/:id/watermark/candidates/:cid —— 人工裁定唯一写入口。
+/// 人工可信度：0–100 的有限数；NaN/Infinity 一律拒绝。
+fn normalize_manual_confidence(value: f64) -> Option<f64> {
+    if !value.is_finite() || value < 0.0 || value > 100.0 {
+        return None;
+    }
+    Some(value)
+}
+
+/// 按 `blacklist_fold` 归一化判重；调用方传入同一条目未忽略的 (id, text)。
+fn duplicate_manual_candidate_id(rows: &[(i64, String)], text: &str, except: Option<i64>) -> Option<i64> {
+    let folded = blacklist_fold(text);
+    if folded.is_empty() {
+        return None;
+    }
+    rows.iter()
+        .find(|(id, candidate)| Some(*id) != except && blacklist_fold(candidate) == folded)
+        .map(|(id, _)| *id)
+}
+
+async fn find_duplicate_watermark_candidate(
+    st: &Arc<AppState>,
+    item_id: i64,
+    text: &str,
+    except: Option<i64>,
+) -> Result<Option<i64>, ApiError> {
+    let mut rows = st
+        .store
+        .conn
+        .query(
+            "SELECT id, text FROM media_watermark_candidate
+              WHERE item_id = ?1 AND verdict <> ?2",
+            params![item_id, WATERMARK_CANDIDATE_IGNORED],
+        )
+        .await
+        .map_err(|e| media_write_error(st, "watermark-candidate-dedupe", &e))?;
+    let mut all = Vec::new();
+    while let Some(row) = rows
+        .next()
+        .await
+        .map_err(|e| media_write_error(st, "watermark-candidate-dedupe-row", &e))?
+    {
+        all.push((
+            row.get::<i64>(0)
+                .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()))?,
+            row.get::<String>(1)
+                .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()))?,
+        ));
+    }
+    Ok(duplicate_manual_candidate_id(&all, text, except))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ManualWatermarkCandidateReq {
+    pub text: String,
+    pub confidence: f64,
+}
+
+/// POST /api/media/items/:id/watermark/candidates/manual —— 人工补录漏检文字。
 ///
-/// 候选表与 `media_item.watermark_verdict` 同事务写；只有**请求体**能给出 verdict，
-/// 检测路径碰不到本函数（I1）。写后广播 `MediaChanged`，详情会话缓存立即失效。
+/// 只写候选表：不存在则插入 `source='manual'`，存在则按归一化文字幂等更新可信度。
+/// 绝不写 `media_item.watermark_verdict`（BL2/WM6：判定权 100% 在人）。
+pub async fn add_manual_watermark_candidate(
+    State(st): State<Arc<AppState>>,
+    Path(id): Path<i64>,
+    Json(body): Json<ManualWatermarkCandidateReq>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let text = normalize_manual_candidate_text(&body.text).ok_or_else(|| {
+        ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, "watermark text must contain visible characters")
+    })?;
+    let confidence = normalize_manual_confidence(body.confidence).ok_or_else(|| {
+        ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, "confidence must be a finite number in 0..100")
+    })?;
+    st.store
+        .get_media_item(id)
+        .await
+        .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()))?
+        .ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "media item not found"))?;
+    let duplicate = find_duplicate_watermark_candidate(&st, id, &text, None).await?;
+
+    st.store
+        .conn
+        .execute("BEGIN IMMEDIATE", ())
+        .await
+        .map_err(|e| media_write_error(&st, "watermark-manual-begin", &e))?;
+    let result: Result<serde_json::Value, ApiError> = async {
+        let candidate_id = if let Some(cid) = duplicate {
+            st.store
+                .conn
+                .execute(
+                    "UPDATE media_watermark_candidate
+                        SET source = 'manual', confidence = ?1
+                      WHERE id = ?2 AND item_id = ?3",
+                    params![confidence, cid, id],
+                )
+                .await
+                .map_err(|e| media_write_error(&st, "watermark-manual-update", &e))?;
+            cid
+        } else {
+            st.store
+                .conn
+                .execute(
+                    "INSERT INTO media_watermark_candidate
+                        (item_id, text, bbox_x, bbox_y, bbox_w, bbox_h,
+                         first_t, last_t, span_sec, coverage, frame_indices,
+                         verdict, source, confidence, created_at)
+                     VALUES (?1, ?2, 0, 0, 0, 0, 0, 0, 0, 0, '[]', 0, 'manual', ?3, ?4)",
+                    params![id, text, confidence, now_ms()],
+                )
+                .await
+                .map_err(|e| media_write_error(&st, "watermark-manual-insert", &e))?;
+            st.store
+                .conn
+                .query("SELECT last_insert_rowid()", ())
+                .await
+                .map_err(|e| media_write_error(&st, "watermark-manual-rowid", &e))?
+                .next()
+                .await
+                .map_err(|e| media_write_error(&st, "watermark-manual-rowid-row", &e))?
+                .and_then(|r| r.get::<i64>(0).ok())
+                .unwrap_or_default()
+        };
+        Ok(json!({
+            "ok": true,
+            "itemId": id,
+            "candidateId": candidate_id,
+            "itemVerdictWritten": false,
+        }))
+    }
+    .await;
+    match result {
+        Ok(payload) => match st.store.conn.execute("COMMIT", ()).await {
+            Ok(_) => {
+                emit_media_changed(
+                    &st,
+                    json!({"itemId": id, "reason": "watermark-candidate-manual-added"}),
+                );
+                Ok(Json(payload))
+            }
+            Err(e) => {
+                let _ = st.store.conn.execute("ROLLBACK", ()).await;
+                Err(media_write_error(&st, "watermark-manual-commit", &e))
+            }
+        },
+        Err(e) => {
+            let _ = st.store.conn.execute("ROLLBACK", ()).await;
+            Err(e)
+        }
+    }
+}
+
+#[derive(Debug, Deserialize)]
+pub struct WatermarkCandidatePatch {
+    /// 可选证据字段：只改候选文字/可信度，不触碰 item verdict。
+    pub text: Option<String>,
+    pub confidence: Option<f64>,
+    /// 0 未裁定 / 1 原厂 / 2 第三方脏。忽略走 DELETE，不在这里混语义。
+    pub verdict: Option<i64>,
+}
+
+/// PATCH /api/media/items/:id/watermark/candidates/:cid —— 证据纠正与人工裁定入口。
+///
+/// `{text, confidence}` 只改候选证据，不写媒体判定（BUG-1377）；`{verdict}` 仍走原事务，
+/// 候选表与 `media_item.watermark_verdict` 同事务写。三类字段可单独或组合提交。
 pub async fn decide_media_watermark_candidate(
     State(st): State<Arc<AppState>>,
     Path((id, cid)): Path<(i64, i64)>,
     Json(body): Json<WatermarkCandidatePatch>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
-    if !crate::media::is_valid_watermark_verdict(body.verdict) {
+    if body.text.is_none() && body.confidence.is_none() && body.verdict.is_none() {
         return Err(ApiError::new(
             StatusCode::UNPROCESSABLE_ENTITY,
-            "verdict must be one of: 0 (unknown), 1 (original), 2 (dirty); use DELETE to ignore",
+            "supply at least one of text, confidence or verdict",
         ));
+    }
+    let text = match body.text.as_deref() {
+        Some(raw) => Some(normalize_manual_candidate_text(raw).ok_or_else(|| {
+            ApiError::new(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "watermark text must contain visible characters",
+            )
+        })?),
+        None => None,
+    };
+    let confidence = match body.confidence {
+        Some(value) => Some(normalize_manual_confidence(value).ok_or_else(|| {
+            ApiError::new(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "confidence must be a finite number in 0..100",
+            )
+        })?),
+        None => None,
+    };
+    if let Some(verdict) = body.verdict {
+        if !crate::media::is_valid_watermark_verdict(verdict) {
+            return Err(ApiError::new(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "verdict must be one of: 0 (unknown), 1 (original), 2 (dirty); use DELETE to ignore",
+            ));
+        }
     }
     st.store
         .get_media_item(id)
@@ -9621,19 +9820,43 @@ pub async fn decide_media_watermark_candidate(
     let found = st
         .store
         .row_opt(
-            "SELECT verdict FROM media_watermark_candidate WHERE id = ?1 AND item_id = ?2",
+            "SELECT text, source, confidence, original_text
+               FROM media_watermark_candidate
+              WHERE id = ?1 AND item_id = ?2",
             params![cid, id],
         )
         .await
         .map_err(|e| media_write_error(&st, "watermark-candidate-find", &e))?
         .ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "watermark candidate not found"))?;
-    let _old_verdict = found
-        .get::<i64>(0)
+    let old_text = found
+        .get::<String>(0)
+        .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()))?;
+    let _old_source = found
+        .get::<String>(1)
+        .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()))?;
+    let old_confidence = found
+        .get::<f64>(2)
+        .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()))?;
+    let old_original = found
+        .get::<Option<String>>(3)
         .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()))?;
 
+    let duplicate = match text.as_ref() {
+        Some(next) if blacklist_fold(next) != blacklist_fold(&old_text) => {
+            find_duplicate_watermark_candidate(&st, id, next, Some(cid)).await?
+        }
+        _ => None,
+    };
+    let target_cid = duplicate.unwrap_or(cid);
     let now = now_ms();
-    let decided_by: Option<String> = if body.verdict == 0 { None } else { Some("manual".to_string()) };
-    let decided_at: Option<i64> = if body.verdict == 0 { None } else { Some(now) };
+    let decided_by: Option<String> = match body.verdict {
+        Some(0) | None => None,
+        Some(_) => Some("manual".to_string()),
+    };
+    let decided_at: Option<i64> = match body.verdict {
+        Some(0) | None => None,
+        Some(_) => Some(now),
+    };
 
     st.store
         .conn
@@ -9641,35 +9864,80 @@ pub async fn decide_media_watermark_candidate(
         .await
         .map_err(|e| media_write_error(&st, "watermark-decide-begin", &e))?;
     let result: Result<serde_json::Value, ApiError> = async {
-        st.store
-            .conn
-            .execute(
-                "UPDATE media_watermark_candidate
-                    SET verdict = ?1, decided_by = ?2, decided_at = ?3
-                  WHERE id = ?4 AND item_id = ?5",
-                params![body.verdict, decided_by, decided_at, cid, id],
-            )
-            .await
-            .map_err(|e| media_write_error(&st, "watermark-candidate-decide", &e))?;
-        // 与 PATCH /api/media/items/:id 同一个更新内核（含三态校验后的值、同一连接）。
-        let patch = ItemPatch {
-            watermark_verdict: Some(body.verdict),
-            ..Default::default()
-        };
-        let ok = st
-            .store
-            .update_media_item(id, &patch)
-            .await
-            .map_err(|e| media_write_error(&st, "watermark-item-verdict", &e))?;
-        if !ok {
-            return Err(ApiError::new(StatusCode::NOT_FOUND, "media item not found"));
+        if let Some(existing) = duplicate {
+            let original = old_original.clone().unwrap_or_else(|| old_text.clone());
+            st.store
+                .conn
+                .execute(
+                    "UPDATE media_watermark_candidate
+                        SET source = 'manual', confidence = COALESCE(?1, confidence),
+                            original_text = COALESCE(original_text, ?2)
+                      WHERE id = ?3 AND item_id = ?4",
+                    params![confidence, original, existing, id],
+                )
+                .await
+                .map_err(|e| media_write_error(&st, "watermark-candidate-merge", &e))?;
+            st.store
+                .conn
+                .execute(
+                    "DELETE FROM media_watermark_candidate WHERE id = ?1 AND item_id = ?2",
+                    params![cid, id],
+                )
+                .await
+                .map_err(|e| media_write_error(&st, "watermark-candidate-merge-remove", &e))?;
+        } else if text.is_some() || confidence.is_some() {
+            let next_text = text.clone().unwrap_or_else(|| old_text.clone());
+            let next_confidence = confidence.unwrap_or(old_confidence);
+            let stored_original = if text.is_some()
+                && blacklist_fold(&next_text) != blacklist_fold(&old_text)
+            {
+                Some(old_original.clone().unwrap_or_else(|| old_text.clone()))
+            } else {
+                old_original.clone()
+            };
+            st.store
+                .conn
+                .execute(
+                    "UPDATE media_watermark_candidate
+                        SET text = ?1, confidence = ?2, source = 'manual', original_text = ?3
+                      WHERE id = ?4 AND item_id = ?5",
+                    params![next_text, next_confidence, stored_original, cid, id],
+                )
+                .await
+                .map_err(|e| media_write_error(&st, "watermark-candidate-correct", &e))?;
+        }
+        if body.verdict.is_some() {
+            let verdict = body.verdict.unwrap_or_default();
+            st.store
+                .conn
+                .execute(
+                    "UPDATE media_watermark_candidate
+                        SET verdict = ?1, decided_by = ?2, decided_at = ?3
+                      WHERE id = ?4 AND item_id = ?5",
+                    params![verdict, decided_by, decided_at, target_cid, id],
+                )
+                .await
+                .map_err(|e| media_write_error(&st, "watermark-candidate-decide", &e))?;
+            // 与 PATCH /api/media/items/:id 同一个更新内核（含三态校验后的值、同一连接）。
+            let patch = ItemPatch {
+                watermark_verdict: Some(verdict),
+                ..Default::default()
+            };
+            let ok = st
+                .store
+                .update_media_item(id, &patch)
+                .await
+                .map_err(|e| media_write_error(&st, "watermark-item-verdict", &e))?;
+            if !ok {
+                return Err(ApiError::new(StatusCode::NOT_FOUND, "media item not found"));
+            }
         }
         Ok(json!({
             "ok": true,
             "itemId": id,
-            "candidateId": cid,
+            "candidateId": target_cid,
             "verdict": body.verdict,
-            "itemVerdictWritten": true,
+            "itemVerdictWritten": body.verdict.is_some(),
         }))
     }
     .await;
@@ -9679,7 +9947,7 @@ pub async fn decide_media_watermark_candidate(
             Ok(_) => {
                 emit_media_changed(
                     &st,
-                    json!({"itemId": id, "reason": "watermark-candidate-decided"}),
+                    json!({"itemId": id, "reason": "watermark-candidate-corrected"}),
                 );
                 Ok(Json(payload))
             }
@@ -25203,6 +25471,43 @@ mod watermark_candidate_tests {
         assert!(watermark_span(&[], 10, 10).is_none());
         assert!(watermark_span(&[0], 10, 0).is_none());
         assert!(watermark_span(&[0], 0, 10).is_none());
+    }
+
+    /// BUG-1377：人工文字裁剪后必须是可见证据，纯空白/纯标点不得落库。
+    #[test]
+    fn normalize_manual_candidate_text_keeps_visible_text_only_bug1377() {
+        assert_eq!(
+            normalize_manual_candidate_text("  xunse.org  ").as_deref(),
+            Some("xunse.org")
+        );
+        assert_eq!(normalize_manual_candidate_text("   "), None);
+        assert_eq!(normalize_manual_candidate_text("...!!!"), None);
+        assert_eq!(normalize_manual_candidate_text("黄豆短剧").as_deref(), Some("黄豆短剧"));
+    }
+
+    /// BUG-1377：0–100 有限数才可作为人工可信度；越界/NaN/Infinity 一律拒收。
+    #[test]
+    fn normalize_manual_confidence_rejects_invalid_numbers_bug1377() {
+        assert_eq!(normalize_manual_confidence(0.0), Some(0.0));
+        assert_eq!(normalize_manual_confidence(95.5), Some(95.5));
+        assert_eq!(normalize_manual_confidence(100.0), Some(100.0));
+        assert_eq!(normalize_manual_confidence(-0.1), None);
+        assert_eq!(normalize_manual_confidence(100.1), None);
+        assert_eq!(normalize_manual_confidence(f64::NAN), None);
+        assert_eq!(normalize_manual_confidence(f64::INFINITY), None);
+    }
+
+    /// BUG-1377：归一化判重必须排除自身，且大小写折叠后命中同一候选。
+    #[test]
+    fn duplicate_manual_candidate_folds_text_and_skips_self_bug1377() {
+        let rows = vec![
+            (1_i64, "XUNSE.ORG".to_string()),
+            (2_i64, "hddj33.com".to_string()),
+        ];
+        assert_eq!(duplicate_manual_candidate_id(&rows, " xunse.org ", None), Some(1));
+        assert_eq!(duplicate_manual_candidate_id(&rows, "xunse.org", Some(1)), None);
+        assert_eq!(duplicate_manual_candidate_id(&rows, "hddj41.com", None), None);
+        assert_eq!(duplicate_manual_candidate_id(&rows, "   ", None), None);
     }
 
     fn hit_at(frame: u32, text: &str, x: i64, y: i64) -> WatermarkOcrHit {

@@ -4232,6 +4232,11 @@ fn media_router(state: Arc<orig_media::state::AppState>) -> axum::Router {
         .route("/api/media/items/:id/sprite.jpg", get(orig_media::routes::media_item_sprite_jpg))
         // BUG-1230：水印候选——候选表只存证据，原厂/第三方裁定权 100% 在人。
         .route("/api/media/items/:id/watermark/candidates", get(orig_media::routes::media_watermark_candidates))
+        // BUG-1377：人工补录漏检文字；只写候选表，不写 item verdict。
+        .route(
+            "/api/media/items/:id/watermark/candidates/manual",
+            axum::routing::post(orig_media::routes::add_manual_watermark_candidate),
+        )
         .route("/api/media/items/:id/watermark/detect", axum::routing::post(orig_media::routes::detect_media_watermark_candidates))
         .route(
             "/api/media/items/:id/watermark/candidates/:cid",

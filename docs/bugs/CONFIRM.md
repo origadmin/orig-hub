@@ -974,3 +974,28 @@ BUG-1375 Z1=OK Z2=OK
 ```text
 BUG-1376 Z1=OK Z2=OK Z3=OK
 ```
+
+## 五十三、2026-12-15 OCR 漏检 xunse.org 且候选无法人工纠正（BUG-1377，实现待验收）
+
+用户原话：「现在识别度还有问题. xunse.org没识别出来,能不能手动纠正对应文字的正确率的?」截图里右下 `xunse.org` 人眼可读，但 OCR 候选列表没有该文字；原候选面板只能裁定官方/污染/忽略，不能补录漏检文字、不能纠正错字，也没有可信度展示。
+
+**已核实事实**：① `media_watermark_candidate` 只有 OCR 文字与 verdict，没有人工证据字段；② PATCH `WatermarkCandidatePatch` 只有必填 verdict，任何补录/改字都只能走「裁定」语义，且无法把证据写入与 `media_item.watermark_verdict` 写入分开；③ TG 入库前探测没有 item id，本轮不落人工候选。
+
+**处置**（设计档 `docs/design/decisions/watermark-manual-candidate-correction-2026-12-15.md`，规格 `feature-watermark-candidate-backend.md §10`）：
+- 候选表新增 `source` / `confidence` / `original_text`，旧库按列探测幂等 ALTER；OCR 候选默认 `source='ocr'`、`confidence=0`。
+- 新增 `POST /api/media/items/:id/watermark/candidates/manual` 补录漏检文字；PATCH 契约改为可选 `text` / `confidence` / `verdict`，原位纠正只写候选表，只有显式带 `verdict` 才写 `media_item.watermark_verdict`。人工候选按 `blacklist_fold(text)` 幂等合并，纠正保留 `original_text`。
+- 媒体库条目编辑框新增补录输入（文字 + 0–100 可信度）、逐条「纠正文字」及来源/可信度/原识别展示；`normalizeWatermarkCorrection()` 是前后端同源的可见字符 + 数值范围门禁。人工可信度只作展示与排序，不作机器判定阈值。
+
+**明确不改**：不改 OCR 模型/阈值；不自动写 verdict；判定权仍 100% 在人；不改 BL15 黑白未知组合语义；不在 TG 入库前探测持久化人工候选。
+
+**验收证据**：`verify_bug1377_manual_watermark_correction.cjs` 常态 `--live` 17/17（静态 9 + 纯函数 5 + 真浏览器 R0–R2，含补录 `xunse.org`/95% 与纠正 `xuns e.org`→`xunse.org`/90% 且 verdict 仍为 0）、`--teeth` 16/16；`cargo test --manifest-path download-engine/Cargo.toml -p orig-media --lib -- --test-threads=4` 568 passed / 0 failed；`npm --prefix tauri-shell run build` 通过；`check-docs.py` fail=0 warn=4 skip=2。git-bug `BUG-1377`（`/_/issues/4ed59ea`，OPEN）。
+
+| 填写位 | 你核对的用户可见结果 | AI 侧判据（不用你填） | 请填 |
+|---|---|---|---|
+| Z1 | 媒体库条目编辑框的水印候选区可输入 `xunse.org` 与可信度 95，补录后列表出现「人工 95%」 | `verify_bug1377` R1 + S1/S7/S8 | `OK` 或 `NG: ...` |
+| Z2 | 已识别错字可原位纠正文字与可信度，列表显示「原识别」，条目的官方/污染判定不被自动改写 | 同上 R2 + S3/S5 | `OK` 或 `NG: ...` |
+| Z3 | 老库升级后原 OCR 候选仍可见，补录/纠正重复文字不产生第二行；人工可信度只显示不参与自动裁定 | `verify_bug1377` S2/T1/T2 + Rust 迁移与幂等单测 | `OK` 或 `NG: ...` |
+
+```text
+BUG-1377 Z1=OK Z2=OK Z3=OK
+```

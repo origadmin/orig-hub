@@ -5,6 +5,8 @@ import { Input } from '../ui/input'
 import { NativeSelect } from '../ui/select'
 import {
   addBlacklist,
+  addManualWatermarkCandidate,
+  correctWatermarkCandidate,
   decideWatermarkCandidate,
   deleteBlacklist,
   detectWatermarkCandidates,
@@ -43,6 +45,7 @@ import {
 } from '../../lib/mediaSources'
 import { useTranslation } from '../../i18n'
 import { cleanTitle } from '../../lib/titleClean'
+import { normalizeWatermarkCorrection } from '../../domains/media/watermarkCorrection'
 
 /**
  * 单条内容编辑：**标题 + 介绍 + 标签**（封面由卡片自动抽帧生成，也可在此预览）。
@@ -92,6 +95,14 @@ export function ItemEditDialog(props: {
   const [blacklist, setBlacklist] = useState<WatermarkBlacklistItem[]>([])
   const [blacklistInput, setBlacklistInput] = useState('')
   const [blacklistErr, setBlacklistErr] = useState('')
+  /** BUG-1377：人工补录/纠正只改候选证据，不改下面的 item verdict 真源。 */
+  const [manualText, setManualText] = useState('')
+  const [manualConfidence, setManualConfidence] = useState('')
+  const [manualError, setManualError] = useState('')
+  const [correctingCid, setCorrectingCid] = useState<number | null>(null)
+  const [correctText, setCorrectText] = useState('')
+  const [correctConfidence, setCorrectConfidence] = useState('')
+  const [correctionError, setCorrectionError] = useState('')
   const [busy, setBusy] = useState(false)
   const [confirmClear, setConfirmClear] = useState(false)
   const [clearing, setClearing] = useState(false)
@@ -238,6 +249,54 @@ export function ItemEditDialog(props: {
       onSaved()
     } catch (e) {
       onError(e instanceof Error ? e.message : String(e))
+    }
+  }
+
+  /** BUG-1377：补录只写候选表；成功后只刷新候选列表，不动 item verdict。 */
+  const doAddManualCandidate = async () => {
+    const normalized = normalizeWatermarkCorrection({
+      text: manualText,
+      confidence: manualConfidence,
+    })
+    if (!normalized) {
+      setManualError(t('media.watermark.manualInvalid'))
+      return
+    }
+    setManualError('')
+    try {
+      await addManualWatermarkCandidate(item.id, normalized.text, normalized.confidence)
+      setManualText('')
+      setManualConfidence('')
+      await loadCandidates()
+    } catch (e) {
+      setManualError(e instanceof Error ? e.message : String(e))
+    }
+  }
+
+  const beginCorrection = (candidate: WatermarkCandidate) => {
+    setCorrectingCid(candidate.id)
+    setCorrectText(candidate.text)
+    setCorrectConfidence(String(candidate.confidence ?? 0))
+    setCorrectionError('')
+  }
+
+  /** BUG-1377：纠正候选文字/可信度；请求不带 verdict，item 判定仍由用户裁定。 */
+  const doSaveCorrection = async (cid: number) => {
+    const normalized = normalizeWatermarkCorrection({
+      text: correctText,
+      confidence: correctConfidence,
+    })
+    if (!normalized) {
+      setCorrectionError(t('media.watermark.manualInvalid'))
+      return
+    }
+    setCorrectionError('')
+    try {
+      await correctWatermarkCandidate(item.id, cid, normalized)
+      setCorrectingCid(null)
+      await loadCandidates()
+    } catch (e) {
+      setCorrectionError(e instanceof Error ? e.message : String(e))
     }
   }
 
@@ -489,6 +548,49 @@ export function ItemEditDialog(props: {
               </Button>
             </div>
             <p className="mt-1 text-[10px] leading-4 text-muted">{t('media.watermark.detectHint')}</p>
+            {/* BUG-1377：人眼读到但 OCR 漏检的文字，在这里补成候选证据。 */}
+            <div className="mt-2 border-t border-border-subtle pt-2">
+              <div className="text-[11px] font-medium text-fg-strong">
+                {t('media.watermark.manualTitle')}
+              </div>
+              <p className="mt-0.5 text-[10px] leading-4 text-muted">
+                {t('media.watermark.manualHint')}
+              </p>
+              <div className="mt-1 flex flex-wrap gap-1">
+                <Input
+                  value={manualText}
+                  onChange={(e) => setManualText(e.target.value)}
+                  onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); void doAddManualCandidate() } }}
+                  placeholder={t('media.watermark.manualPlaceholder')}
+                  className="min-w-0 flex-1"
+                  data-testid="watermark-manual-text"
+                />
+                <Input
+                  type="number"
+                  min={0}
+                  max={100}
+                  value={manualConfidence}
+                  onChange={(e) => setManualConfidence(e.target.value)}
+                  onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); void doAddManualCandidate() } }}
+                  placeholder={t('media.watermark.confidencePlaceholder')}
+                  className="w-20 shrink-0"
+                  data-testid="watermark-manual-confidence"
+                />
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  className="h-8 shrink-0 px-2 text-[10px]"
+                  onClick={() => void doAddManualCandidate()}
+                  data-testid="watermark-manual-add"
+                >
+                  {t('media.watermark.manualAdd')}
+                </Button>
+              </div>
+              {manualError ? (
+                <p className="mt-1 text-[10.5px] text-danger" data-testid="watermark-manual-error">{manualError}</p>
+              ) : null}
+            </div>
             {wmMessage ? (
               <p className="mt-1 text-[10.5px] text-warning" data-testid="watermark-detect-message">{wmMessage}</p>
             ) : null}
@@ -508,6 +610,22 @@ export function ItemEditDialog(props: {
                     <span className="min-w-0 truncate text-[11px] text-fg-strong" title={c.text}>
                       {c.text}
                     </span>
+                    {c.source === 'manual' ? (
+                      <span
+                        className="shrink-0 rounded bg-accent/15 px-1.5 py-0.5 text-[10px] text-accent"
+                        data-testid="watermark-candidate-source"
+                      >
+                        {t('media.watermark.manualSource')}
+                      </span>
+                    ) : null}
+                    {typeof c.confidence === 'number' && c.confidence > 0 ? (
+                      <span
+                        className="shrink-0 text-[10px] text-muted"
+                        data-testid="watermark-candidate-confidence"
+                      >
+                        {Math.round(c.confidence)}%
+                      </span>
+                    ) : null}
                     {c.listState === 'new' ? (
                       <span
                         className="shrink-0 rounded bg-warning/15 px-1.5 py-0.5 text-[10px] text-warning"
@@ -557,7 +675,75 @@ export function ItemEditDialog(props: {
                       coverage: Math.round(c.coverage * 100),
                     })}
                   </div>
+                  {c.originalText ? (
+                    <div
+                      className="mt-0.5 text-[10px] text-fg-mid"
+                      data-testid="watermark-candidate-original"
+                      title={c.originalText}
+                    >
+                      {t('media.watermark.originalText', { text: c.originalText })}
+                    </div>
+                  ) : null}
+                  {correctingCid === c.id ? (
+                    <div className="mt-1 space-y-1 rounded border border-border-subtle bg-surface-2 p-1">
+                      <Input
+                        value={correctText}
+                        onChange={(e) => setCorrectText(e.target.value)}
+                        placeholder={t('media.watermark.manualPlaceholder')}
+                        className="h-8 w-full text-[11px]"
+                        data-testid="watermark-candidate-correct-text"
+                      />
+                      <div className="flex gap-1">
+                        <Input
+                          type="number"
+                          min={0}
+                          max={100}
+                          value={correctConfidence}
+                          onChange={(e) => setCorrectConfidence(e.target.value)}
+                          placeholder={t('media.watermark.confidencePlaceholder')}
+                          className="h-8 w-20 shrink-0 text-[11px]"
+                          data-testid="watermark-candidate-correct-confidence"
+                        />
+                        <Button
+                          type="button"
+                          variant="secondary"
+                          size="sm"
+                          className="h-8 px-2 text-[10px]"
+                          onClick={() => void doSaveCorrection(c.id)}
+                          data-testid="watermark-candidate-correct-save"
+                        >
+                          {t('media.watermark.manualSave')}
+                        </Button>
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          className="h-8 px-2 text-[10px]"
+                          onClick={() => setCorrectingCid(null)}
+                          data-testid="watermark-candidate-correct-cancel"
+                        >
+                          {t('media.watermark.manualCancel')}
+                        </Button>
+                      </div>
+                      {correctionError ? (
+                        <p className="text-[10.5px] text-danger" data-testid="watermark-candidate-correction-error">
+                          {correctionError}
+                        </p>
+                      ) : null}
+                    </div>
+                  ) : null}
                   <div className="mt-1 flex flex-wrap gap-1">
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      className="h-8 px-2 text-[10px]"
+                      onClick={() => beginCorrection(c)}
+                      data-testid="watermark-candidate-correct"
+                      aria-label={t('media.watermark.correctCandidate')}
+                    >
+                      {t('media.watermark.correctCandidate')}
+                    </Button>
                     <Button
                       type="button"
                       variant="ghost"

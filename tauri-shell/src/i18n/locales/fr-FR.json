@@ -2164,5 +2164,16 @@
   "media.watermark.blacklistDelete": "Remove from blacklist",
   "media.watermark.blacklistEmpty": "No blacklist entries yet",
   "tg.probeFrameMissing": "No frame captured at this position",
-  "tg.probeFrameZoom": "Click to zoom the {pct}% frame (arrow keys to page)"
+  "tg.probeFrameZoom": "Click to zoom the {pct}% frame (arrow keys to page)",
+  "media.watermark.manualTitle": "Add watermark text manually",
+  "media.watermark.manualHint": "Add text OCR missed. Confidence is evidence only; it never decides original vs dirty.",
+  "media.watermark.manualPlaceholder": "e.g. xunse.org",
+  "media.watermark.confidencePlaceholder": "Confidence 0-100",
+  "media.watermark.manualAdd": "Add candidate",
+  "media.watermark.manualInvalid": "Enter visible text and a confidence value from 0 to 100",
+  "media.watermark.manualSource": "Manual",
+  "media.watermark.originalText": "Original: {text}",
+  "media.watermark.correctCandidate": "Correct text",
+  "media.watermark.manualSave": "Save correction",
+  "media.watermark.manualCancel": "Cancel"
 }

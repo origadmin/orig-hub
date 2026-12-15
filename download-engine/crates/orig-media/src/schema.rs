@@ -231,6 +231,11 @@ pub const CORE_DDL: &str = r#"
             decided_by    TEXT,
             decided_at    INTEGER,
             created_at    INTEGER NOT NULL,
+            -- BUG-1377：候选证据来源与人工可信度。机器只写 ocr；人工补录/纠正写 manual，
+            -- original_text 保留被纠正前的原识别文字，verdict 真源仍不在这里。
+            source TEXT NOT NULL DEFAULT 'ocr',
+            confidence REAL NOT NULL DEFAULT 0,
+            original_text TEXT,
             FOREIGN KEY(item_id) REFERENCES media_item(id)
         );
         CREATE INDEX IF NOT EXISTS idx_media_watermark_candidate_item
@@ -283,6 +288,23 @@ pub async fn migrate(conn: &Connection) -> libsql::Result<()> {
             (),
         )
         .await?;
+    }
+    // BUG-1377：旧库候选表补三列。逐列 pragma 探测 + ALTER，绝不塞进 CORE_DDL
+    // （旧库首启整批 CREATE IF NOT EXISTS 不会补列，混在一起会让升级静默失败）。
+    for (column, ddl) in [
+        ("source", "ALTER TABLE media_watermark_candidate ADD COLUMN source TEXT NOT NULL DEFAULT 'ocr'"),
+        ("confidence", "ALTER TABLE media_watermark_candidate ADD COLUMN confidence REAL NOT NULL DEFAULT 0"),
+        ("original_text", "ALTER TABLE media_watermark_candidate ADD COLUMN original_text TEXT"),
+    ] {
+        let mut probe = conn
+            .prepare(&format!(
+                "SELECT 1 FROM pragma_table_info('media_watermark_candidate') WHERE name = '{column}'"
+            ))
+            .await?;
+        let exists = probe.query(()).await?.next().await?.is_some();
+        if !exists {
+            conn.execute(ddl, ()).await?;
+        }
     }
     Ok(())
 }
@@ -349,6 +371,49 @@ mod tests {
             .unwrap();
         let row = rows.next().await.unwrap().unwrap();
         assert_eq!(row.get::<String>(0).unwrap(), "black");
+        migrate(&conn).await.unwrap(); // 幂等
+    }
+
+    /// BUG-1377：旧库候选表升级后必须补出 source/confidence/original_text，
+    /// 且存量 OCR 候选默认值不能把人工来源或可信度凭空造出来；重复 migrate 幂等。
+    #[tokio::test]
+    async fn migrate_adds_manual_correction_columns_to_old_candidate_table() {
+        let db = libsql::Builder::new_local(":memory:").build().await.unwrap();
+        let conn = db.connect().unwrap();
+        conn.execute(
+            "CREATE TABLE media_watermark_candidate (\
+             id INTEGER PRIMARY KEY AUTOINCREMENT, \
+             item_id INTEGER NOT NULL, text TEXT NOT NULL, \
+             bbox_x INTEGER NOT NULL, bbox_y INTEGER NOT NULL, \
+             bbox_w INTEGER NOT NULL, bbox_h INTEGER NOT NULL, \
+             first_t INTEGER NOT NULL, last_t INTEGER NOT NULL, \
+             span_sec INTEGER NOT NULL, coverage REAL NOT NULL, \
+             frame_indices TEXT NOT NULL, verdict INTEGER NOT NULL DEFAULT 0, \
+             created_at INTEGER NOT NULL)",
+            (),
+        )
+        .await
+        .unwrap();
+        migrate(&conn).await.unwrap();
+        conn.execute(
+            "INSERT INTO media_watermark_candidate \
+             (item_id,text,bbox_x,bbox_y,bbox_w,bbox_h,first_t,last_t,span_sec,coverage,frame_indices,created_at) \
+             VALUES (1,'xunse.org',0,0,0,0,0,0,0,0,'[]',0)",
+            (),
+        )
+        .await
+        .unwrap();
+        let mut rows = conn
+            .query(
+                "SELECT source, confidence, original_text FROM media_watermark_candidate",
+                (),
+            )
+            .await
+            .unwrap();
+        let row = rows.next().await.unwrap().unwrap();
+        assert_eq!(row.get::<String>(0).unwrap(), "ocr");
+        assert_eq!(row.get::<f64>(1).unwrap(), 0.0);
+        assert_eq!(row.get::<Option<String>>(2).unwrap(), None);
         migrate(&conn).await.unwrap(); // 幂等
     }
 
