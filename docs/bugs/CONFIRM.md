@@ -801,7 +801,7 @@ M36 复核：收藏 DOM 一直存在，但被渲染为订阅分组列表第四�
 
 **明确不改**：默认落点「全部订阅」（BUG-1190）、真实 folder 的 pin 顺序与计数口径（BUG-196）、订阅节头不输出二手计数（BUG-340）、左栏恒 2 节、`tgMode` 五值、点击收藏进 `channel:<user_id>`。
 
-**验收证据**：首轮 `verify_bug1364_subscription_groups.cjs` 旧实现 1 passed / 14 failed + exit 1 → 16/16；`--live` 14 PASS / 0 FAIL。M36 重写判据后 `--teeth` **19 passed / 0 failed**（含 7 组反向牙齿，收藏塞回 `groupSections` / folder 列表必红），`--live` **RESULT pass=15 fail=0**（真栈确认三条分组行、收藏在 `#tg-channel-list` 外且无计数与 `data-group-key`、点击进内容且不激活分组行）。`npm --prefix tauri-shell run build` PASS；`python scripts/check-docs.py` OK（fail=0）；`python scripts/check-decisions.py` OK（warn 0）；提交 `81a603ed`；git-bug `BUG-1364` 保持 OPEN / `stage:完成`（`/_/issues/c5fb8ea`）。桌面端 `bin/orig-hub.exe` 本轮未替换，等待用户授权。
+**验收证据**：首轮 `verify_bug1364_subscription_groups.cjs` 旧实现 1 passed / 14 failed + exit 1 → 16/16；`--live` 14 PASS / 0 FAIL。M36 重写判据后 `--teeth` **19 passed / 0 failed**（含 7 组反向牙齿，收藏塞回 `groupSections` / folder 列表必红），`--live` **RESULT pass=15 fail=0**（真栈确认三条分组行、收藏在 `#tg-channel-list` 外且无计数与 `data-group-key`、点击进内容且不激活分组行）。`npm --prefix tauri-shell run build` PASS；`python scripts/check-docs.py` OK（fail=0）；`python scripts/check-decisions.py` OK（warn 0）；提交 `81a603ed`；git-bug `BUG-1364` 保持 OPEN / `stage:完成`（`/_/issues/c5fb8ea`）。用户已授权出 bin；2026-12-16 00:39 已重建桌面端壳并替换 `bin/orig-hub.exe`（sha256 `b5c8716638aa6f5acb071d102d0cf183334c8020ae3dc823190e448f46074992`）；`probe` 无占用无 pending，`check-delivery.py PASS`。
 
 | 填写位 | 你核对的用户可见结果 | AI 侧判据（不用你填） | 请填 |
 |---|---|---|---|
