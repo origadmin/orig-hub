@@ -14,6 +14,12 @@ function firstLine(value?: string | null): string {
   return (value ?? '').split(/\r?\n/)[0]
 }
 
+interface HintDonor {
+  caption: string
+  hint: number
+  hintEnd: number | null
+}
+
 /** 视频自身原文优先；无 EP 提示时，才从同一单元其他成员的 caption 继承。 */
 export function episodeHintSourceOfUnit(
   members: readonly TgMonitorFilterHit[],
@@ -23,11 +29,19 @@ export function episodeHintSourceOfUnit(
   const own = firstLine(video.caption || video.fileName)
   if (parseEpisodeRange(own, rules).hint != null) return own
 
+  const donors: HintDonor[] = []
   for (const m of members) {
     if (m.messageId === video.messageId) continue
     const caption = firstLine(m.caption)
     if (!caption) continue
-    if (parseEpisodeRange(caption, rules).hint != null) return caption
+    const { hint, hintEnd } = parseEpisodeRange(caption, rules)
+    if (hint != null) donors.push({ caption, hint, hintEnd })
   }
-  return own
+  // 多个供体同号（封面重复）可合并；不同 EP 属歧义，禁止挑第一条静默落号。
+  const first = donors[0]
+  if (!first) return own
+  const consistent = donors.every(
+    (d) => d.hint === first.hint && d.hintEnd === first.hintEnd,
+  )
+  return consistent ? first.caption : own
 }

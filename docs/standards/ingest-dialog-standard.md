@@ -310,7 +310,8 @@ D3 的「自动推断优先」依赖 `parseEpisodeRange()` 的硬编码正则。
 
 同一 `group_id` 的相册里，EP 号可能只写在 photo 封面的 caption，视频成员只有通用文件名。此时视频自身的 caption/fileName 无提示，组预览却遍历全单元成员能解析出 EP —— 这是 D7 的同一条真源在成员维度裂成两半，必须修。
 
-- 提示源优先级：视频自身 caption/fileName 有 EP 提示时用它；否则取同单元其他成员 caption 中第一条有 EP 提示的原文；仍无提示才回落视频自身原文。
+- 提示源优先级：视频自身 caption/fileName 有 EP 提示时用它；否则取同单元其他成员 caption 中有 EP 提示的原文；仍无提示才回落视频自身原文。
+- 多供体分支：多个供体解析出同一集号/区间时合并为同一提示；解析出不同集号属歧义，必须回落视频自身原文，禁止挑第一条静默落号，后续由 `resolveAutoRule()` 按歧义规则处理。
 - 派生入口唯一：`domains/tg/ingestEpisodeHint.ts::episodeHintSourceOfUnit()`；批量入库与重归都调用它，禁止各自写「只解析 video」的过滤分支。
 - photo 只作提示供体，**photo 不得占据 LandingSeed 行**；`IngestGroupDesc.videos` 仍只含视频，`photos` 仍只用于下载/挂图。
 - `landingRows[].episodeNo` 继续是写入真源；本条只修进入 `buildLandingRows()` 之前的提示，不改编号算法，也不把展示标题当提示源。
