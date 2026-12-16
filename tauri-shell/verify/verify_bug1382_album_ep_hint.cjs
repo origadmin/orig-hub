@@ -14,6 +14,7 @@ const ROOT = path.resolve(__dirname, '..', '..')
 const P = {
   helper: path.join(ROOT, 'tauri-shell/src/domains/tg/ingestEpisodeHint.ts'),
   landing: path.join(ROOT, 'tauri-shell/src/domains/tg/ingestLanding.ts'),
+  panel: path.join(ROOT, 'tauri-shell/src/components/TgPanel.tsx'),
   filter: path.join(ROOT, 'tauri-shell/src/components/TgFilterPanel.tsx'),
   standard: path.join(ROOT, 'docs/standards/ingest-dialog-standard.md'),
 }
@@ -138,6 +139,17 @@ const checks = [
     },
   },
   {
+    id: 'B9',
+    name: 'feed 行经过单元提示注入后带 episodeHintSource',
+    ok: () => {
+      const api = loadModule('helper')
+      const photo = hit(3897, 'photo', '#《韵母攻略》 EP9')
+      const video = { ...hit(3898, 'video', undefined, undefined), filePath: 'tmp/12月12日(35).mp4' }
+      const rows = api.withUnitEpisodeHints([photo, video])
+      return rows[1].episodeHintSource === '#《韵母攻略》 EP9'
+    },
+  },
+  {
     id: 'P1',
     name: '批量入库从单元成员派生视频提示原文',
     ok: () => /episodeHintSourceOfUnit\(members,\s*m,\s*episodeRules\)/.test(src.filter)
@@ -147,12 +159,39 @@ const checks = [
     id: 'P2',
     name: 'BUG-1219 的同一解析链与 hintSource 真源保留',
     ok: () => /parseEpisodeRange\(m\.caption \|\| m\.fileName, episodeRules\)/.test(src.filter)
-      && /hintSource:\s*\(videoMembers\[i\]\?\.caption \|\| videoMembers\[i\]\?\.fileName/.test(src.filter),
+      && /hintSource: \(videoMembers\[i\]\?\.caption \|\| videoMembers\[i\]\?\.fileName/.test(src.filter),
   },
   {
     id: 'P3',
     name: '重归路径也复用单元级提示派生',
     ok: () => /episodeHintSourceOfUnit\(u\.members,\s*hit,\s*episodeRules\)/.test(src.filter),
+  },
+  {
+    id: 'U1',
+    name: 'TgPanel 导入单元提示注入函数',
+    ok: () => /withUnitEpisodeHints/.test(src.panel)
+      && /from '\.\.\/domains\/tg\/ingestEpisodeHint'/.test(src.panel),
+  },
+  {
+    id: 'U2',
+    name: '频道单条入口注入单元提示',
+    ok: () => /const onBubbleCacheIngest[\s\S]{0,900}const hintedItem = withUnitEpisodeHints\([\s\S]{0,200}?\)\s*\.find\(/.test(src.panel)
+      && /item: hintedItem,/.test(src.panel),
+  },
+  {
+    id: 'U3',
+    name: '频道整组入口注入单元提示',
+    ok: () => /const onAlbumCacheIngest[\s\S]{0,500}withUnitEpisodeHints/.test(src.panel),
+  },
+  {
+    id: 'U4',
+    name: '链接卡重归入口注入单元提示',
+    ok: () => /const onLinkReingest[\s\S]{0,1200}withUnitEpisodeHints/.test(src.panel),
+  },
+  {
+    id: 'U5',
+    name: '深链单条/整组入口注入单元提示',
+    ok: () => /function previewCacheItems[\s\S]{0,1200}withUnitEpisodeHints/.test(src.panel),
   },
   {
     id: 'D1',
@@ -189,6 +228,12 @@ const teeth = [
   { id: 'T-P2', target: 'P2', mutate: (c) => ({ ...c, filter: c.filter.replace('parseEpisodeRange(m.caption || m.fileName, episodeRules)', 'parseEpisodeRange(m.caption, episodeRules)') }) },
   { id: 'T-P3', target: 'P3', mutate: (c) => ({ ...c, filter: c.filter.replace(/episodeHintSourceOfUnit\(u\.members,\s*hit,\s*episodeRules\)/, "hit?.caption ?? hit?.fileName ?? ''") }) },
   { id: 'T-D1', target: 'D1', mutate: (c) => ({ ...c, standard: c.standard.replace(/### D7\.1 [^\n]*\n[\s\S]*?(?=\n### D8)/, '') }) },
+  { id: 'T-B9', target: 'B9', mutate: (c) => ({ ...c, helper: c.helper.replace('export function withUnitEpisodeHints', 'export function withoutUnitHints') }) },
+  { id: 'T-U1', target: 'U1', mutate: (c) => ({ ...c, panel: c.panel.replace(/import \{ withUnitEpisodeHints \} from '\.\.\/domains\/tg\/ingestEpisodeHint'\n/, '') }) },
+  { id: 'T-U2', target: 'U2', mutate: (c) => ({ ...c, panel: c.panel.replace('const hintedItem = withUnitEpisodeHints', 'const hintedItem = identityHints') }) },
+  { id: 'T-U3', target: 'U3', mutate: (c) => ({ ...c, panel: c.panel.replace(/(const onAlbumCacheIngest[\s\S]{0,500}?)withUnitEpisodeHints/, '$1identityHints') }) },
+  { id: 'T-U4', target: 'U4', mutate: (c) => ({ ...c, panel: c.panel.replace(/(const onLinkReingest[\s\S]{0,1200}?)withUnitEpisodeHints/, '$1identityHints') }) },
+  { id: 'T-U5', target: 'U5', mutate: (c) => ({ ...c, panel: c.panel.replace(/(function previewCacheItems[\s\S]{0,1200}?)withUnitEpisodeHints/, '$1identityHints') }) },
 ]
 
 function run() {
@@ -212,7 +257,7 @@ function detect(t) {
 }
 
 if (process.argv.includes('--self-test')) {
-  const cases = teeth.filter((t) => ['T-B1', 'T-B3', 'T-B5', 'T-D1'].includes(t.id))
+  const cases = teeth.filter((t) => ['T-B1', 'T-B3', 'T-B5', 'T-D1', 'T-B9', 'T-U2'].includes(t.id))
   let passed = 0
   for (const t of cases) {
     const ok = detect(t)

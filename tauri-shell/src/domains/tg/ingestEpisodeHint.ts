@@ -6,9 +6,16 @@
  * 两条解析链因此分叉。本文件把「哪一条原文可作为本视频的 EP 提示」收敛成一个纯函数，
  * 批量入库与重归共用；photo 只作提示供体，不占 LandingSeed 行。
  */
-import type { TgMonitorFilterHit } from '../../types'
 import type { EpisodeParseRules } from './ingestLanding'
 import { parseEpisodeRange } from './ingestLanding'
+
+/** 同时兼容筛选命中行（fileName）与 feed 行（filePath）的最小形状。 */
+export interface EpisodeHintMember {
+  messageId: number
+  caption?: string | null
+  fileName?: string | null
+  filePath?: string | null
+}
 
 function firstLine(value?: string | null): string {
   return (value ?? '').split(/\r?\n/)[0]
@@ -22,11 +29,11 @@ interface HintDonor {
 
 /** 视频自身原文优先；无 EP 提示时，才从同一单元其他成员的 caption 继承。 */
 export function episodeHintSourceOfUnit(
-  members: readonly TgMonitorFilterHit[],
-  video: TgMonitorFilterHit,
+  members: readonly EpisodeHintMember[],
+  video: EpisodeHintMember,
   rules: EpisodeParseRules = {},
 ): string {
-  const own = firstLine(video.caption || video.fileName)
+  const own = firstLine(video.caption || video.fileName || video.filePath)
   if (parseEpisodeRange(own, rules).hint != null) return own
 
   const donors: HintDonor[] = []
@@ -44,4 +51,20 @@ export function episodeHintSourceOfUnit(
     (d) => d.hint === first.hint && d.hintEnd === first.hintEnd,
   )
   return consistent ? first.caption : own
+}
+
+/**
+ * 把同一单元的提示原文写到每个 feed 行的 `episodeHintSource`，供单条 / 整组 /
+ * 深链 / 链接卡入口复用。已有显式提示的行不被覆盖，photo 仍不占 LandingSeed 行。
+ */
+export function withUnitEpisodeHints<T extends EpisodeHintMember>(
+  items: readonly T[],
+  rules: EpisodeParseRules = {},
+): (T & { episodeHintSource: string })[] {
+  return items.map((item) => ({
+    ...item,
+    episodeHintSource:
+      (item as T & { episodeHintSource?: string }).episodeHintSource
+      ?? episodeHintSourceOfUnit(items, item, rules),
+  }))
 }

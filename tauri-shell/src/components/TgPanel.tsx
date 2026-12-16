@@ -134,6 +134,8 @@ import {
 } from '../domains/tg/ingestLanding'
 import type { LandingRow, LandingSeed, LandingOptions, EpisodeParseRules, AutoNumberingRule, IngestNumberingMode } from '../domains/tg/ingestLanding'
 import { resolveAutoRule } from '../domains/tg/ingestLanding'
+// BUG-1382：单条 / 整组 / 深链 / 链接卡入口与筛选批量共用单元级 EP 提示派生。
+import { withUnitEpisodeHints } from '../domains/tg/ingestEpisodeHint'
 import { useStore } from '../store/useStore'
 import type { TgMode } from '../nav'
 import { resolveTgFeatureReady } from '../store/selectors'
@@ -2896,42 +2898,52 @@ export function TgPanel(
     setActiveTag(tag)
     setSearch('')
   })
+  /* BUG-1192 / BUG-1382：所有入库入口共用同一份用户配置集号规则。 */
+  const ingestEpisodePatterns = useStore((s) => s.settings.episodePatterns)
+  const ingestUseBuiltinPatterns = useStore((s) => s.settings.useBuiltinEpisodePatterns)
+  const ingestEnabledPatterns = useStore((s) => s.settings.enabledEpisodePatterns)
+  const ingestEpisodeRules = useMemo<EpisodeParseRules>(
+    () => ({
+      patterns: ingestEpisodePatterns,
+      useBuiltin: ingestUseBuiltinPatterns,
+      enabledBuiltin: ingestEnabledPatterns,
+    }),
+    [ingestEpisodePatterns, ingestUseBuiltinPatterns, ingestEnabledPatterns],
+  )
   const onAlbumDownload = useEvent((items: FeedItem[]) => void downloadAlbum(items))
   /* BUG-470 → BUG-484：单条 / 整组「缓存入库」的入口回调（恒定引用，保住子气泡的 memo） */
-  const onBubbleCacheIngest = useEvent((item: FeedItem) =>
+  const onBubbleCacheIngest = useEvent((item: FeedItem) => {
+    // BUG-1382：单条按钮只拿到代表行，但相册的 EP 号常在封面 photo caption。
+    // 从 feedRef 取同 chat/group 成员作为提示供体，写进 FeedItem.episodeHintSource。
+    const unit = item.groupId
+      ? feedRef.current.filter((x) => x.chatId === item.chatId && x.groupId === item.groupId)
+      : []
+    const hintedItem = withUnitEpisodeHints(unit.length > 1 ? unit : [item], ingestEpisodeRules)
+      .find((x) => x.messageId === item.messageId) ?? item
     setFilterCache({
       kind: 'item',
-      item,
+      item: hintedItem,
       // 搜索态是跨频道的：频道标题取命中自带的那一个，不用当前选中频道兜底。
       channelTitle: item.channelTitle ?? selectedChannel?.title,
       groupId: item.groupId,
-    }),
-  )
+    })
+  })
   const onAlbumCacheIngest = useEvent((items: FeedItem[]) => {
-    if (items.length > 0)
+    if (items.length > 0) {
+      const hinted = withUnitEpisodeHints(items, ingestEpisodeRules)
       setFilterCache({
         kind: 'album',
-        items,
+        items: hinted,
         channelTitle: items[0].channelTitle ?? selectedChannel?.title,
         groupId: items[0].groupId,
       })
+    }
   })
   /**
    * BUG-1258：链接卡「修正归属」。入口在 `LinkEmbeds` 由登记态派生，
    * 执行仍复用 A 面的唯一目标弹窗与同一批落位纯函数；这里只补宿主侧写路径，
    * 不再造第二套季/集 UI，也不写标题（BUG-1114）。
    */
-  const linkEpisodePatterns = useStore((s) => s.settings.episodePatterns)
-  const linkUseBuiltinPatterns = useStore((s) => s.settings.useBuiltinEpisodePatterns)
-  const linkEnabledPatterns = useStore((s) => s.settings.enabledEpisodePatterns)
-  const linkEpisodeRules = useMemo<EpisodeParseRules>(
-    () => ({
-      patterns: linkEpisodePatterns,
-      useBuiltin: linkUseBuiltinPatterns,
-      enabledBuiltin: linkEnabledPatterns,
-    }),
-    [linkEpisodePatterns, linkUseBuiltinPatterns, linkEnabledPatterns],
-  )
   const onLinkReingest = useEvent(async (items: FeedItem[], channelTitle?: string) => {
     if (items.length === 0) return
     const first = items[0]
@@ -2939,7 +2951,9 @@ export function TgPanel(
       caption: first.caption,
       messageId: first.messageId,
     })
-    const ordered = items.slice().sort((a, b) => a.messageId - b.messageId)
+    // BUG-1382：链接卡重归同样要吃同单元封面 caption，不能只看视频自身 caption。
+    const hinted = withUnitEpisodeHints(items, ingestEpisodeRules)
+    const ordered = hinted.slice().sort((a, b) => a.messageId - b.messageId)
     const videos = ordered.filter((m) => m.type !== 'photo')
     const photos = ordered.filter((m) => m.type === 'photo').map((m) => m.messageId)
     const groups: IngestGroupDesc[] = [{
@@ -2949,8 +2963,8 @@ export function TgPanel(
       title,
       count: ordered.length,
       videos: videos.map((m) => {
-        const hintSource = m.episodeHintSource ?? m.caption ?? ''
-        const range = parseEpisodeRange(hintSource, linkEpisodeRules)
+        const hintSource = m.episodeHintSource
+        const range = parseEpisodeRange(hintSource, ingestEpisodeRules)
         return {
           messageId: m.messageId,
           title: hitTitleOf({ caption: m.caption, messageId: m.messageId }),
@@ -5042,8 +5056,23 @@ interface DeepIngestTarget {
   group: boolean
 }
 
+/** BUG-1192 / BUG-1382：入口级集号规则真源，深链与频道流共用。 */
+function useIngestEpisodeRules(): EpisodeParseRules {
+  const patterns = useStore((s) => s.settings.episodePatterns)
+  const useBuiltin = useStore((s) => s.settings.useBuiltinEpisodePatterns)
+  const enabledBuiltin = useStore((s) => s.settings.enabledEpisodePatterns)
+  return useMemo(
+    () => ({ patterns, useBuiltin, enabledBuiltin }),
+    [patterns, useBuiltin, enabledBuiltin],
+  )
+}
+
 /** preview → FeedItem[]：只有带媒体附件的成员才允许入队（BUG-726 的门禁不放宽到纯文本）。 */
-function previewCacheItems(p: TgLinkPreview, ingestTitle?: string): FeedItem[] {
+function previewCacheItems(
+  p: TgLinkPreview,
+  ingestTitle?: string,
+  rules: EpisodeParseRules = {},
+): FeedItem[] {
   const members: TgMediaItem[] = p.album && p.album.length > 1
     ? p.album
     : [{ ...p.item, id: p.messageId }]
@@ -5051,21 +5080,22 @@ function previewCacheItems(p: TgLinkPreview, ingestTitle?: string): FeedItem[] {
   /* BUG-1269 用户裁定 M9：深链入库的 FeedItem 与普通入库**逐字同构**。
      不得把收藏链接 URL 塞进 sourceLinkUrl —— 那是把一条带消息号的死链送进
      收集规则筛选（用户原话「破坏性的链接错误进入筛选」）。 */
-  return members
+  const base = members
     .filter((m) => m.hasMedia === true || Boolean(m.type))
     .map((m) => Object.assign(fromLive(p.chatId, m), { channelTitle, ingestTitle: ingestTitle ?? deepCardTitle(p) }))
+  // BUG-1382：深链整组同样吃同单元封面 caption；不再只看被引用视频自身。
+  return withUnitEpisodeHints(base, rules)
 }
 
 /** 单条入库保持「被引用帖子本身」优先；它无媒体时退回同组第一条有字节的成员。 */
-function previewCacheSingle(p: TgLinkPreview, ingestTitle?: string): FeedItem | undefined {
-  if (p.item.hasMedia === true || Boolean(p.item.type)) {
-    const channelTitle = p.title || (p.username ? `@${p.username}` : p.url)
-    return Object.assign(fromLive(p.chatId, { ...p.item, id: p.messageId }), {
-      channelTitle,
-      ingestTitle: ingestTitle ?? deepCardTitle(p),
-    })
-  }
-  return previewCacheItems(p, ingestTitle)[0]
+function previewCacheSingle(
+  p: TgLinkPreview,
+  ingestTitle?: string,
+  rules: EpisodeParseRules = {},
+): FeedItem | undefined {
+  const items = previewCacheItems(p, ingestTitle, rules)
+  if (items.length === 0) return undefined
+  return items.find((x) => x.messageId === p.messageId) ?? items[0]
 }
 
 /**
@@ -5108,6 +5138,7 @@ function useDeepLinkIngestTarget(
 ) {
   const sourceUrl = useMemo(() => singleTmeLinkOf(text), [text])
   const deep = useTmeLinkPreviews(sourceUrl)
+  const episodeRules = useIngestEpisodeRules()
   const [hint, setHint] = useState<string | null>(null)
   /* BUG-1269 M9/M10：折叠行、展开详情、入库标题三者共用同一个标题真源。
      M10：收藏正文自带说明时它就是标题（用户写在前、链接在后）；只有纯链接消息
@@ -5128,13 +5159,13 @@ function useDeepLinkIngestTarget(
     for (const url of deep.links) {
       const p = deep.previews[url]
       if (!p || (p.chatId === selfChatId && p.messageId === selfMessageId)) continue
-      const items = previewCacheItems(p, deepTitle)
+      const items = previewCacheItems(p, deepTitle, episodeRules)
       if (items.length > 1) return { items, group: true }
-      const single = previewCacheSingle(p, deepTitle)
+      const single = previewCacheSingle(p, deepTitle, episodeRules)
       if (single) return { items: [single], group: false }
     }
     return undefined
-  }, [sourceUrl, deep.links, deep.previews, selfChatId, selfMessageId, deepTitle])
+  }, [sourceUrl, deep.links, deep.previews, selfChatId, selfMessageId, deepTitle, episodeRules])
   /* preview 尚未回来时点击再解析一次：不把「还没回来」误判成「无媒体」，
      也不静默入队浅层消息。 */
   const resolve = useCallback(async (): Promise<DeepIngestTarget | undefined> => {
@@ -5143,14 +5174,14 @@ function useDeepLinkIngestTarget(
     try {
       const p = await fetchTgLinkPreview(sourceUrl)
       if (!p || (p.chatId === selfChatId && p.messageId === selfMessageId)) return undefined
-      const items = previewCacheItems(p, deepTitle)
+      const items = previewCacheItems(p, deepTitle, episodeRules)
       if (items.length > 1) return { items, group: true }
-      const single = previewCacheSingle(p, deepTitle)
+      const single = previewCacheSingle(p, deepTitle, episodeRules)
       return single ? { items: [single], group: false } : undefined
     } catch {
       return undefined
     }
-  }, [deepTarget, sourceUrl, selfChatId, selfMessageId, deepTitle])
+  }, [deepTarget, sourceUrl, selfChatId, selfMessageId, deepTitle, episodeRules])
 
   return {
     sourceUrl,
@@ -5211,6 +5242,7 @@ const LinkEmbeds = memo(function LinkEmbeds({
   /* BUG-1003：链接卡与入库面共用「可展开」能力 —— 展开态由模板 TgCardDetail 渲染，
      不再是「只有截断正文、点不进去」的第二套形态。 */
   const [openKeys, setOpenKeys] = useState<Record<string, boolean>>({})
+  const episodeRules = useIngestEpisodeRules()
   /* BUG-1263：修正归属属于 TG 消息自身，绑定 TG ref/组，是 TG 卡片模板的恒定动作。
    * 显示不依赖 by-refs 登记态、downloaded、缓存任务或任何异步响应：同一模板只有一种
    * 显示结果。登记态只在点击后的写路径里读取，绝不反向决定入口是否存在。 */
@@ -5223,7 +5255,7 @@ const LinkEmbeds = memo(function LinkEmbeds({
     variant === 'replacement' &&
     renderedLinks.every((url) => {
       const p = previews[url]
-      return !p || previewCacheItems(p).length === 0
+      return !p || previewCacheItems(p, undefined, episodeRules).length === 0
     })
   if (renderedLinks.length === 0) {
     return variant === 'replacement' ? <>{fallback}</> : null
@@ -5240,8 +5272,8 @@ const LinkEmbeds = memo(function LinkEmbeds({
         const album = p.album && p.album.length > 1 ? p.album : undefined
         /* M10：收藏正文有说明 ⇒ 它就是标题/入库名；纯链接 ⇒ 退回被引用内容。 */
         const linkTitle = titleFromCaption(text) ?? deepCardTitle(p)
-        const cacheItems = previewCacheItems(p, linkTitle)
-        const cacheSingle = previewCacheSingle(p, linkTitle)
+        const cacheItems = previewCacheItems(p, linkTitle, episodeRules)
+        const cacheSingle = previewCacheSingle(p, linkTitle, episodeRules)
         const cacheGroup = album ? cacheItems : undefined
         /* BUG-1376：单条与整组是同一内容单元的两种粒度，不是两颗并列按钮。 */
         const embedActions = selectIngestActions({
