@@ -1,0 +1,204 @@
+{
+  "identity": {
+    "id": "tg.ingest",
+    "name": "TG 内容入库与修正归属",
+    "domain": "tg",
+    "owner": "",
+    "anchor": "docs/design/specs/feature-ingest.md"
+  },
+  "entrypoints": [
+    {
+      "kind": "panel",
+      "path": "tg.filter-panel",
+      "file": "tauri-shell/src/components/TgFilterPanel.tsx",
+      "primary": true
+    },
+    {
+      "kind": "card",
+      "path": "tg.media-card",
+      "file": "tauri-shell/src/components/tg/TgMediaCard.tsx",
+      "primary": false,
+      "reason_if_secondary": "内容流/相册/链接卡共用 TgMediaCard 模板；入库与修正归属按登记态二选一（BUG-1280）"
+    },
+    {
+      "kind": "route",
+      "path": "/tg",
+      "file": "tauri-shell/src/components/TgPanel.tsx",
+      "primary": false,
+      "reason_if_secondary": "频道流气泡与相册入库入口，与筛选命中共用同一入库弹窗"
+    }
+  ],
+  "display": [
+    {
+      "id": "D1",
+      "widget": "action-slot",
+      "label": "入库提交结果（任务 / 入队条数 / 已入库拦截）",
+      "fields": [
+        "task",
+        "queued",
+        "alreadyIngested"
+      ],
+      "source": "S1"
+    },
+    {
+      "id": "D2",
+      "widget": "lookup",
+      "label": "按 TG ref 批量查登记条目（修正归属前置）",
+      "fields": [
+        "ids",
+        "kinds",
+        "watermarks"
+      ],
+      "source": "S2"
+    },
+    {
+      "id": "D3",
+      "widget": "reingest-dialog",
+      "label": "修正归属落位结果（目标集 / 挂图结果 / 新建剧集）",
+      "fields": [
+        "targetEpisodeId",
+        "ok",
+        "attached",
+        "id"
+      ],
+      "source": "S3"
+    }
+  ],
+  "actions": [
+    {
+      "id": "A1",
+      "label": "入库选中 / 整组入库",
+      "position": "filter-ingest-bar",
+      "precondition": "已选单元非空且用户在入库弹窗确认目标剧集/季/起始集/编号模式",
+      "endpoint": "/api/tg/cache/tasks",
+      "impl": "download-engine/crates/orig-media/src/routes.rs:2213",
+      "result": "逐单元 POST 入队缓存任务（组=入库单位，成员按发布序升序），返回 queued 条数；已入库被拦截返回 alreadyIngested",
+      "error": "单单元失败收集 failures 并如实提示，不把部分成功显示成已提交",
+      "status": "wired"
+    },
+    {
+      "id": "A2",
+      "label": "修正归属（移动条目到目标剧集槽位）",
+      "position": "tg-card-tail-slot",
+      "precondition": "条目已登记入库（media_item source=tg + ref）且目标剧集已选定",
+      "endpoint": "/api/media/item/:itemId/move-to-slot",
+      "impl": "download-engine/crates/orig-media/src/routes.rs:16721",
+      "result": "只改归属/槽位，不写标题/contentType；返回 targetEpisodeId",
+      "error": "未登记成员按 BUG-1280 拒绝补登记；请求失败保留原归属并提示",
+      "status": "wired"
+    },
+    {
+      "id": "A3",
+      "label": "挂载集图片",
+      "position": "tg-reingest-dialog",
+      "precondition": "目标集已存在且 photo 成员已登记",
+      "endpoint": "/api/media/episodes/:id/images",
+      "impl": "download-engine/crates/orig-media/src/routes.rs:17156",
+      "result": "把 photo 成员 itemId 追加挂到目标集，返回 attached 数量",
+      "error": "无可用宿主集 → 提示 filterReingestPhotoNoHost",
+      "status": "wired"
+    },
+    {
+      "id": "A4",
+      "label": "新建目标剧集",
+      "position": "tg-reingest-dialog",
+      "precondition": "用户选择新建剧集并给出标题",
+      "endpoint": "/api/media/series",
+      "impl": "download-engine/crates/orig-media/src/routes.rs:16116",
+      "result": "创建剧集并返回 id，后续成员落位到该剧集",
+      "error": "创建失败中止本次修正归属并提示",
+      "status": "wired"
+    }
+  ],
+  "data_sources": [
+    {
+      "id": "S1",
+      "endpoint": "/api/tg/cache/tasks",
+      "method": "POST",
+      "provider": "tauri-shell/src/api/tg.ts:707",
+      "impl": "download-engine/crates/orig-media/src/routes.rs:2213",
+      "provides": [
+        "task",
+        "queued",
+        "alreadyIngested"
+      ],
+      "truth_source": "cache_task 表（幂等：同 key 活跃任务复用；已入库返回 alreadyIngested）"
+    },
+    {
+      "id": "S2",
+      "endpoint": "/api/media/items/by-refs",
+      "method": "GET",
+      "provider": "tauri-shell/src/api/media.ts:1536",
+      "impl": "download-engine/crates/orig-media/src/routes.rs:6700",
+      "provides": [
+        "ids",
+        "kinds",
+        "watermarks"
+      ],
+      "truth_source": "media_item 表（source=tg, ref=<chat>:<msg>）"
+    },
+    {
+      "id": "S3",
+      "endpoint": "/api/media/item/:itemId/move-to-slot",
+      "method": "POST",
+      "provider": "tauri-shell/src/api/media.ts:2537",
+      "impl": "download-engine/crates/orig-media/src/routes.rs:16721",
+      "provides": [
+        "targetEpisodeId"
+      ],
+      "truth_source": "media_item / media_episode 槽位表"
+    },
+    {
+      "id": "S4",
+      "endpoint": "/api/media/episodes/:id/images",
+      "method": "POST",
+      "provider": "tauri-shell/src/api/media.ts:2744",
+      "impl": "download-engine/crates/orig-media/src/routes.rs:17156",
+      "provides": [
+        "ok",
+        "attached"
+      ],
+      "truth_source": "media_episode 图片挂载表"
+    },
+    {
+      "id": "S5",
+      "endpoint": "/api/media/series",
+      "method": "POST",
+      "provider": "tauri-shell/src/api/media.ts:2168",
+      "impl": "download-engine/crates/orig-media/src/routes.rs:16116",
+      "provides": [
+        "id"
+      ],
+      "truth_source": "media_series 表"
+    }
+  ],
+  "flow": {
+    "steps": [
+      {"n": 1, "actor": "用户", "action": "在规则命中/频道流/查询结果选择内容单元并点击入库", "async": false},
+      {"n": 2, "actor": "前端", "action": "弹出入库弹窗确定目标剧集、季、起始集、编号模式与内容类型", "async": false},
+      {"n": 3, "actor": "前端", "action": "逐单元 POST /api/tg/cache/tasks（组=入库单位，消息号升序）", "async": true},
+      {"n": 4, "actor": "引擎", "action": "写入 cache_task 并排队缓存；完成后写 media_series / media_item", "async": true},
+      {"n": 5, "actor": "用户", "action": "对已入库单元点击「修正归属」选择目标剧集", "async": false},
+      {"n": 6, "actor": "前端", "action": "GET /api/media/items/by-refs 取登记态，按 kind 分流 moveItemToSlot / attachEpisodeImages", "async": true}
+    ],
+    "state_machine": "单元态: 未入库（入库动作）↔ 已入库（修正归属，零入库按钮）；任务态: queued → running → done/failed/cancelled/interrupted",
+    "error_branches": [
+      "已入库（字节在盘）→ 返回 alreadyIngested，零字节重下、零新任务行",
+      "部分单元提交失败 → 收集 failures 如实报错并中止终态标记",
+      "修正归属含未登记成员 → 整批拒绝，不新建剧集、不补登记",
+      "无 caption/fileName 的失败任务显示「未获取到文件名」而非裸内部键（BUG-1380）"
+    ]
+  },
+  "acceptance": {
+    "script": "tauri-shell/verify/verify_bug1376_tg_ingest_watermark_ui.cjs",
+    "assertions": [
+      "一个内容单元只有一个主入库动作（selectIngestActions 真源）",
+      "筛选/频道/查询三条入口全部落到同一个入库弹窗与同一个 cacheAndIngest 提交",
+      "组=入库单位，整组缺字节成员一次入队，成员按 message_id 升序",
+      "已登记单元只显示修正归属，未登记单元只显示入库动作（BUG-1280）",
+      "修正归属走同一目标剧集窗口，按 kind 分流 moveItemToSlot / attachEpisodeImages"
+    ],
+    "evidence_dir": "tauri-shell/verify/evidence"
+  },
+  "deviations": []
+}

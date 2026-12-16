@@ -17,17 +17,14 @@
 
 ## 2. 断链清单
 
-HARD 9 ｜ CANDIDATE 977
+HARD 6 ｜ CANDIDATE 977
 
 | 规则 | 级别 | 模块 | 证据 | 修复方向 |
 |---|---|---|---|---|
 | B7 | HARD | daemon | actions present, no *.contract.json | Create <feature>.contract.json following 02-TEMPLATE; register in fcs.adapter contract_roots |
 | B7 | HARD | files | actions present, no *.contract.json | Create <feature>.contract.json following 02-TEMPLATE; register in fcs.adapter contract_roots |
 | B7 | HARD | guest | actions present, no *.contract.json | Create <feature>.contract.json following 02-TEMPLATE; register in fcs.adapter contract_roots |
-| B7 | HARD | share | actions present, no *.contract.json | Create <feature>.contract.json following 02-TEMPLATE; register in fcs.adapter contract_roots |
 | B7 | HARD | tauri | actions present, no *.contract.json | Create <feature>.contract.json following 02-TEMPLATE; register in fcs.adapter contract_roots |
-| B7 | HARD | tg | actions present, no *.contract.json | Create <feature>.contract.json following 02-TEMPLATE; register in fcs.adapter contract_roots |
-| B7 | HARD | tgreaddedup | actions present, no *.contract.json | Create <feature>.contract.json following 02-TEMPLATE; register in fcs.adapter contract_roots |
 | B7 | HARD | transcode | actions present, no *.contract.json | Create <feature>.contract.json following 02-TEMPLATE; register in fcs.adapter contract_roots |
 | B7 | HARD | usedaemonwatchdog | actions present, no *.contract.json | Create <feature>.contract.json following 02-TEMPLATE; register in fcs.adapter contract_roots |
 | B1 | CANDIDATE | daemon | tauri-shell\src\api\daemon.ts calls /config.tgCredentialSource | Verify live; if valid register in route-contract VERIFIED_MANUAL_ROUTES, else fix call site |

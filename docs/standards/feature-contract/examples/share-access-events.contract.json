@@ -1,0 +1,84 @@
+{
+  "identity": {
+    "id": "share.access-events",
+    "name": "共享访问记录",
+    "domain": "share",
+    "owner": "",
+    "anchor": "docs/design/specs/feature-share.md"
+  },
+  "entrypoints": [
+    {
+      "kind": "section",
+      "path": "share.events-card",
+      "file": "tauri-shell/src/domains/share/SharePanel.tsx",
+      "primary": true
+    }
+  ],
+  "display": [
+    {
+      "id": "D1",
+      "widget": "table",
+      "label": "访问记录表（时间 / IP / 路径 / 结果；空数组显示空态不报错）",
+      "fields": [
+        "events",
+        "time",
+        "ip",
+        "path",
+        "status"
+      ],
+      "source": "S1"
+    }
+  ],
+  "actions": [
+    {
+      "id": "A1",
+      "label": "刷新访问记录",
+      "position": "share-events-card",
+      "precondition": "enabled=true",
+      "endpoint": "/api/share/access-events",
+      "impl": "download-engine/crates/orig-daemon/src/share.rs:704",
+      "result": "重取最近 100 条访问记录并刷新表格",
+      "error": "读取失败回落空数组（不阻断页面），由页面 actionError 提示",
+      "status": "wired"
+    }
+  ],
+  "data_sources": [
+    {
+      "id": "S1",
+      "endpoint": "/api/share/access-events",
+      "method": "GET",
+      "provider": "tauri-shell/src/api/share.ts:118",
+      "impl": "download-engine/crates/orig-daemon/src/share.rs:704",
+      "provides": [
+        "events",
+        "time",
+        "ip",
+        "path",
+        "status"
+      ],
+      "truth_source": "ShareState 内存访问记录环形缓冲（limit 默认 100）"
+    }
+  ],
+  "flow": {
+    "steps": [
+      {"n": 1, "actor": "前端", "action": "进入共享页且 enabled=true 时随 status/config 一并请求 S1", "async": false},
+      {"n": 2, "actor": "引擎", "action": "返回最近 limit 条访问事件（含 401 记录）", "async": false},
+      {"n": 3, "actor": "用户", "action": "点击「刷新」重新请求 S1", "async": false}
+    ],
+    "state_machine": "",
+    "error_branches": [
+      "enabled=false → 不请求也不渲染记录表",
+      "空数组 → 显示 share-empty-events 空态文案，不当作错误"
+    ]
+  },
+  "acceptance": {
+    "script": "tauri-shell/verify/verify_share_dialog_panel.cjs",
+    "assertions": [
+      "启用态进入共享页渲染访问记录表；无记录显示空态",
+      "401 访问记录在结果列以危险色标识",
+      "刷新按钮触发一次 GET /api/share/access-events?limit=100"
+    ],
+    "evidence_dir": "tauri-shell/verify/evidence"
+  },
+  "deviations": []
+}

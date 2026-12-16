@@ -1,0 +1,133 @@
+{
+  "identity": {
+    "id": "tg.playback",
+    "name": "TG 内容流播放序列与投递",
+    "domain": "tg",
+    "owner": "",
+    "anchor": "docs/design/specs/feature-tg.md"
+  },
+  "entrypoints": [
+    {
+      "kind": "route",
+      "path": "/tg",
+      "file": "tauri-shell/src/components/TgPanel.tsx",
+      "primary": true
+    },
+    {
+      "kind": "viewer",
+      "path": "media.viewer",
+      "file": "tauri-shell/src/components/MediaViewer.tsx",
+      "primary": false,
+      "reason_if_secondary": "全局播放器由 store.openViewer 驱动（MediaViewer → VideoPlayer），TG 只经 openPlayable 注入序列"
+    }
+  ],
+  "display": [
+    {
+      "id": "D1",
+      "widget": "player",
+      "label": "播放器媒体源（在线流 / 本地落盘文件）与气泡缩略图",
+      "fields": [
+        "streamUrl",
+        "localUrl",
+        "thumbUrl"
+      ],
+      "source": "S1"
+    }
+  ],
+  "actions": [
+    {
+      "id": "A1",
+      "label": "点击气泡/相册打开播放器",
+      "position": "tg-bubble-preview",
+      "precondition": "内容属于可播放类型（video/audio/photo）且当前相册单元非空",
+      "endpoint": "",
+      "impl": "tauri-shell/src/components/TgPanel.tsx:2074",
+      "result": "playbackSequence 按 (chatId, groupId) 单元切出同型子序列，一次性交给 store.openViewer",
+      "error": "序列为空不打开播放器；点击项不在序列时回退调用方兜底列表",
+      "status": "wired"
+    },
+    {
+      "id": "A2",
+      "label": "在线流边拉边投",
+      "position": "viewer-stage",
+      "precondition": "条目未缓存本地字节（delivery=online）",
+      "endpoint": "/api/tg/file/:chat_id/:message_id",
+      "impl": "download-engine/crates/orig-media/src/routes.rs:500",
+      "result": "MTProto 边拉边投并经 throttle_remote_body 按 delivery_bps 限速",
+      "error": "在线首字节慢 ≠ 无字节 ≠ 编码不支持，失败按投递语义提示",
+      "status": "wired"
+    },
+    {
+      "id": "A3",
+      "label": "已落盘本地直投",
+      "position": "viewer-stage",
+      "precondition": "条目已缓存本地文件",
+      "endpoint": "/api/tg/local/:chat_id/:message_id",
+      "impl": "download-engine/crates/orig-media/src/routes.rs:801",
+      "result": "本地静态文件直投；在线流作为 fallbackSrc 降级源保留",
+      "error": "本地文件缺失时回落 fallbackSrc（delivery 仍按 fallbackDelivery 声明）",
+      "status": "wired"
+    }
+  ],
+  "data_sources": [
+    {
+      "id": "S1",
+      "endpoint": "/api/tg/file/:chat_id/:message_id",
+      "method": "GET",
+      "provider": "tauri-shell/src/api/tg.ts:549",
+      "impl": "download-engine/crates/orig-media/src/routes.rs:500",
+      "provides": [
+        "streamUrl"
+      ],
+      "truth_source": "MTProto 在线媒体流（orig-tg 进程）"
+    },
+    {
+      "id": "S2",
+      "endpoint": "/api/tg/local/:chat_id/:message_id",
+      "method": "GET",
+      "provider": "tauri-shell/src/api/tg.ts:610",
+      "impl": "download-engine/crates/orig-media/src/routes.rs:801",
+      "provides": [
+        "localUrl"
+      ],
+      "truth_source": "本地缓存文件（media_message.file_path）"
+    },
+    {
+      "id": "S3",
+      "endpoint": "/api/tg/thumb/:chat_id/:message_id",
+      "method": "GET",
+      "provider": "tauri-shell/src/api/tg.ts:555",
+      "impl": "download-engine/crates/orig-media/src/routes.rs:747",
+      "provides": [
+        "thumbUrl"
+      ],
+      "truth_source": "TG 缩略图缓存"
+    }
+  ],
+  "flow": {
+    "steps": [
+      {"n": 1, "actor": "用户", "action": "点击气泡预览、相册预览或 album-open", "async": false},
+      {"n": 2, "actor": "前端", "action": "openPlayable 为唯一汇合点：按 groupAlbums 切出当前相册单元", "async": false},
+      {"n": 3, "actor": "前端", "action": "createPlaybackSequence 取同型子序列并计算点击项索引", "async": false},
+      {"n": 4, "actor": "前端", "action": "store.openViewer 注入 ViewerItem[]（含 src/fallbackSrc/delivery）", "async": false},
+      {"n": 5, "actor": "播放器", "action": "按 delivery 选择在线流或本地文件播放，不写 v.src 直改", "async": true}
+    ],
+    "state_machine": "ViewerItem.delivery: local | online；fallbackDelivery 缺省沿用 delivery",
+    "error_branches": [
+      "albumUnits 为空 → 序列为空，不打开播放器",
+      "点击项不在序列 → 回退 fallback + fallbackIndex，不用 0 顶替",
+      "TG 恒不填 streamSrc（BUG-434 已证死链）"
+    ]
+  },
+  "acceptance": {
+    "script": "tauri-shell/verify/accept_tg_playback_sequence_bug950.cjs",
+    "assertions": [
+      "播放序列边界 = 当前相册单元 (chatId, groupId)，不跨相邻相册/单发",
+      "同相册视频/音频一组、photo 一组；file/text 不入序列",
+      "openPlayable 是三个播放入口的唯一汇合点，不绕过它自建序列",
+      "TG 条目未缓存必须显式填 delivery=online；已缓存填 fallbackDelivery=online"
+    ],
+    "evidence_dir": "tauri-shell/verify/evidence"
+  },
+  "deviations": []
+}

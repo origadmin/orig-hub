@@ -1,0 +1,257 @@
+{
+  "identity": {
+    "id": "tg.monitor",
+    "name": "TG 频道监控（订阅 / 同步 / 回溯 / 未读 / 统计重置）",
+    "domain": "tg",
+    "owner": "",
+    "anchor": "docs/design/specs/feature-tg.md"
+  },
+  "entrypoints": [
+    {
+      "kind": "section",
+      "path": "tg.monitor-panel",
+      "file": "tauri-shell/src/components/TgPanel.tsx",
+      "primary": true
+    },
+    {
+      "kind": "toolbar",
+      "path": "tg.monitor-menu",
+      "file": "tauri-shell/src/shell/ContextBar.tsx",
+      "primary": false,
+      "reason_if_secondary": "监控面板入口在 root 标题右槽下拉（BUG-507），内容由 TgPanel 渲染"
+    }
+  ],
+  "display": [
+    {
+      "id": "D1",
+      "widget": "list",
+      "label": "监控频道列表（标题 / 未读 +N / 统计起点 / 暂停态 / 回溯进度 / 游标）",
+      "fields": [
+        "channels",
+        "channelId",
+        "title",
+        "username",
+        "newCount",
+        "statFromAt",
+        "paused",
+        "backfillUntil",
+        "backfillBeforeId",
+        "lastMessageId",
+        "oldestMessageDate"
+      ],
+      "source": "S1"
+    },
+    {
+      "id": "D2",
+      "widget": "list",
+      "label": "监控频道消息流（caption / 文件名 / 类型 / 大小 / 时长 / 日期 / 已缓存 / 已登记）",
+      "fields": [
+        "messages",
+        "caption",
+        "fileName",
+        "type",
+        "size",
+        "duration",
+        "date",
+        "downloaded",
+        "registered",
+        "groupId"
+      ],
+      "source": "S2"
+    },
+    {
+      "id": "D3",
+      "widget": "chips",
+      "label": "订阅分组（folder 标题与成员频道）",
+      "fields": [
+        "folders",
+        "channelIds"
+      ],
+      "source": "S3"
+    }
+  ],
+  "actions": [
+    {
+      "id": "A1",
+      "label": "新增监控频道",
+      "position": "channel-row-switch",
+      "precondition": "频道来自 /api/tg/dialogs 且尚未监控",
+      "endpoint": "/api/tg/monitor/channels",
+      "impl": "download-engine/crates/orig-media/src/routes.rs:5224",
+      "result": "写入 monitored_channel 订阅关系并刷新监控列表",
+      "error": "非 2xx 就地报错，不乐观加入列表",
+      "status": "wired"
+    },
+    {
+      "id": "A2",
+      "label": "取消监控频道",
+      "position": "monitor-row",
+      "precondition": "频道在监控列表中",
+      "endpoint": "/api/tg/monitor/channels/:id",
+      "impl": "download-engine/crates/orig-media/src/routes.rs:5237",
+      "result": "移除订阅关系并刷新列表",
+      "error": "失败保留行并提示",
+      "status": "wired"
+    },
+    {
+      "id": "A3",
+      "label": "设置自动归档目标",
+      "position": "monitor-row",
+      "precondition": "频道已监控",
+      "endpoint": "/api/tg/monitor/channels/:id",
+      "impl": "download-engine/crates/orig-media/src/routes.rs:5260",
+      "result": "写 ingestTarget（0=仅监控，非 0=同步时自动入库）",
+      "error": "失败保留原值并提示",
+      "status": "wired"
+    },
+    {
+      "id": "A4",
+      "label": "暂停/恢复监控",
+      "position": "monitor-row",
+      "precondition": "频道已监控",
+      "endpoint": "/api/tg/monitor/channels/:id/pause",
+      "impl": "download-engine/crates/orig-media/src/routes.rs:5287",
+      "result": "切换 paused；保留订阅关系、消息与游标，同步与回溯两腿都跳过暂停频道",
+      "error": "失败保留原状态并提示",
+      "status": "wired"
+    },
+    {
+      "id": "A5",
+      "label": "开始历史回溯",
+      "position": "monitor-backfill-form",
+      "precondition": "频道已监控且选择了目标日期",
+      "endpoint": "/api/tg/monitor/backfill",
+      "impl": "download-engine/crates/orig-media/src/routes.rs:5151",
+      "result": "写 backfillUntil 游标并立刻翻一页，列表显示回溯进度",
+      "error": "非法日期/失败如实提示，不显示假进度",
+      "status": "wired"
+    },
+    {
+      "id": "A6",
+      "label": "取消历史回溯",
+      "position": "monitor-backfill-progress",
+      "precondition": "频道 backfillUntil > 0",
+      "endpoint": "/api/tg/monitor/backfill/:id",
+      "impl": "download-engine/crates/orig-media/src/routes.rs:5201",
+      "result": "清除回溯目标并隐藏进度条",
+      "error": "失败保留进度并提示",
+      "status": "wired"
+    },
+    {
+      "id": "A7",
+      "label": "标记频道已读",
+      "position": "monitor-row",
+      "precondition": "用户点开频道或显式标记已读",
+      "endpoint": "/api/tg/monitor/channels/:id/read",
+      "impl": "download-engine/crates/orig-media/src/routes.rs:5354",
+      "result": "已读游标推到最新，未读计数归零",
+      "error": "静默回落服务端真值",
+      "status": "wired"
+    },
+    {
+      "id": "A8",
+      "label": "从此重新统计",
+      "position": "monitor-section-header",
+      "precondition": "监控列表非空",
+      "endpoint": "/api/tg/monitor/stat-reset",
+      "impl": "download-engine/crates/orig-media/src/routes.rs:5374",
+      "result": "各频道统计起点推到库内最新消息，历史欠账一次性清掉",
+      "error": "失败保留原统计起点并提示",
+      "status": "wired"
+    },
+    {
+      "id": "A9",
+      "label": "立即同步",
+      "position": "monitor-section-header",
+      "precondition": "监控列表非空",
+      "endpoint": "/api/tg/monitor/sync",
+      "impl": "download-engine/crates/orig-media/src/routes.rs:5682",
+      "result": "触发一次后台同步并返回 started/added；按钮进入同步中态",
+      "error": "失败结束同步态并提示",
+      "status": "wired"
+    }
+  ],
+  "data_sources": [
+    {
+      "id": "S1",
+      "endpoint": "/api/tg/monitor/channels",
+      "method": "GET",
+      "provider": "tauri-shell/src/api/tg.ts:231",
+      "impl": "download-engine/crates/orig-media/src/routes.rs:5124",
+      "provides": [
+        "channels",
+        "channelId",
+        "title",
+        "username",
+        "newCount",
+        "statFromAt",
+        "paused",
+        "backfillUntil",
+        "backfillBeforeId",
+        "lastMessageId",
+        "oldestMessageDate"
+      ],
+      "truth_source": "monitored_channel 表 + media_message 游标派生（newCount 与 statFromAt 取交）"
+    },
+    {
+      "id": "S2",
+      "endpoint": "/api/tg/monitor/messages",
+      "method": "GET",
+      "provider": "tauri-shell/src/api/tg.ts:440",
+      "impl": "download-engine/crates/orig-media/src/routes.rs:5583",
+      "provides": [
+        "messages",
+        "caption",
+        "fileName",
+        "type",
+        "size",
+        "duration",
+        "date",
+        "downloaded",
+        "registered",
+        "groupId"
+      ],
+      "truth_source": "media_message 本地消息库（含 registered EXISTS 投影）"
+    },
+    {
+      "id": "S3",
+      "endpoint": "/api/tg/folders",
+      "method": "GET",
+      "provider": "tauri-shell/src/api/tg.ts:226",
+      "impl": "download-engine/crates/orig-media/src/routes.rs:597",
+      "provides": [
+        "folders",
+        "channelIds"
+      ],
+      "truth_source": "TG 会话 folders 投影"
+    }
+  ],
+  "flow": {
+    "steps": [
+      {"n": 1, "actor": "前端", "action": "挂载/刷新时读取 S1 监控频道与 S3 订阅分组", "async": false},
+      {"n": 2, "actor": "用户", "action": "点开频道，前端请求 S2 消息流并 POST /read 推已读游标", "async": true},
+      {"n": 3, "actor": "用户", "action": "点击「立即同步」触发 POST /api/tg/monitor/sync", "async": true},
+      {"n": 4, "actor": "引擎", "action": "sync_once 单飞拉取新消息并幂等 upsert_message，跳过 paused 频道", "async": true},
+      {"n": 5, "actor": "用户", "action": "对单频道设置回溯日期或取消回溯", "async": false},
+      {"n": 6, "actor": "引擎", "action": "回溯后台每轮每频道向旧翻一页并更新 backfillBeforeId", "async": true}
+    ],
+    "state_machine": "频道态: 监控中 ↔ 暂停（paused）；回溯态: 无 → backfillUntil>0（进行中）→ 完成/取消",
+    "error_branches": [
+      "监控列表为空 → 显示 monitorEmpty 空态",
+      "频道数据来自本地快照，同步失败不清空已有消息",
+      "未读徽标 0 不渲染；超过 9999 显示 9999+，data-count 保留真值"
+    ]
+  },
+  "acceptance": {
+    "script": "tauri-shell/verify/verify_bug1251_tg_data_flow.cjs",
+    "assertions": [
+      "打开面板只读本地快照，更新唯一入口 updateTgDataOnce；打开不触发同步",
+      "只读去重按参数折叠同键并发请求，用户主动刷新仍走真实请求",
+      "暂停保留订阅关系/消息/游标，同步与回溯两腿都跳过暂停频道",
+      "未读徽标 newCount 为 message_id > last_read_message_id 派生值并封顶 9999+",
+      "「从此重新统计」把统计起点推到库内最新消息，历史欠账销账"
+    ],
+    "evidence_dir": "tauri-shell/verify/evidence"
+  },
+  "deviations": []
+}

@@ -102,3 +102,27 @@ python scripts/scan-features.py --root . --adapter docs/standards/feature-contra
 | — | B1 47 条候选 | 复核 0 真幽灵，不建档（脚本归一化限制记录于 §4.2） |
 | — | B5 920 条候选 | 存量延期债（`locale-expansion-12.md §6`），不建档 |
 | — | B6 10 条候选 | adapter 形态不匹配，不建档（真实覆盖见 §4.4） |
+
+## 7. 功能契约覆盖表（方案 A · 第 1 批：tg 与 share）
+
+> 每份契约 `identity.anchor` 指向既有 spec；路径与行号全部实测自当前工作树。
+
+| 契约文件 | 功能 | 规格锚点 | 入口文件 | 主要路由 |
+|---|---|---|---|---|
+| `tg-account.contract.json` | TG 账号登录、凭证与诊断 | `docs/design/specs/feature-tg.md` | `TgPanel.tsx` / `AccountsPanel.tsx` / `tg/TgCredentialPanel.tsx` | `/api/tg/session`、`/api/tg/start`、`/api/tg/code`、`/api/tg/diag`、`/api/tg/logs`、`/api/config` |
+| `tg-monitor.contract.json` | TG 频道监控 | `docs/design/specs/feature-tg.md` §5.1 | `TgPanel.tsx` / `shell/ContextBar.tsx` | `/api/tg/monitor/channels*`、`/api/tg/monitor/backfill`、`/api/tg/monitor/sync`、`/api/tg/monitor/stat-reset` |
+| `tg-filter.contract.json` | TG 收集规则与命中预检 | `docs/design/specs/feature-tg.md` §5.3、`feature-tg-precheck.md` | `TgPanel.tsx` / `TgFilterPanel.tsx` | `/api/tg/monitor/filters*`、`/api/tg/monitor/probe*` |
+| `tg-ingest.contract.json` | TG 内容入库与修正归属 | `docs/design/specs/feature-ingest.md` | `TgFilterPanel.tsx` / `tg/TgMediaCard.tsx` / `TgPanel.tsx` | `/api/tg/cache/tasks`、`/api/media/items/by-refs`、`/api/media/item/:itemId/move-to-slot`、`/api/media/episodes/:id/images`、`/api/media/series` |
+| `tg-playback.contract.json` | TG 内容流播放序列与投递 | `docs/design/specs/feature-tg.md` | `TgPanel.tsx` / `MediaViewer.tsx` | `/api/tg/file/:chat_id/:message_id`、`/api/tg/local/:chat_id/:message_id`、`/api/tg/thumb/:chat_id/:message_id` |
+| `tg-cache.contract.json` | TG 缓存任务与字节管理 | `docs/design/specs/feature-ingest.md` | `CacheManagerDialog.tsx` / `CacheBytesPanel.tsx` | `/api/tg/cache/tasks/all`、`/api/cache/stats`、`/api/cache/clear/preview`、`/api/cache/clear`、`/api/fs/roots` |
+| `tg-read-dedup.contract.json` | TG 只读请求并发去重 | `docs/design/specs/feature-tg.md` §5.1 | `api/tgReadDedup.ts` | 包装 `/api/tg/dialogs` 等只读端点（无独立 URL） |
+| `share-service.contract.json` | 共享服务开关与配置 | `docs/design/specs/feature-share.md` | `domains/share/SharePanel.tsx` / `ShareSettings.tsx` | `/api/share/status`、`/api/share/config`、`/api/share/firewall/allow`、`/api/interfaces` |
+| `share-token.contract.json` | 共享访问令牌与邀请链接 | `docs/design/specs/feature-share.md` | `domains/share/SharePanel.tsx` | `/api/share/token`、`/api/share/token/rotate`、`/api/share/invite` |
+| `share-access-events.contract.json` | 共享访问记录 | `docs/design/specs/feature-share.md` | `domains/share/SharePanel.tsx` | `/api/share/access-events` |
+
+### 7.1 第 1 批执行记录（2026-12-16）
+
+- 新增 10 份契约（含既有样板 `studio-upload.contract.json` 共 11 份），`check-fcs.py` **PASS 11 contract(s) / 0 violations**，`--self-test` PASS。
+- `scan-features.py` B7 HARD：**9 → 6**（已解除 `tg`、`share`、`tgreaddedup`；剩余 `daemon`、`files`、`guest`、`tauri`、`transcode`、`usedaemonwatchdog` 归第 2/3 批）。
+- 说明：B7 判定是 `mod in domain or domain in mod` 的子串匹配，`identity.domain="tg"` 会连带掩盖 `tgreaddedup`。为免子串误绿，本批同步产出 `tg-read-dedup.contract.json`（`domain="tgreaddedup"`），该条基线缩减是真实覆盖而非误匹配。
+- 待补批次：第 2 批 `daemon`、`transcode`（并核对 `tauri` / `useDaemonWatchdog` 归属）；第 3 批 `media` 其余功能、`files`、`guest`。

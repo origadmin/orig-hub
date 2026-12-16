@@ -1,0 +1,183 @@
+{
+  "identity": {
+    "id": "share.service",
+    "name": "局域网只读共享服务（开关与配置）",
+    "domain": "share",
+    "owner": "",
+    "anchor": "docs/design/specs/feature-share.md"
+  },
+  "entrypoints": [
+    {
+      "kind": "route",
+      "path": "/share",
+      "file": "tauri-shell/src/domains/share/SharePanel.tsx",
+      "primary": true
+    },
+    {
+      "kind": "section",
+      "path": "settings.share",
+      "file": "tauri-shell/src/components/ShareSettings.tsx",
+      "primary": false,
+      "reason_if_secondary": "唯一启停控制面在设置·共享（BUG-1038）；共享页只展示启用态徽标与除开关外的全部配置"
+    }
+  ],
+  "display": [
+    {
+      "id": "D1",
+      "widget": "status-card",
+      "label": "共享服务状态与监听读数（启用态徽标 / 地址 / 监听 / 连接数 / 防火墙 / 时间）",
+      "fields": [
+        "enabled",
+        "listener",
+        "url",
+        "active_connections",
+        "last_enabled_at",
+        "token_last_rotated_at",
+        "firewall",
+        "token_mask"
+      ],
+      "source": "S1"
+    },
+    {
+      "id": "D2",
+      "widget": "form",
+      "label": "网卡与端口待生效配置（保存后不自动启用）",
+      "fields": [
+        "bind_interface",
+        "port",
+        "allowed_roots"
+      ],
+      "source": "S2"
+    },
+    {
+      "id": "D3",
+      "widget": "select",
+      "label": "可用网卡候选（已连接且有 IPv4，不提供 0.0.0.0）",
+      "fields": [
+        "interfaces"
+      ],
+      "source": "S3"
+    }
+  ],
+  "actions": [
+    {
+      "id": "A1",
+      "label": "启用/停用共享服务",
+      "position": "settings-share-switch",
+      "precondition": "daemon 可达且已持久化网卡/端口；停用需二次确认",
+      "endpoint": "/api/share/config",
+      "impl": "download-engine/crates/orig-daemon/src/share.rs:674",
+      "result": "写 enabled 并按配置启停独立 listener；随后经模块级广播让各实例重取 GET /api/share/status",
+      "error": "缺网卡/端口或 bind 失败 → 回滚 enabled=false，并在 share-settings-action-error 就地提示",
+      "status": "wired"
+    },
+    {
+      "id": "A2",
+      "label": "保存网卡与端口",
+      "position": "share-bind-card",
+      "precondition": "已选中有 IPv4 的网卡且端口为 1–65535 整数",
+      "endpoint": "/api/share/config",
+      "impl": "download-engine/crates/orig-daemon/src/share.rs:674",
+      "result": "写入待生效配置并重取 status/config（不启停服务）",
+      "error": "非法端口/未选网卡前端拦截；服务端 400 显示在 share-action-error",
+      "status": "wired"
+    },
+    {
+      "id": "A3",
+      "label": "放行入站",
+      "position": "share-firewall-row",
+      "precondition": "enabled 且 firewall.state 为 denied 或 failed",
+      "endpoint": "/api/share/firewall/allow",
+      "impl": "download-engine/crates/orig-daemon/src/share.rs:741",
+      "result": "写 Windows 入站规则后重取 status，读数回到 allowed 或如实保持 denied/failed",
+      "error": "UAC 被拒/命令失败 → firewall.state=denied/failed，原始原因折叠在「详情」",
+      "status": "wired"
+    },
+    {
+      "id": "A4",
+      "label": "去设置开启共享服务",
+      "position": "share-onboarding-card",
+      "precondition": "enabled=false 且 daemon 读数可用",
+      "endpoint": "",
+      "impl": "tauri-shell/src/domains/share/SharePanel.tsx:119",
+      "result": "跳转到设置·共享区块（唯一启停控制面），本页不渲染假开关",
+      "error": "daemon 不可达时走 share-error 错误态，不渲染 onboarding 卡",
+      "status": "wired"
+    }
+  ],
+  "data_sources": [
+    {
+      "id": "S1",
+      "endpoint": "/api/share/status",
+      "method": "GET",
+      "provider": "tauri-shell/src/api/share.ts:65",
+      "impl": "download-engine/crates/orig-daemon/src/share.rs:665",
+      "provides": [
+        "enabled",
+        "listener",
+        "url",
+        "active_connections",
+        "last_enabled_at",
+        "token_last_rotated_at",
+        "firewall",
+        "token_mask"
+      ],
+      "truth_source": "ShareState 内存态 + <data_dir>/share.json 合并后的唯一对外读数"
+    },
+    {
+      "id": "S2",
+      "endpoint": "/api/share/config",
+      "method": "GET",
+      "provider": "tauri-shell/src/api/share.ts:69",
+      "impl": "download-engine/crates/orig-daemon/src/share.rs:670",
+      "provides": [
+        "bind_interface",
+        "port",
+        "allowed_roots"
+      ],
+      "truth_source": "<data_dir>/share.json 待生效配置"
+    },
+    {
+      "id": "S3",
+      "endpoint": "/api/interfaces",
+      "method": "GET",
+      "provider": "tauri-shell/src/api/share.ts:131",
+      "impl": "download-engine/crates/orig-daemon/src/routes.rs:3945",
+      "provides": [
+        "interfaces"
+      ],
+      "truth_source": "OS 网卡枚举（daemon /api/interfaces 唯一真源）"
+    }
+  ],
+  "flow": {
+    "steps": [
+      {"n": 1, "actor": "用户", "action": "打开共享域或设置·共享区块", "async": false},
+      {"n": 2, "actor": "前端", "action": "并行请求 S1 /api/share/status 与 S2 /api/share/config", "async": false},
+      {"n": 3, "actor": "用户", "action": "在共享页选择网卡/端口并点击保存", "async": false},
+      {"n": 4, "actor": "前端", "action": "PUT /api/share/config（不带 enabled），成功后广播重取 status", "async": true},
+      {"n": 5, "actor": "用户", "action": "在设置·共享拨动唯一总开关", "async": false},
+      {"n": 6, "actor": "引擎", "action": "校验网卡/端口并启停独立 listener；失败回滚 enabled=false", "async": true},
+      {"n": 7, "actor": "前端", "action": "各实例收到广播后重取 S1，enabled 只认 status 真源", "async": false}
+    ],
+    "state_machine": "enabled=false ↔ enabled=true（以 netstat LISTENING 为真判据）；firewall.state ∈ not_needed|allowed|denied|failed|unsupported",
+    "error_branches": [
+      "daemon 不可达 → share-error 错误态并禁用开关，不假装「已关闭」",
+      "enabled:true 缺网卡/端口 → 400 且不产生监听",
+      "bind 失败 → 回滚 enabled=false 并如实报错",
+      "无可用网卡 → 下拉显示未选择，不默认 0.0.0.0"
+    ]
+  },
+  "acceptance": {
+    "script": "tauri-shell/verify/verify_share_dialog_panel.cjs",
+    "assertions": [
+      "默认 GET /api/share/status → enabled=false、listener=null、url=null",
+      "PUT /api/share/config {enabled:true} 缺 interface/port → 400 且不产生监听",
+      "完整配置启用后仅一个绑定地址，status 只有一个 url（无 lan_url/local_url）",
+      "开/关控制唯一在设置·共享 Switch，区块内代表 enabled 的可见元素恰好一个",
+      "共享页无开关/停用/刷新；关闭态无假控件；停用走二次确认",
+      "firewall.state 在受控集合内，denied/failed 时提供 share-firewall-allow 动作"
+    ],
+    "evidence_dir": "tauri-shell/verify/evidence"
+  },
+  "deviations": []
+}

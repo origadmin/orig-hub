@@ -27277,28 +27277,7 @@
     {
       "rule": "B7",
       "level": "HARD",
-      "module": "share",
-      "evidence": "actions present, no *.contract.json",
-      "suggested_fix": "Create <feature>.contract.json following 02-TEMPLATE; register in fcs.adapter contract_roots"
-    },
-    {
-      "rule": "B7",
-      "level": "HARD",
       "module": "tauri",
-      "evidence": "actions present, no *.contract.json",
-      "suggested_fix": "Create <feature>.contract.json following 02-TEMPLATE; register in fcs.adapter contract_roots"
-    },
-    {
-      "rule": "B7",
-      "level": "HARD",
-      "module": "tg",
-      "evidence": "actions present, no *.contract.json",
-      "suggested_fix": "Create <feature>.contract.json following 02-TEMPLATE; register in fcs.adapter contract_roots"
-    },
-    {
-      "rule": "B7",
-      "level": "HARD",
-      "module": "tgreaddedup",
       "evidence": "actions present, no *.contract.json",
       "suggested_fix": "Create <feature>.contract.json following 02-TEMPLATE; register in fcs.adapter contract_roots"
     },
@@ -34164,13 +34143,13 @@
     "entities": 0,
     "config_keys": 0,
     "breaks_by_rule": {
-      "B7": 9,
+      "B7": 6,
       "B1": 47,
       "B5": 920,
       "B6": 10
     },
     "breaks_by_level": {
-      "HARD": 9,
+      "HARD": 6,
       "CANDIDATE": 977
     }
   }

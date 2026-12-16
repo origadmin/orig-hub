@@ -1,0 +1,76 @@
+{
+  "identity": {
+    "id": "tg.read-dedup",
+    "name": "TG 只读请求并发去重",
+    "domain": "tgreaddedup",
+    "owner": "",
+    "anchor": "docs/design/specs/feature-tg.md"
+  },
+  "entrypoints": [
+    {
+      "kind": "module",
+      "path": "api.tgReadDedup",
+      "file": "tauri-shell/src/api/tgReadDedup.ts",
+      "primary": true
+    }
+  ],
+  "display": [
+    {
+      "id": "D1",
+      "widget": "none",
+      "label": "无独立 UI；为 TgPanel 与缓存面板提供同键并发只读请求折叠",
+      "fields": [
+        "inflight"
+      ],
+      "source": "S1"
+    }
+  ],
+  "actions": [
+    {
+      "id": "A1",
+      "label": "折叠同键并发只读请求（Promise settle 即清除）",
+      "position": "api-layer",
+      "precondition": "同一参数键的只读 list*/getCacheTask 请求仍在途",
+      "endpoint": "",
+      "impl": "tauri-shell/src/api/tgReadDedup.ts:25",
+      "result": "复用未 settle 的 Promise；settle 后立即清除，用户主动刷新仍走真实请求",
+      "error": "不缓存结果、不改返回结构；同步抛错也落在 Promise 内",
+      "status": "wired"
+    }
+  ],
+  "data_sources": [
+    {
+      "id": "S1",
+      "endpoint": "/api/tg/dialogs",
+      "method": "GET",
+      "provider": "tauri-shell/src/api/tgReadDedup.ts:37",
+      "impl": "download-engine/crates/orig-media/src/routes.rs:282",
+      "provides": [
+        "inflight"
+      ],
+      "truth_source": "模块级 inflight Map（仅并发窗口内有效，禁止永久缓存）"
+    }
+  ],
+  "flow": {
+    "steps": [
+      {"n": 1, "actor": "前端", "action": "多个 effect 同帧请求同一只读端点（如 dialogs/channels/folders/filters/cache-tasks）", "async": false},
+      {"n": 2, "actor": "模块", "action": "once() 按参数键查 inflight，命中则复用同一 Promise", "async": false},
+      {"n": 3, "actor": "模块", "action": "Promise settle 后从 inflight 删除该键", "async": false}
+    ],
+    "state_machine": "inflight: 空 → 在途（复用）→ settle 清除（下次重新请求）",
+    "error_branches": [
+      "请求失败同样 settle 并清除，不缓存失败",
+      "用户主动刷新发生在 settle 之后，走真实请求"
+    ]
+  },
+  "acceptance": {
+    "script": "tauri-shell/verify/verify_bug1251_tg_data_flow.cjs",
+    "assertions": [
+      "同键并发只读请求只发一次，Promise settle 后立即清除",
+      "不缓存结果、不改返回结构、不碰任何写操作",
+      "用户主动刷新（扫描/写入后重取）仍走真实请求"
+    ],
+    "evidence_dir": "tauri-shell/verify/evidence"
+  },
+  "deviations": []
+}

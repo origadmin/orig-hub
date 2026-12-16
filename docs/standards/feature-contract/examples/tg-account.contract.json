@@ -1,0 +1,212 @@
+{
+  "identity": {
+    "id": "tg.account",
+    "name": "TG 账号登录、凭证与诊断",
+    "domain": "tg",
+    "owner": "",
+    "anchor": "docs/design/specs/feature-tg.md"
+  },
+  "entrypoints": [
+    {
+      "kind": "route",
+      "path": "/tg",
+      "file": "tauri-shell/src/components/TgPanel.tsx",
+      "primary": true
+    },
+    {
+      "kind": "section",
+      "path": "settings.accounts",
+      "file": "tauri-shell/src/components/AccountsPanel.tsx",
+      "primary": false,
+      "reason_if_secondary": "设置·账号绑定提供 TG 手机号/验证码登录与诊断，与 TG 面板共用同一套 /api/tg/* 端点"
+    },
+    {
+      "kind": "dialog",
+      "path": "tg.credentials",
+      "file": "tauri-shell/src/components/tg/TgCredentialPanel.tsx",
+      "primary": false,
+      "reason_if_secondary": "api_id/api_hash 凭证卡在首启与设置·Telegram 共用同一组件（BUG-1095）"
+    }
+  ],
+  "display": [
+    {
+      "id": "D1",
+      "widget": "status-card",
+      "label": "TG 会话阶段与可用性（phase / 手机号 / 用户号 / 不可用原因 / 凭证是否配置）",
+      "fields": [
+        "phase",
+        "phone",
+        "user_id",
+        "available",
+        "reason",
+        "api_configured"
+      ],
+      "source": "S1"
+    },
+    {
+      "id": "D2",
+      "widget": "diag-card",
+      "label": "诊断读数（health / port / mode / 不可用原因 / 会话阶段 / 凭证掩码）",
+      "fields": [
+        "health",
+        "port",
+        "mode",
+        "unavailable_reason",
+        "session_phase",
+        "apiIdMask",
+        "apiHashMask"
+      ],
+      "source": "S2"
+    },
+    {
+      "id": "D3",
+      "widget": "log-view",
+      "label": "TG 日志尾部（lines 行）",
+      "fields": [
+        "lines"
+      ],
+      "source": "S3"
+    },
+    {
+      "id": "D4",
+      "widget": "badge",
+      "label": "凭证来源（user / build / bundled / none，唯一真源）",
+      "fields": [
+        "tgCredentialSource"
+      ],
+      "source": "S4"
+    }
+  ],
+  "actions": [
+    {
+      "id": "A1",
+      "label": "请求验证码（提交 E.164 手机号）",
+      "position": "accounts-login-form",
+      "precondition": "TG 插件运行且会话 phase 为 Anonymous/CodeRequired",
+      "endpoint": "/api/tg/start",
+      "impl": "download-engine/crates/orig-media/src/routes.rs:165",
+      "result": "进入 CodeRequired 阶段并刷新 session",
+      "error": "非 2xx 返回人话化错误并保留在表单错误区",
+      "status": "wired"
+    },
+    {
+      "id": "A2",
+      "label": "提交验证码 / 两步验证密码",
+      "position": "accounts-login-form",
+      "precondition": "已缓存 start 时的完整 E.164 手机号且输入非空",
+      "endpoint": "/api/tg/code",
+      "impl": "download-engine/crates/orig-media/src/routes.rs:193",
+      "result": "phase 变为 Authorized（或 PasswordRequired 时提示输入两步密码）",
+      "error": "验证码错误/过期如实报错，不前进阶段",
+      "status": "wired"
+    },
+    {
+      "id": "A3",
+      "label": "保存 MTProto 凭证（api_id / api_hash）",
+      "position": "tg-credential-panel",
+      "precondition": "Tauri 宿主可用且两项凭证均非空",
+      "endpoint": "ipc:tg_save_config",
+      "impl": "tauri-shell/src-tauri/src/lib.rs:1229",
+      "result": "凭证落盘并重启 TG 插件使配置生效，返回 saved/restarted",
+      "error": "非 Tauri 环境或无 invoke 时给出人话提示，不抛 raw undefined.invoke",
+      "status": "wired"
+    },
+    {
+      "id": "A4",
+      "label": "复制诊断串",
+      "position": "tg-onboard-card",
+      "precondition": "引导态带 diag 文本",
+      "endpoint": "",
+      "impl": "tauri-shell/src/domains/tg/TgOnboarding.tsx:142",
+      "result": "诊断串写入剪贴板供报障使用",
+      "error": "剪贴板失败不改变页面态",
+      "status": "wired"
+    }
+  ],
+  "data_sources": [
+    {
+      "id": "S1",
+      "endpoint": "/api/tg/session",
+      "method": "GET",
+      "provider": "tauri-shell/src/api/tg.ts:135",
+      "impl": "download-engine/crates/orig-media/src/routes.rs:79",
+      "provides": [
+        "phase",
+        "phone",
+        "user_id",
+        "available",
+        "reason",
+        "api_configured"
+      ],
+      "truth_source": "orig-tg 进程会话状态（MTProto 登录态）"
+    },
+    {
+      "id": "S2",
+      "endpoint": "/api/tg/diag",
+      "method": "GET",
+      "provider": "tauri-shell/src/api/tg.ts:181",
+      "impl": "download-engine/crates/orig-media/src/routes.rs:119",
+      "provides": [
+        "health",
+        "port",
+        "mode",
+        "unavailable_reason",
+        "session_phase",
+        "apiIdMask",
+        "apiHashMask"
+      ],
+      "truth_source": "orig-tg 健康检查 + 会话阶段 + 凭证掩码（完整值不下发）"
+    },
+    {
+      "id": "S3",
+      "endpoint": "/api/tg/logs",
+      "method": "GET",
+      "provider": "tauri-shell/src/api/tg.ts:186",
+      "impl": "download-engine/crates/orig-media/src/routes.rs:111",
+      "provides": [
+        "lines"
+      ],
+      "truth_source": "orig-tg 进程日志环形缓冲"
+    },
+    {
+      "id": "S4",
+      "endpoint": "/api/config",
+      "method": "GET",
+      "provider": "tauri-shell/src/api/daemon.ts:768",
+      "impl": "download-engine/crates/orig-daemon/src/routes.rs:1812",
+      "provides": [
+        "tgCredentialSource"
+      ],
+      "truth_source": "daemon 配置（tgCredentialSource 唯一真源，只给来源不给完整值）"
+    }
+  ],
+  "flow": {
+    "steps": [
+      {"n": 1, "actor": "前端", "action": "挂载时请求 S1 /api/tg/session 与 S2 /api/tg/diag", "async": false},
+      {"n": 2, "actor": "用户", "action": "在账号表单输入手机号并请求验证码", "async": false},
+      {"n": 3, "actor": "前端", "action": "POST /api/tg/start，成功后重读 session", "async": true},
+      {"n": 4, "actor": "用户", "action": "输入验证码或两步密码并提交", "async": false},
+      {"n": 5, "actor": "前端", "action": "POST /api/tg/code，按返回 phase 切换成功或 PasswordRequired", "async": true},
+      {"n": 6, "actor": "用户", "action": "首次启动时填写 api_id/api_hash 并保存", "async": false},
+      {"n": 7, "actor": "宿主", "action": "tg_save_config 落盘并重启 TG 插件", "async": true}
+    ],
+    "state_machine": "phase: Anonymous → CodeRequired → PasswordRequired? → Authorized；引导态: disabled / daemonDown / pluginDown / starting / unbound",
+    "error_branches": [
+      "daemon 不可达 → daemonDown 引导态（可复制诊断串），不写「正在启动」",
+      "插件未运行 → pluginDown 引导态并带 lastError",
+      "未登录 → unbound 引导态，唯一出口「去账号绑定」",
+      "凭证缺失 → 首启凭证卡（与设置共用 TgCredentialPanel）"
+    ]
+  },
+  "acceptance": {
+    "script": "tauri-shell/verify/verify_bug1095_tg_credentials.cjs",
+    "assertions": [
+      "TgPanel 首启与设置·Telegram 共用同一个 TgCredentialPanel（无第二套表单）",
+      "凭证来源只读 /api/config.tgCredentialSource，完整 api_hash 不回显",
+      "登录三步（start → code → Authorized）走同一套 /api/tg/session|start|code",
+      "不可用/未登录/未启用引导态各有唯一出口，不把故障说成正在启动"
+    ],
+    "evidence_dir": "tauri-shell/verify/evidence"
+  },
+  "deviations": []
+}

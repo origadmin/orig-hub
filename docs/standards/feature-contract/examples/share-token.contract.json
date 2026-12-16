@@ -1,0 +1,157 @@
+{
+  "identity": {
+    "id": "share.token",
+    "name": "共享访问令牌（显隐 / 重置 / 邀请链接）",
+    "domain": "share",
+    "owner": "",
+    "anchor": "docs/design/specs/feature-share.md"
+  },
+  "entrypoints": [
+    {
+      "kind": "section",
+      "path": "share.token-card",
+      "file": "tauri-shell/src/domains/share/SharePanel.tsx",
+      "primary": true
+    }
+  ],
+  "display": [
+    {
+      "id": "D1",
+      "widget": "code-block",
+      "label": "令牌掩码常显（status 永不含完整令牌）与最近重置时间",
+      "fields": [
+        "token_mask",
+        "token_last_rotated_at"
+      ],
+      "source": "S1"
+    },
+    {
+      "id": "D2",
+      "widget": "code-block",
+      "label": "完整令牌（仅用户点击「显示令牌」后读一次，不换新）",
+      "fields": [
+        "token"
+      ],
+      "source": "S2"
+    },
+    {
+      "id": "D3",
+      "widget": "copy-row",
+      "label": "带令牌的直达访问链接（用户主动索取才回显）",
+      "fields": [
+        "url"
+      ],
+      "source": "S4"
+    }
+  ],
+  "actions": [
+    {
+      "id": "A1",
+      "label": "显示/隐藏令牌",
+      "position": "share-token-card",
+      "precondition": "enabled=true 且 status 可读",
+      "endpoint": "/api/share/token",
+      "impl": "download-engine/crates/orig-daemon/src/share.rs:736",
+      "result": "同一元素内掩码与完整值互斥切换；读令牌不改变令牌值",
+      "error": "读取失败就地报错并保持掩码，绝不渲染成空令牌",
+      "status": "wired"
+    },
+    {
+      "id": "A2",
+      "label": "复制令牌",
+      "position": "share-token-card",
+      "precondition": "完整令牌已显隐展开",
+      "endpoint": "",
+      "impl": "tauri-shell/src/domains/share/SharePanel.tsx:234",
+      "result": "写入剪贴板并短暂显示已复制态",
+      "error": "剪贴板失败不改变已显示令牌",
+      "status": "wired"
+    },
+    {
+      "id": "A3",
+      "label": "重置令牌",
+      "position": "share-token-card",
+      "precondition": "enabled=true 且用户通过 ShareConfirmDialog(kind=rotate) 二次确认",
+      "endpoint": "/api/share/token/rotate",
+      "impl": "download-engine/crates/orig-daemon/src/share.rs:685",
+      "result": "生成 8 位新令牌并仅回显一次，旧令牌立即失效；广播重取 status",
+      "error": "请求失败保留当前读数并就地报错",
+      "status": "wired"
+    },
+    {
+      "id": "A4",
+      "label": "复制访问链接",
+      "position": "share-url-card",
+      "precondition": "enabled=true 且独立 listener 已监听",
+      "endpoint": "/api/share/invite",
+      "impl": "download-engine/crates/orig-daemon/src/share.rs:713",
+      "result": "现场拼出 http://<网卡IP>:<端口>/s/?token=<令牌> 并复制",
+      "error": "未监听 → 409，按钮不得复制出空白地址",
+      "status": "wired"
+    }
+  ],
+  "data_sources": [
+    {
+      "id": "S1",
+      "endpoint": "/api/share/status",
+      "method": "GET",
+      "provider": "tauri-shell/src/api/share.ts:65",
+      "impl": "download-engine/crates/orig-daemon/src/share.rs:665",
+      "provides": [
+        "token_mask",
+        "token_last_rotated_at"
+      ],
+      "truth_source": "ShareState 内存态（token_mask 最多露末 2 位）"
+    },
+    {
+      "id": "S2",
+      "endpoint": "/api/share/token",
+      "method": "GET",
+      "provider": "tauri-shell/src/api/share.ts:87",
+      "impl": "download-engine/crates/orig-daemon/src/share.rs:736",
+      "provides": [
+        "token"
+      ],
+      "truth_source": "ShareState 内存态令牌（只读，不换新）"
+    },
+    {
+      "id": "S4",
+      "endpoint": "/api/share/invite",
+      "method": "POST",
+      "provider": "tauri-shell/src/api/share.ts:103",
+      "impl": "download-engine/crates/orig-daemon/src/share.rs:713",
+      "provides": [
+        "url"
+      ],
+      "truth_source": "当前监听地址 + 当前令牌现场拼装"
+    }
+  ],
+  "flow": {
+    "steps": [
+      {"n": 1, "actor": "前端", "action": "从 S1 status 渲染 token_mask 与最近重置时间", "async": false},
+      {"n": 2, "actor": "用户", "action": "点击「显示令牌」", "async": false},
+      {"n": 3, "actor": "前端", "action": "GET /api/share/token 读取完整值（不换新）", "async": true},
+      {"n": 4, "actor": "用户", "action": "点击「重置令牌」并在确认框确认", "async": false},
+      {"n": 5, "actor": "引擎", "action": "POST /api/share/token/rotate 生成新令牌，旧值立即失效", "async": true},
+      {"n": 6, "actor": "前端", "action": "广播重取 status；完整值仅本次响应回显一次", "async": false}
+    ],
+    "state_machine": "revealed=null ↔ {token, source:'read'} / {token, source:'rotate'}；hideRevealed 回到掩码",
+    "error_branches": [
+      "读令牌失败 → actionError 就地报错，保持掩码",
+      "未监听时请求 invite → 409，不返回空地址",
+      "rotate 失败 → 保留旧令牌与当前读数"
+    ]
+  },
+  "acceptance": {
+    "script": "tauri-shell/verify/verify_share_dialog_panel.cjs",
+    "assertions": [
+      "GET /api/share/token 返回完整值且与 share.json 同源，读两次值相同（读不改变令牌）",
+      "status 永不含完整令牌，token_mask 为掩码",
+      "rotate 后旧令牌 401、新令牌 200；完整值仅本次响应回显一次",
+      "POST /api/share/invite 回的链接可直接打开访客站列表，令牌为 8 位字母数字",
+      "未监听时 invite 返回 409，不复制空白地址"
+    ],
+    "evidence_dir": "tauri-shell/verify/evidence"
+  },
+  "deviations": []
+}

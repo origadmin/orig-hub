@@ -1,0 +1,257 @@
+{
+  "identity": {
+    "id": "tg.filter",
+    "name": "TG 收集规则（关键词筛选与命中预检）",
+    "domain": "tg",
+    "owner": "",
+    "anchor": "docs/design/specs/feature-tg.md"
+  },
+  "entrypoints": [
+    {
+      "kind": "section",
+      "path": "tg.filter-section",
+      "file": "tauri-shell/src/components/TgPanel.tsx",
+      "primary": true
+    },
+    {
+      "kind": "dialog",
+      "path": "tg.filter-panel",
+      "file": "tauri-shell/src/components/TgFilterPanel.tsx",
+      "primary": false,
+      "reason_if_secondary": "规则命中展开与选择入库在 TgFilterPanel，规则列表本身在 TgPanel 左栏"
+    }
+  ],
+  "display": [
+    {
+      "id": "D1",
+      "widget": "list",
+      "label": "收集规则列表（监听中：显示名 / 关键词 / 命中数 / 新命中 +N）",
+      "fields": [
+        "filters",
+        "id",
+        "label",
+        "keyword",
+        "hits",
+        "newHits"
+      ],
+      "source": "S1"
+    },
+    {
+      "id": "D2",
+      "widget": "list",
+      "label": "规则命中列表（可展开/选择：媒体元数据 + 已缓存/已登记态）",
+      "fields": [
+        "items",
+        "channelId",
+        "messageId",
+        "caption",
+        "fileName",
+        "type",
+        "size",
+        "duration",
+        "downloaded",
+        "registered",
+        "groupId",
+        "mimeType",
+        "filePath",
+        "width",
+        "height",
+        "channelTitle"
+      ],
+      "source": "S2"
+    },
+    {
+      "id": "D3",
+      "widget": "probe-card",
+      "label": "入库前媒体预检（格式 / 抽帧 / OCR 水印标记）",
+      "fields": [
+        "status",
+        "reason",
+        "format",
+        "cached",
+        "cancelled",
+        "frames",
+        "watermark"
+      ],
+      "source": "S4"
+    }
+  ],
+  "actions": [
+    {
+      "id": "A1",
+      "label": "新建收集规则",
+      "position": "filter-section-header",
+      "precondition": "关键词非空",
+      "endpoint": "/api/tg/monitor/filters",
+      "impl": "download-engine/crates/orig-media/src/routes.rs:5415",
+      "result": "新增规则并刷新列表；显示名缺省等于关键词",
+      "error": "失败保留弹层并就地提示",
+      "status": "wired"
+    },
+    {
+      "id": "A2",
+      "label": "编辑规则（显示名 / 关键词）",
+      "position": "filter-row-actions",
+      "precondition": "规则存在且显示名与关键词均非空",
+      "endpoint": "/api/tg/monitor/filters/:id",
+      "impl": "download-engine/crates/orig-media/src/routes.rs:5453",
+      "result": "PATCH 更新规则并刷新列表",
+      "error": "失败保留原值并提示",
+      "status": "wired"
+    },
+    {
+      "id": "A3",
+      "label": "删除规则",
+      "position": "filter-row-actions",
+      "precondition": "规则存在",
+      "endpoint": "/api/tg/monitor/filters/:id",
+      "impl": "download-engine/crates/orig-media/src/routes.rs:5488",
+      "result": "移除规则并刷新列表",
+      "error": "失败保留行并提示",
+      "status": "wired"
+    },
+    {
+      "id": "A4",
+      "label": "停止监听 / 重新开始",
+      "position": "filter-row-actions",
+      "precondition": "规则处于监听中或已停止（doneAt>0）",
+      "endpoint": "/api/tg/monitor/filters/:id/done",
+      "impl": "download-engine/crates/orig-media/src/routes.rs:5548",
+      "result": "done 态只表达监听控制态，规则分区到「收集规则历史」，实体不从列表消失（BUG-1257）",
+      "error": "失败保留原状态并提示",
+      "status": "wired"
+    },
+    {
+      "id": "A5",
+      "label": "标记规则已读",
+      "position": "filter-row",
+      "precondition": "用户点开该规则",
+      "endpoint": "/api/tg/monitor/filters/:id/read",
+      "impl": "download-engine/crates/orig-media/src/routes.rs:5563",
+      "result": "本地乐观归零 newHits 并推进服务端游标",
+      "error": "静默回落服务端真值",
+      "status": "wired"
+    },
+    {
+      "id": "A6",
+      "label": "探测入库前媒体（格式 / 5 段抽帧 / 水印）",
+      "position": "filter-probe-card",
+      "precondition": "命中行或组行已展开；同一 (chatId,messageId,budget) 进程内缓存",
+      "endpoint": "/api/tg/monitor/probe",
+      "impl": "download-engine/crates/orig-media/src/routes.rs:9303",
+      "result": "返回 status/format/frames/watermark，临时字节响应前删除且不写库",
+      "error": "失败/超时/缺 ffprobe → status=unknown + reason，不伪造画面",
+      "status": "wired"
+    },
+    {
+      "id": "A7",
+      "label": "取消探测",
+      "position": "filter-probe-card",
+      "precondition": "探测在途",
+      "endpoint": "/api/tg/monitor/probe/cancel",
+      "impl": "download-engine/crates/orig-media/src/routes.rs:9359",
+      "result": "在途探测标记 cancelled=true，不写部分成功",
+      "error": "无在途任务时幂等返回",
+      "status": "wired"
+    }
+  ],
+  "data_sources": [
+    {
+      "id": "S1",
+      "endpoint": "/api/tg/monitor/filters",
+      "method": "GET",
+      "provider": "tauri-shell/src/api/tg.ts:346",
+      "impl": "download-engine/crates/orig-media/src/routes.rs:5403",
+      "provides": [
+        "filters",
+        "id",
+        "label",
+        "keyword",
+        "hits",
+        "newHits"
+      ],
+      "truth_source": "monitor_filter 表 + 命中计数（仅统计监控中频道）"
+    },
+    {
+      "id": "S2",
+      "endpoint": "/api/tg/monitor/filters/:id/messages",
+      "method": "GET",
+      "provider": "tauri-shell/src/api/tg.ts:417",
+      "impl": "download-engine/crates/orig-media/src/routes.rs:5527",
+      "provides": [
+        "items",
+        "channelId",
+        "messageId",
+        "caption",
+        "fileName",
+        "type",
+        "size",
+        "duration",
+        "downloaded",
+        "registered",
+        "groupId",
+        "mimeType",
+        "filePath",
+        "width",
+        "height",
+        "channelTitle"
+      ],
+      "truth_source": "media_message 本地库 + media_item 登记态 EXISTS 投影"
+    },
+    {
+      "id": "S3",
+      "endpoint": "/api/tg/monitor/search",
+      "method": "GET",
+      "provider": "tauri-shell/src/api/tg.ts:475",
+      "impl": "download-engine/crates/orig-media/src/routes.rs:5334",
+      "provides": [
+        "channelTitle"
+      ],
+      "truth_source": "全局监控查找（跨全部监控频道，提交前 300ms 防抖）"
+    },
+    {
+      "id": "S4",
+      "endpoint": "/api/tg/monitor/probe",
+      "method": "POST",
+      "provider": "tauri-shell/src/api/tg.ts:1266",
+      "impl": "download-engine/crates/orig-media/src/routes.rs:9303",
+      "provides": [
+        "status",
+        "reason",
+        "format",
+        "cached",
+        "cancelled",
+        "frames",
+        "watermark"
+      ],
+      "truth_source": "TG 前 1MB 有界 Range + ffprobe/抽帧/OCR 现场结果（不落库）"
+    }
+  ],
+  "flow": {
+    "steps": [
+      {"n": 1, "actor": "前端", "action": "读取 S1 规则列表，按 newHits 渲染 +N 徽标", "async": false},
+      {"n": 2, "actor": "用户", "action": "点开规则，前端 POST /read 并请求 S2 命中列表", "async": true},
+      {"n": 3, "actor": "用户", "action": "展开命中行点击预检，POST /api/tg/monitor/probe", "async": true},
+      {"n": 4, "actor": "引擎", "action": "取有界前缀字节、ffprobe 与抽帧 OCR，响应前删除临时字节", "async": true},
+      {"n": 5, "actor": "用户", "action": "停止监听或重新开始，POST /filters/:id/done", "async": true},
+      {"n": 6, "actor": "前端", "action": "规则在「监听中 / 历史」间分区，实体不消失", "async": false}
+    ],
+    "state_machine": "规则态: 监听中（doneAt=0）↔ 已停止（doneAt>0）；命中单元: 未入库（入库动作）↔ 已入库（修正归属）",
+    "error_branches": [
+      "监控列表为空且有规则 → 显示 filter-scope-hint 说明命中数为 0 的作用域",
+      "全部规则已停止 → 活动列表显示去历史查看提示，不误报「从未建过规则」",
+      "探测失败 → status=unknown + 帧级原因，不显示伪造画面"
+    ]
+  },
+  "acceptance": {
+    "script": "tauri-shell/verify/verify_bug1257_filter_state_not_clear.cjs",
+    "assertions": [
+      "doneAt>0 与 newHits=0 都是状态，规则实体不得从列表消失（BUG-1257）",
+      "活动列表只承载监听中规则，历史在收集规则历史中可查看与重新开始",
+      "命中行带 registered 投影，前端不用 downloaded 推断登记态",
+      "预检临时字节不写 cache_task/media_item/downloaded，探测前后库行数相同"
+    ],
+    "evidence_dir": "tauri-shell/verify/evidence"
+  },
+  "deviations": []
+}

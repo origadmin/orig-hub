@@ -1,0 +1,236 @@
+{
+  "identity": {
+    "id": "tg.cache",
+    "name": "TG 缓存任务与字节管理",
+    "domain": "tg",
+    "owner": "",
+    "anchor": "docs/design/specs/feature-ingest.md"
+  },
+  "entrypoints": [
+    {
+      "kind": "dialog",
+      "path": "tg.cache-manager",
+      "file": "tauri-shell/src/components/CacheManagerDialog.tsx",
+      "primary": true
+    },
+    {
+      "kind": "panel",
+      "path": "tg.cache-bytes",
+      "file": "tauri-shell/src/components/CacheBytesPanel.tsx",
+      "primary": false,
+      "reason_if_secondary": "缓存字节清理（勾选/孤儿/过期/失败/按频道）在 CacheBytesPanel"
+    }
+  ],
+  "display": [
+    {
+      "id": "D1",
+      "widget": "table",
+      "label": "缓存任务列表（状态 / 进度 / 标题 / 错误 / 置顶态）",
+      "fields": [
+        "tasks",
+        "id",
+        "itemKey",
+        "messageIds",
+        "total",
+        "done",
+        "status",
+        "error",
+        "progressBytes",
+        "progressBytesTotal",
+        "progressAt",
+        "title"
+      ],
+      "source": "S1"
+    },
+    {
+      "id": "D2",
+      "widget": "stats",
+      "label": "缓存占用统计（文件数 / 字节 / 外部文件）",
+      "fields": [
+        "files",
+        "bytes",
+        "external"
+      ],
+      "source": "S2"
+    },
+    {
+      "id": "D3",
+      "widget": "preview",
+      "label": "清理影响面预览（总计 / 孤儿 / 外部 / 过期 / 失败 / 按频道）",
+      "fields": [
+        "preview",
+        "orphan",
+        "stale",
+        "failed",
+        "byChat"
+      ],
+      "source": "S3"
+    },
+    {
+      "id": "D4",
+      "widget": "list",
+      "label": "受管根列表与主根",
+      "fields": [
+        "roots"
+      ],
+      "source": "S4"
+    }
+  ],
+  "actions": [
+    {
+      "id": "A1",
+      "label": "取消任务（单条/批量）",
+      "position": "cache-task-row",
+      "precondition": "任务状态为 queued 或 running",
+      "endpoint": "/api/tg/cache/tasks/:id",
+      "impl": "download-engine/crates/orig-media/src/routes.rs:3220",
+      "result": "worker 在条目间隙退出，任务置 cancelled",
+      "error": "含终态任务整请求 422，前端只发可取消子集",
+      "status": "wired"
+    },
+    {
+      "id": "A2",
+      "label": "重试任务（单条/批量，原任务复用）",
+      "position": "cache-task-row",
+      "precondition": "任务状态为 failed / cancelled / interrupted",
+      "endpoint": "/api/cache/tasks/:id/retry",
+      "impl": "download-engine/crates/orig-media/src/cache.rs:1272",
+      "result": "按 id 复位终态记录为 queued，复用同一行不新建任务",
+      "error": "含非法状态任务整请求 422，前端只发可重试子集",
+      "status": "wired"
+    },
+    {
+      "id": "A3",
+      "label": "删除任务记录（单条/勾选/按 scope）",
+      "position": "cache-batch-bar",
+      "precondition": "任务已勾选或指定 scope（all/success/failed）",
+      "endpoint": "/api/cache/tasks",
+      "impl": "download-engine/crates/orig-media/src/cache.rs:1665",
+      "result": "删除任务记录；活跃任务先取消再删；空 ids 被 422 拒绝",
+      "error": "空选择前端拦截并提示",
+      "status": "wired"
+    },
+    {
+      "id": "A4",
+      "label": "置顶/取消置顶任务",
+      "position": "cache-task-row",
+      "precondition": "任务在队列中",
+      "endpoint": "/api/tg/cache/tasks/:id/priority",
+      "impl": "download-engine/crates/orig-media/src/cache.rs:1610",
+      "result": "写 priority 字段，单条与批量分别走 :id 与静态段",
+      "error": "失败保留原顺序并提示",
+      "status": "wired"
+    },
+    {
+      "id": "A5",
+      "label": "清理缓存字节",
+      "position": "cache-bytes-panel",
+      "precondition": "先读预览并二次确认；条目与记录一律保留",
+      "endpoint": "/api/cache/clear",
+      "impl": "download-engine/crates/orig-media/src/cache.rs:898",
+      "result": "按 ids / scope 删除缓存字节，返回 removed/skipped/bytesFreed",
+      "error": "外部文件永不参与清理；删除失败如实回报 failed 数",
+      "status": "wired"
+    },
+    {
+      "id": "A6",
+      "label": "切换主受管根",
+      "position": "managed-roots-panel",
+      "precondition": "目标路径在受管根列表内",
+      "endpoint": "/api/fs/roots/primary",
+      "impl": "download-engine/crates/orig-media/src/routes.rs:1482",
+      "result": "切换管理视图默认选中的主根并返回新 roots",
+      "error": "下载根不可被移除（422 显式拒绝）",
+      "status": "wired"
+    }
+  ],
+  "data_sources": [
+    {
+      "id": "S1",
+      "endpoint": "/api/tg/cache/tasks/all",
+      "method": "GET",
+      "provider": "tauri-shell/src/api/tg.ts:945",
+      "impl": "download-engine/crates/orig-media/src/routes.rs:3104",
+      "provides": [
+        "tasks",
+        "id",
+        "itemKey",
+        "messageIds",
+        "total",
+        "done",
+        "status",
+        "error",
+        "progressBytes",
+        "progressBytesTotal",
+        "progressAt",
+        "title"
+      ],
+      "truth_source": "cache_task 表（管理面板低频拉取，不参与 1s 轮询）"
+    },
+    {
+      "id": "S2",
+      "endpoint": "/api/cache/stats",
+      "method": "GET",
+      "provider": "tauri-shell/src/api/tg.ts:978",
+      "impl": "download-engine/crates/orig-media/src/cache.rs:1774",
+      "provides": [
+        "files",
+        "bytes",
+        "external"
+      ],
+      "truth_source": "下载目录实际字节统计 + 外部文件计数"
+    },
+    {
+      "id": "S3",
+      "endpoint": "/api/cache/clear/preview",
+      "method": "GET",
+      "provider": "tauri-shell/src/api/tg.ts:1014",
+      "impl": "download-engine/crates/orig-media/src/cache.rs:1051",
+      "provides": [
+        "preview",
+        "orphan",
+        "stale",
+        "failed",
+        "byChat"
+      ],
+      "truth_source": "只读扫描（不产生任何删除）"
+    },
+    {
+      "id": "S4",
+      "endpoint": "/api/fs/roots",
+      "method": "GET",
+      "provider": "tauri-shell/src/api/tg.ts:1077",
+      "impl": "download-engine/crates/orig-media/src/routes.rs:1443",
+      "provides": [
+        "roots"
+      ],
+      "truth_source": "受管根配置（下载根 + 管理模块多根）"
+    }
+  ],
+  "flow": {
+    "steps": [
+      {"n": 1, "actor": "前端", "action": "打开缓存管理面板读取 S1 全量任务与 S2 统计", "async": false},
+      {"n": 2, "actor": "用户", "action": "勾选任务执行取消/重试/删除/置顶", "async": false},
+      {"n": 3, "actor": "前端", "action": "单条走 /:id，批量走静态段，只发状态合法的子集", "async": true},
+      {"n": 4, "actor": "用户", "action": "打开缓存字节面板先读 S3 预览", "async": false},
+      {"n": 5, "actor": "前端", "action": "二次确认后 POST /api/cache/clear 清理字节并回报释放量", "async": true}
+    ],
+    "state_machine": "任务态: queued → running → done | failed | cancelled | interrupted；重试仅终态可复位为 queued",
+    "error_branches": [
+      "批量请求含非法状态 → 整请求 422 且不部分执行",
+      "空 ids 删除 → 422（前端先拦截）",
+      "外部文件不参与清理，只如实计数"
+    ]
+  },
+  "acceptance": {
+    "script": "tauri-shell/verify/verify_bug1092_1093_1094_cache_dialog.cjs",
+    "assertions": [
+      "缓存管理对话框按状态分 tab，任务行展示真实进度与错误",
+      "批量重试/取消只发状态合法子集，非法状态不部分执行",
+      "清理字节先出预览再二次确认，外部文件永不参与清理",
+      "清理只删字节，条目与任务记录保留"
+    ],
+    "evidence_dir": "tauri-shell/verify/evidence"
+  },
+  "deviations": []
+}
