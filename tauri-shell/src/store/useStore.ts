@@ -467,6 +467,14 @@ interface DownloadState {
   cacheUsageRev: number
   bumpCacheUsageRev: () => void
   /**
+   * 订阅频道列表强制重扫的请求信号（BUG-1364 / M37）。
+   * 顶部「刷新」`handleRefreshAll` bump，TgPanel 订阅后调 `fetchDialogs(true)`。
+   用 rev 而非回调，是因为刷新按钮在 shell 层、`fetchDialogs` 在 TgPanel 子树，跨树只能走 store。
+   TgPanel 未挂载时 rev 累加不丢：下次挂载的 effect 读到最新 rev 即补扫一次。
+   */
+  tgDialogsRefreshRev: number
+  bumpTgDialogsRefreshRev: () => void
+  /**
    * 监控频道面板开关（BUG-507）。
    *
    * 监控不再是左栏的一节：它是「订阅关系上的一个布尔」的**汇总视图**，属于
@@ -1059,6 +1067,8 @@ export const useStore = create<DownloadState>((set, get) => ({
   openTgCacheManager: (view = 'tasks') => set({ tgCacheManagerOpen: true, tgCacheManagerView: view }),
   cacheUsageRev: 0,
   bumpCacheUsageRev: () => set((s) => ({ cacheUsageRev: s.cacheUsageRev + 1 })),
+  tgDialogsRefreshRev: 0,
+  bumpTgDialogsRefreshRev: () => set((s) => ({ tgDialogsRefreshRev: s.tgDialogsRefreshRev + 1 })),
   tgMonitorMenuOpen: false,
   setTgMonitorMenuOpen: (v) => set({ tgMonitorMenuOpen: v }),
   tgHistoryMenuOpen: false,

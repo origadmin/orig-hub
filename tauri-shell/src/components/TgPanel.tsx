@@ -102,7 +102,6 @@ import {
 import type { MediaSeries, ContentType } from '../api/media'
 import { loadSeriesCatalog } from '../lib/seriesCatalog'
 // BUG-1147 → BUG-1223：入库终态的缓存失效已上移到 store 常驻 activity 消费者。
-import { refreshWithFeedback } from '../lib/refreshFeedback'
 import { isTauri, copyToClipboard } from '../lib/env'
 import { openPathInSystem } from '../lib/reveal'
 import { TgFilterPanel } from './TgFilterPanel'
@@ -573,6 +572,7 @@ export function TgPanel(
   const tgLink = useStore((s) => s.tgLink)
   const accounts = useStore((s) => s.accounts)
   const refreshTgState = useStore((s) => s.refreshTgState)
+  const tgDialogsRefreshRev = useStore((s) => s.tgDialogsRefreshRev)
   const restartTg = useStore((s) => s.restartTg)
   /**
    * BUG-305：媒体库 → TG 面板的跳转焦点（`pendingMediaFocus` 的正向对应）。
@@ -1220,6 +1220,20 @@ export function TgPanel(
     },
     [],
   )
+
+  /**
+   * BUG-1364 / M37：页面级「刷新」的订阅列表重扫消费端。
+   * 顶部 `handleRefreshAll` bump rev，这里调 `fetchDialogs(true)` 强制重扫。
+   * `useRef(0)` 记录已处理的 rev：初始 rev=0 不触发（首读由 loadOpenSnapshot 的
+   * fetchDialogs(false) 负责）；用户在别处点刷新期间面板未挂载 → rev 累加，
+   * 下次挂载时 rev>0 补扫一次，信号不丢；同一 rev 不重复触发。
+   */
+  const lastDialogsRefreshRev = useRef(0)
+  useEffect(() => {
+    if (tgDialogsRefreshRev === lastDialogsRefreshRev.current) return
+    lastDialogsRefreshRev.current = tgDialogsRefreshRev
+    void fetchDialogs(true).catch(() => {})
+  }, [tgDialogsRefreshRev, fetchDialogs])
 
   /**
    * BUG-1251 ①：打开面板**只读一份本地快照**，五个只读端点各一次。
@@ -4140,54 +4154,31 @@ export function TgPanel(
               </h3>
               {/*
                * BUG-340（2026-10-20 夜用户报障）：节头原有三样全撤——① `(524)` dialogs
-               * 全量扫描原始计数（用户原话「数字…全是错误内容」）；②「N 个监控中」
-               * （监控规模归监控节，这里是重复且易误读的二手数）；③「正在后台扫描订阅
-               * 列表…」+ 脉冲点（后台状态文本，用户判定破坏样式）。连同筛选/监控节头的
-               * `(N)` 计数与 `—` 兜底一并撤除（v4 元素授权台账：面板只放用户点过名的
-               * 元素；数据未就绪 = 不渲染，从来没有 `(-)` 的需求——BUG-318 纪律）。
-               * 节头只留标题 + 动作钮（刷新）。
+               * 全量扫描原始计数；②「N 个监控中」二手数；③「正在后台扫描订阅列表…」
+               * 脉冲点。BUG-1364 / M37：原节头动作钮「重新扫描订阅」也撤除，重扫能力
+               * 并入页面级「刷新」（bump tgDialogsRefreshRev）；该位置让给收藏快捷入口。
+               * 节头只留标题 + 收藏（ Saved Messages 导航，无计数、无 group 语义）。
                */}
-              <Button
-                variant="secondary"
-                size="xs"
-                onClick={() =>
-                  // BUG-167：用户主动重扫失败仍给全局反馈（这是用户在等的动作结果，
-                  // 与后台静默加载不同）；后台加载路径见挂载/轮询 effect 的静默分支。
-                  // BUG-1175：成功路径经统一 helper 出「已刷新」反馈；失败原样落到 catch。
-                  void refreshWithFeedback(t('tg.refresh'), () => fetchDialogs(true)).catch((e) =>
-                    setError(e instanceof Error ? e.message : String(e)),
-                  )
-                }
-                disabled={!alive}
-                title={alive ? t('tg.refresh') : t('tg.offline')}
-                className="text-[12px]"
-              >
-                {t('tg.refresh')}
-              </Button>
+              {savedSection ? (
+                <button
+                  key={savedSection.key}
+                  data-testid="tg-saved-shortcut"
+                  onClick={() => {
+                    if (savedChatId) onTgModeChange(`channel:${savedChatId}`)
+                  }}
+                  className={cn(
+                    'flex shrink-0 items-center rounded-md px-1.5 py-0.5 text-[12px] transition-colors',
+                    selectedId === savedChatId
+                      ? 'bg-accent/10 font-medium text-fg-strong'
+                      : 'text-fg-mid hover:bg-surface-2/70',
+                  )}
+                >
+                  <span className="truncate">{savedSection.title}</span>
+                </button>
+              ) : null}
             </div>
             {channelOpen && (
               <>
-                {/* M36：收藏不是分组行。它常驻在节头下方、folder 滚动列表之外；
-                    即使以后分组多到需要滚动，收藏也不会被滚没。 */}
-                {savedSection ? (
-                  <div className="border-b border-border-subtle/60 px-1.5 pb-1">
-                    <button
-                      key={savedSection.key}
-                      data-testid="tg-saved-shortcut"
-                      onClick={() => {
-                        if (savedChatId) onTgModeChange(`channel:${savedChatId}`)
-                      }}
-                      className={cn(
-                        'flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[12.5px] transition-colors',
-                        selectedId === savedChatId
-                          ? 'bg-accent/10 font-medium text-fg-strong'
-                          : 'text-fg-mid hover:bg-surface-2/70',
-                      )}
-                    >
-                      <span className="min-w-0 flex-1 truncate">{savedSection.title}</span>
-                    </button>
-                  </div>
-                ) : null}
                 <div id="tg-channel-list" className="max-h-64 overflow-y-auto p-1.5">
                   {groupSections.map((sec) => {
                     const active = groupMode === sec.key

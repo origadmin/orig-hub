@@ -147,6 +147,7 @@ export function MainLayout() {
   const closeViewer = useStore((s) => s.closeViewer)
   const tgService = useStore((s) => s.tgService)
   const refreshTgState = useStore((s) => s.refreshTgState)
+  const bumpTgDialogsRefreshRev = useStore((s) => s.bumpTgDialogsRefreshRev)
   const probeTg = useStore((s) => s.probeTg)
 
   useEffect(() => {
@@ -296,13 +297,17 @@ export function MainLayout() {
       // 先失效全部会话缓存，再让已打开的详情订阅者经 media-changed 重取。
       invalidateCache()
       notifyMediaChanged()
+      // BUG-1364 / M37：页面级刷新也要覆盖订阅频道列表。节头「重新扫描订阅」
+      // 按钮已删，重扫能力并入这里——bump rev，由 TgPanel 的 effect 调 fetchDialogs(true)。
+      // 只在用户主动点刷新时触发一次；挂载/轮询路径不 bump，避免多余强制重扫。
+      bumpTgDialogsRefreshRev()
       await Promise.allSettled([refresh(), refreshTgState()])
       await ingest.refresh()
     }).finally(() => {
       // 转一小会儿即可：按钮不是进度条，转太久会被读成「还在跑」。
       window.setTimeout(() => setRefreshingAll(false), 600)
     })
-  }, [refreshingAll, refresh, refreshTgState, ingest, t])
+  }, [refreshingAll, refresh, refreshTgState, bumpTgDialogsRefreshRev, ingest, t])
 /** 概览 = 「笼统的数据」：按**内容对象**计数，不是按原始任务记录数。 */
   const overview = ingest.overview
 

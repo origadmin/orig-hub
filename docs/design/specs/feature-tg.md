@@ -445,9 +445,10 @@ flowchart LR
 
 - **逻辑冲突**：真栈 `全部订阅 538 / 未分组 488 / MyTop 30 / 全网分组中心A 20`，`488 = 538 − 30 − 20` —— 未分组是全部订阅的子集，两者不是同级分组。按 `context-actions.md` A2 删掉一行，不补说明；按 `page-structure-standard.md` P10 连 `group:__ungrouped__` 通路与 `tg.ungrouped` i18n 一并删除，不留兼容别名。
 - **唯一派生真源**：`src/domains/tg/subscriptionGroups.ts::deriveSubscriptionSections()` 从同一份频道目录产出「全部订阅 → 真实 folder（首次出现序）」；M36 后收藏由 `deriveSavedShortcut()` 单独派生，不进 `groupSections`。`TgPanel.tsx` 不再本地派生 `folderGroups` / `ungroupedCount`。
-- **收藏快捷入口**：独立 `data-testid="tg-saved-shortcut"`；**布局按 M36 拍板**：它是左栏第二区节头下方的常驻独立行，在 folder 滚动列表之外，**不是 `groupSections` 的一行**；订阅分组列表只保留「全部订阅 + 真实 folder」。chatId 只取 `GET /api/tg/session.user_id`，拿不到就不渲染（不写死账号 id、不显示 `0`/`—` 占位）；点击直接 `onTgModeChange('channel:<savedChatId>')`，不新增第六种 `tgMode`，不进 group 模式。左栏恒 2 节不变。
-- **不改**：默认落点仍是「全部订阅」（BUG-1190）；真实 folder 的 pin 顺序与计数口径不变（BUG-196）。
-- 判据 `verify_bug1364_subscription_groups.cjs`：S1–S7 结构 + D1–D5 真跑纯函数 + 7 组牙齿 = 19/19；`--live` 15 PASS / 0 FAIL（三条分组行、收藏在 `#tg-channel-list` 外且无计数、无 `data-group-key`、点击进 `tg-channel-header` 且不激活分组行）。
+- **收藏快捷入口**：独立 `data-testid="tg-saved-shortcut"`；**布局按 M37 拍板（覆盖 M36 的节头下方行）**：它是左栏第二区节头右侧的常驻入口，占据原「重新扫描订阅」按钮位，在 `#tg-channel-list` 之外，**不是 `groupSections` 的一行**；订阅分组列表只保留「全部订阅 + 真实 folder」。chatId 只取 `GET /api/tg/session.user_id`，拿不到就不渲染（不写死账号 id、不显示 `0`/`—` 占位）；点击直接 `onTgModeChange('channel:<savedChatId>')`，不新增第六种 `tgMode`，不进 group 模式。左栏恒 2 节不变。
+- **唯一刷新入口**：顶部「刷新」（`MainLayout.tsx::handleRefreshAll`）是页面级唯一手动刷新，M37 起覆盖「下载 / TG 服务态 / 入库 / 媒体库 + 订阅频道列表重扫」——通过 `bumpTgDialogsRefreshRev()` 广播，`TgPanel` 订阅 rev 后调 `fetchDialogs(true)`（强制重扫）。节头不再有独立「重新扫描订阅」按钮（`tg.refresh` 不作为按钮文案出现）；「拉取新内容」仍是消息同步（`updateTgDataOnce`），不属刷新入口。
+- **不改**：默认落点仍是「全部订阅」（BUG-1190）；真实 folder 的 pin 顺序与计数口径不变（BUG-196）；`tgMode` 五值与 session.user_id 真源不变；侧栏媒体库「收藏 17」（BUG-905/999）是另一功能。
+- 判据 `verify_bug1364_subscription_groups.cjs`：S1–S9 结构（含 M37 顶部刷新覆盖 / 节头无重扫钮 / 收藏在节头右侧）+ D1–D5 真跑纯函数 + 牙齿；`--live` 验证三条分组行、收藏在节头右侧且在 `#tg-channel-list` 外、无计数、无 `data-group-key`、点击进 `tg-channel-header` 且不激活分组行。
 
 ## 讨论节点台账
 
@@ -482,3 +483,4 @@ flowchart LR
 | `M28` | 2026-12-09 用户截图 +「媒体库详情编辑这样不行啊.图片也看不清,点击也无法确认起始/终点. 我的设想是绿条按照比率上面显示雪碧图,就和播放的进度条一样. 你觉得呢?」；随后裁定「就按 A 来，悬停放大当前帧」 | 采用方案 A：帧按 sec/D 铺到绿条、绿带半透明覆盖、手柄保留、格子网格移除、悬停放大、端点可见。**已实现**（属播放区间域，规格主落在 `feature-play-interval-toggle.md §9`） | `feature-play-interval-toggle.md` §9 / M18；`SkipSegmentEditor.tsx`；`verify_bug1318_sprite_on_track.cjs` / `verify_bug1318_live_geometry.cjs`；git-bug BUG-1318 `0a8cae0` |
 | `M35` | 2026-12-14 用户「4组改为3组+收藏, 全部/未分组逻辑冲突未修复. 这个提过好几次了」+ 当场裁定「删未分组，加收藏；收藏作为单条快捷入口」 | 订阅分组区恒为「全部订阅 + 真实 folder + 收藏快捷入口」；删除未分组整条专用通路（`group:__ungrouped__` / i18n）；收藏不显示计数、chatId 取 `/api/tg/session.user_id`，点击进 `channel:<id>` | 本文件 §9.14；`src/domains/tg/subscriptionGroups.ts`；`TgPanel.tsx`；`verify_bug1364_subscription_groups.cjs`；git-bug BUG-1364 `c5fb8ea` |
 | `M36` | 2026-12-16 用户「TG插件的收藏怎么不见了? 他不同于订阅分组,怎么分配功能布局,请重新评估下。」+ 拍板 A | 收藏快捷入口从订阅分组列表末行提升为左栏第二区节头下方的常驻独立行，folder 滚动列表只含「全部订阅 + 真实 folder」；用户确认 A 不破左栏 2 节、不改 `tgMode` / session 真源 | 决策档 `tg-saved-shortcut-layout-reassessment-2026-12-16.md` §7；本文件 §9.14；`subscriptionGroups.ts`；`TgPanel.tsx`；`verify_bug1364_subscription_groups.cjs`；git-bug BUG-1364 `c5fb8ea` |
+| `M37` | 2026-12-16 用户「重新扫描订阅 这个按钮功能是不是冲突?或者和别的重复? 是不是直接用收藏换掉? 当前收藏看上去不是很契合布局.」+ 拍板 A | 顶部刷新补订阅频道列表重扫（rev 信号），删节头「重新扫描订阅」按钮，收藏从节头下方上移到节头右侧原按钮位；覆盖 M36 的位置裁定，收藏语义不变；左栏 2 节 / `tgMode` / session 真源不变 | 决策档 `tg-rescan-refresh-consolidation-2026-12-16.md` §7；本文件 §9.14；`TgPanel.tsx` / `MainLayout.tsx` / `useStore.ts`；`verify_bug1364_subscription_groups.cjs`；git-bug BUG-1364 `c5fb8ea` |

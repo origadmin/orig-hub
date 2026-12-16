@@ -5,9 +5,10 @@
  *
  * 判据：
  *  A 静态门：
- *    A1 契约文档存在且含三要素 + 8 颗按钮清单；
- *    A2 8 颗刷新按钮 onClick 全部经 refreshWithFeedback（唯一反馈真源）；
- *    A3 全局刷新 handleRefreshAll 含 invalidateCache + notifyMediaChanged（覆盖媒体库）；
+ *    A1 契约文档存在且含三要素 + 按钮清单；
+ *    A2 7 颗刷新按钮 onClick 全部经 refreshWithFeedback（唯一反馈真源）；
+ *    A3 全局刷新 handleRefreshAll 含 invalidateCache + notifyMediaChanged（覆盖媒体库）
+ *       + bumpTgDialogsRefreshRev（BUG-1364 / M37：订阅列表重扫并入全局刷新）；
  *    A4 禁用态按钮有 title 原因；
  *    T  反向突变：摘掉任一按钮的 refreshWithFeedback → A2 判红。
  *  B 真机门：
@@ -39,7 +40,7 @@ const ok = (name, cond, detail) => {
 
 function staticGate() {
   console.log('\n[A 静态门：契约 + 接入 + 全局失效链]')
-  ok('A1 契约文档存在且含三要素 + 8 按钮清单',
+  ok('A1 契约文档存在且含三要素 + 按钮清单',
     fs.existsSync(CONTRACT) &&
     /三要素不变量/.test(fs.readFileSync(CONTRACT, 'utf8')) &&
     (fs.readFileSync(CONTRACT, 'utf8').match(/refreshWithFeedback|global-refresh|cache-refresh|transcode-refresh/g) || []).length >= 5)
@@ -58,7 +59,6 @@ function staticGate() {
     'src/domains/share/SharePanel.tsx': ['share-refresh-events', 'refreshWithFeedback(t(\'share.refresh\')'],
     'src/shell/StatusBarDebug.tsx': ['statusbar-debug-refresh', 'refreshWithFeedback(t(\'statusbar.debugRefresh\')'],
     'src/components/AccountsPanel.tsx': ['accounts-diag', 'refreshWithFeedback(t(\'accounts.diagRefresh\')'],
-    'src/components/TgPanel.tsx': ['重新扫描', 'refreshWithFeedback(t(\'tg.refresh\')'],
   }
   let wired = 0
   for (const [file, [needle, call]] of Object.entries(targets)) {
@@ -66,15 +66,21 @@ function staticGate() {
     if (src.includes(needle) && src.includes(call) && /refreshWithFeedback/.test(src)) wired++
     else console.log(`    unwired: ${file} (${needle})`)
   }
-  ok('A2c 7 个文件刷新入口全部经 helper', wired === Object.keys(targets).length, `${wired}/${Object.keys(targets).length}`)
+  ok('A2c 6 个文件刷新入口全部经 helper', wired === Object.keys(targets).length, `${wired}/${Object.keys(targets).length}`)
 
   const layout = fs.readFileSync(path.join(ROOT, 'src/shell/MainLayout.tsx'), 'utf8')
   const h = layout.slice(layout.indexOf('const handleRefreshAll'), layout.indexOf('/** 概览 ='))
   ok('A3 全局刷新纳入媒体库失效链（invalidateCache + notifyMediaChanged）',
     /invalidateCache\(\)/.test(h) && /notifyMediaChanged\(\)/.test(h))
-  ok('A4 禁用态有 title 原因（refreshing / offline）',
-    /refreshingAll \? t\('common.refreshing'\)/.test(layout) &&
-    fs.readFileSync(path.join(ROOT, 'src/components/TgPanel.tsx'), 'utf8').includes("alive ? t('tg.refresh') : t('tg.offline')"))
+  ok('A3b 全局刷新纳入订阅列表重扫（bumpTgDialogsRefreshRev）— BUG-1364/M37',
+    /bumpTgDialogsRefreshRev\(\)/.test(h))
+  ok('A4 禁用态有 title 原因（refreshing）',
+    /refreshingAll \? t\('common.refreshing'\)/.test(layout))
+  const tgPanel = fs.readFileSync(path.join(ROOT, 'src/components/TgPanel.tsx'), 'utf8')
+  ok('A5 M37 节头无独立重扫钮 + 有 rev 消费 effect',
+    !/t\('tg\.refresh'\)/.test(tgPanel)
+    && /tgDialogsRefreshRev/.test(tgPanel)
+    && /fetchDialogs\(true\)/.test(tgPanel))
 
   // T：装回旧实现（全局刷新摘掉失效链）→ A3 必须判红。
   const broken = h.replace('invalidateCache()\n      notifyMediaChanged()', '')

@@ -7,6 +7,8 @@
  * 用户 2026-12-14 原话：「4组改为3组+收藏, 全部/未分组逻辑冲突未修复. 这个提过好几次了.」
  * 补裁：删「未分组」行；收藏不是分组、不显示计数，是 TG 收藏的单条快捷入口。
  * M36（2026-12-16）：用户复报「收藏不见了 / 不同于订阅分组」，拍板收藏独立常驻层。
+ * M37（2026-12-16）：用户复报「重新扫描订阅与刷新重复 / 收藏不契合布局」，拍板 A：
+ *   顶部刷新补订阅列表重扫、删节头「重新扫描订阅」按钮、收藏上移节头右侧按钮位。
  *
  * ## 判据
  *   S1 未分组专用通路全删（常量 / group:__ungrouped__ / i18n tg.ungrouped）
@@ -16,6 +18,8 @@
  *   S5 savedChatId 只取 getTgSession().user_id，源码无硬编码 523058983
  *   S6 收藏点击进 channel:<savedChatId>，不进 group 模式
  *   S7 收藏行不带 data-group-key，不由 groupSections.map 渲染
+ *   S8 M37 节头无独立「重新扫描订阅」按钮（无 tg.refresh 按钮 consumer）
+ *   S9 M37 页面级刷新覆盖订阅重扫：MainLayout bump rev + TgPanel 消费 rev → fetchDialogs(true)
  *   D1–D5 真跑纯函数：三组、收藏单独派生、无计数、稳定序、无未分组
  *
  * ## 真栈（--live）
@@ -40,9 +44,13 @@ const skip = (name) => console.log('SKIP ' + name)
 
 const PANEL_REL = 'tauri-shell/src/components/TgPanel.tsx'
 const MODULE_REL = 'tauri-shell/src/domains/tg/subscriptionGroups.ts'
+const LAYOUT_REL = 'tauri-shell/src/shell/MainLayout.tsx'
+const STORE_REL = 'tauri-shell/src/store/useStore.ts'
 const ZH_REL = 'tauri-shell/src/i18n/locales/zh-CN.json'
 const EN_REL = 'tauri-shell/src/i18n/locales/en-US.json'
 const panel = read(PANEL_REL)
+const layout = read(LAYOUT_REL)
+const store = read(STORE_REL)
 const zh = read(ZH_REL)
 const en = read(EN_REL)
 const savedAt = panel.indexOf('data-testid="tg-saved-shortcut"')
@@ -93,6 +101,19 @@ ok('S7 收藏行不带 group 语义且不由 groupSections.map 渲染',
   !!savedBlock && !/data-group-key/.test(savedBlock)
   && savedAt >= 0 && savedAt < panel.indexOf('groupSections.map'),
   savedBlock.slice(0, 200))
+// --- S8/S9：M37 三入口收敛 --------------------------------------------------
+ok('S8 M37 节头无独立「重新扫描订阅」按钮（tg.refresh 无 consumer）',
+  !/t\('tg\.refresh'\)/.test(panel)
+  && !/"tg\.refresh"\s*:/.test(zh) && !/"tg\.refresh"\s*:/.test(en),
+  'panel=' + /t\('tg\.refresh'\)/.test(panel) + ' zh=' + /"tg\.refresh"\s*:/.test(zh))
+const h = layout.slice(layout.indexOf('const handleRefreshAll'), layout.indexOf('/** 概览 ='))
+ok('S9 M37 页面级刷新覆盖订阅重扫（bump rev → TgPanel 消费 → fetchDialogs(true)）',
+  /bumpTgDialogsRefreshRev\(\)/.test(h)
+  && /tgDialogsRefreshRev:\s*number/.test(store)
+  && /bumpTgDialogsRefreshRev/.test(store)
+  && /tgDialogsRefreshRev/.test(panel)
+  && /fetchDialogs\(true\)/.test(panel),
+  'layoutBump=' + /bumpTgDialogsRefreshRev\(\)/.test(h) + ' store=' + /tgDialogsRefreshRev/.test(store))
 
 // --- D：真跑派生 -----------------------------------------------------------
 const channels = [
@@ -157,6 +178,26 @@ if (process.argv.includes('--teeth')) {
   mutant('S3/S7 收藏塞回 groupSections',
     backInList !== panel && !/deriveSavedShortcut\(savedChatId/.test(backInList)
     && /groupSections/.test(backInList))
+
+  // M37 牙齿：装回节头「重新扫描订阅」按钮，S8 必须判无 consumer 失败。
+  const rescanBtn = panel.replace(
+    '            </h3>\n',
+    "            </h3>\n              <Button onClick={() => void refreshWithFeedback(t('tg.refresh'), () => fetchDialogs(true))}>{t('tg.refresh')}</Button>\n",
+  )
+  const s8Red = rescanBtn !== panel && /t\('tg\.refresh'\)/.test(rescanBtn)
+  mutant('S8 节头重扫按钮装回', s8Red)
+
+  // M37 牙齿：删掉全局刷新的 rev bump，S9 必须判缺 bump 失败。
+  const noBump = layout.replace('      bumpTgDialogsRefreshRev()\n', '')
+  const hNoBump = noBump.slice(noBump.indexOf('const handleRefreshAll'), noBump.indexOf('/** 概览 ='))
+  mutant('S9 全局刷新摘掉订阅重扫', noBump !== layout && !/bumpTgDialogsRefreshRev\(\)/.test(hNoBump))
+
+  // M37 牙齿：收藏退回 folder 同级行（塞进 groupSections.map），S7 必红。
+  const savedToFolder = panel.replace(
+    'data-testid="tg-saved-shortcut"',
+    'data-testid="tg-group-row" data-group-key="__saved__"',
+  )
+  mutant('S7 收藏退回 folder 同级行', savedToFolder !== panel && /data-group-key="__saved__"/.test(savedToFolder))
 
   if (mod && typeof mod.deriveSubscriptionSections === 'function') {
     const src = read(MODULE_REL)
@@ -245,6 +286,32 @@ async function live() {
           .filter((e) => (e.className || '').includes('bg-accent')).length)
       ok('L3 真栈点收藏进入频道内容流且不激活分组行', entered && activeGroup === 0,
         'entered=' + entered + ' activeGroup=' + activeGroup)
+    }
+
+    // L4（M37）：页面级「刷新」必须真的触发订阅列表强制重扫（refresh=1），
+    // 这是静态判据 S9 证明不了的行为证据。底层 request() 走全局 fetch，可拦截。
+    await page.evaluate(() => {
+      window.__dialogsRefreshHits = 0
+      const native = window.fetch.bind(window)
+      window.fetch = async (input, init) => {
+        const url = typeof input === 'string' ? input : (input && input.url) || ''
+        if (/api\/tg\/dialogs\?/.test(url) && /[?&]refresh=1(?:&|$)/.test(url)) {
+          window.__dialogsRefreshHits += 1
+        }
+        return native(input, init)
+      }
+    })
+    const refreshBtn = await page.evaluate(() => !!document.querySelector('[data-testid="global-refresh"]'))
+    if (!refreshBtn) {
+      ok('L4 真栈顶部刷新触发订阅重扫（refresh=1）', false, 'global-refresh 按钮不存在')
+    } else {
+      await page.evaluate(() => document.querySelector('[data-testid="global-refresh"]').click())
+      const hit = await page.waitForFunction(
+        () => window.__dialogsRefreshHits > 0,
+        { timeout: 15000, intervalMs: 150 },
+      ).then(() => true).catch(() => false)
+      const hits = await page.evaluate(() => window.__dialogsRefreshHits)
+      ok('L4 真栈顶部刷新触发订阅重扫（refresh=1）', hit, 'refresh=1 hits=' + hits)
     }
   } finally {
     await browser.close()

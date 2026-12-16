@@ -25,14 +25,15 @@
 
 | 按钮 | 文件 | 作用域（刷什么 / 失效什么） | 反馈 |
 |---|---|---|---|
-| 全局刷新 `global-refresh` | `shell/MainLayout.tsx` | downloads + TG 态 + 入库快照 + **媒体库全部缓存**（`invalidateCache()` + `notifyMediaChanged()`） | toast 已刷新 |
+| 全局刷新 `global-refresh` | `shell/MainLayout.tsx` | downloads + TG 态 + 入库快照 + **媒体库全部缓存**（`invalidateCache()` + `notifyMediaChanged()`）+ **订阅频道列表重扫**（`bumpTgDialogsRefreshRev()` → `TgPanel` 的 `fetchDialogs(true)`，BUG-1364 / M37） | toast 已刷新 |
 | 缓存刷新 `cache-refresh` | `components/CacheManagerDialog.tsx` | `listAllCacheTasks()` 重取 | toast 已刷新 |
 | ffmpeg 检查刷新 | `domains/plugins/TranscodePanel.tsx` | `fetchTgTools()` 重取 | toast 已刷新 |
 | 转码刷新 `transcode-refresh` | `domains/plugins/TranscodePanel.tsx` | `runPollLaneNow('transcode-jobs')` + queue cfg | toast 已刷新 |
 | 分享事件刷新 `share-refresh-events` | `domains/share/SharePanel.tsx` | `getShareAccessEvents()` 重取（仅启用态） | toast 已刷新 |
 | 诊断刷新 | `shell/StatusBarDebug.tsx` | `fetchDownloads('all')` + `health()` | toast 已刷新 |
 | 账号诊断刷新 | `components/AccountsPanel.tsx` | `tgDiag()` + `tgLogs()` | toast 已刷新 |
-| 重新扫描订阅 | `components/TgPanel.tsx` | `fetchDialogs(true)` 重取（仅 TG 存活态） | toast 已刷新 |
+
+> BUG-1364 / M37：原「重新扫描订阅」独立按钮（`components/TgPanel.tsx`）已删，其 `fetchDialogs(true)` 能力并入全局刷新（见上表第一行）。订阅列表重扫不再是独立手动入口，避免与全局刷新重复；「收藏」入口占据该按钮位，属导航不属刷新。
 
 ## 四、判据（验收）
 
