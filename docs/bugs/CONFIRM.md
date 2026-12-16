@@ -1105,3 +1105,25 @@ BUG-1380 V1=OK V2=OK V3=OK
 ```text
 BUG-1379 U1=OK U2=OK U3=OK
 ```
+
+## 五十七、2026-12-16 相册封面 EP 提示继承到全部入库入口（BUG-1382，实现待验收）
+
+用户原话：「入库标题识别问题. 命名有 EP 了,为什么没有识别,多集入库从 1 开始了？」并追问「应该还有遗漏的吧? 我记得之前单个入库也有好几次有问题.多个应该更多.」
+
+**已核实事实**：同一 TG 单元中 photo caption 带 `#《韵母攻略》 EP9`～`EP13`，配对 video 的 caption 为空、文件名只是 `12月12日(35).mp4` 一类通用串。组徽标遍历全单元成员，能看到 EP；原入库种子只解析 video 自身，提示在进入 `buildLandingRows()` 前丢失。扩展审计确认不只筛选批量：频道单条、频道整组、深链单条/整组、链接卡重归也只读视频自身。
+
+**处置**：新增 `domains/tg/ingestEpisodeHint.ts::episodeHintSourceOfUnit()` 与 `withUnitEpisodeHints()`，统一「自身 caption/fileName > 同单元 caption 供体 > 自身原文」；多供体同号合并、异号回落自身原文交 `resolveAutoRule()` 判歧义，photo 只作供体不占 `LandingSeed` 行。五个 TgPanel 入口与批量/重归共用同一 `episodeHintSource`，不改 `parseEpisodeRange()` 和 `buildLandingRows()` 算法，不改展示标题语义。
+
+**验收证据**：`verify_bug1382_album_ep_hint.cjs` 常态 18/18、`--teeth` 13/13、`--self-test` 6/6；入口扩展前先跑出 13/18、失败项 U1–U5 的红灯。回归：BUG-1219 8/8、BUG-1288 21/21、BUG-1332 17/17 + 13/13；`tsc --noEmit` PASS；`check-docs.py` fail=0（4 存量 warn）、`check-pollution.sh` OK、`check-fcs.py` 21/0、`check-eol.py --all` OK、`verify_jsx_text.cjs` OK。提交 `cc5884dc`。git-bug `/_/issues/025526e` 保持 OPEN / `stage:完成`，首评已回填 C13–C17 与 TDD 证据。`bin` 未交付，需用户另行授权。
+
+| 填写位 | 你核对的用户可见结果 | AI 侧判据（不用你填） | 请填 |
+|---|---|---|---|
+| E1 | 从筛选命中点相册「缓存入库」，弹窗落位按封面 EP9/10/11，不再是 EP1/2/3；已有季撞号时按确认的规则追加 | `verify_bug1382` B1/B7/B8 + P1 | `OK` 或 `NG: ...` |
+| E2 | 从普通频道单条视频气泡点入库，弹窗也能带出同单元封面的 EP 提示 | `verify_bug1382` U2 + B9 | `OK` 或 `NG: ...` |
+| E3 | 从频道整组相册入库，每条视频逐行带自己的 EP，不出现整组都从 1 起 | `verify_bug1382` U3 | `OK` 或 `NG: ...` |
+| E4 | 深链入库与链接卡「修正归属」都读到同一 EP 提示，重归后落到原集号 | `verify_bug1382` U4/U5 + P3 | `OK` 或 `NG: ...` |
+| E5 | 视频自身文件名有 EP 时优先；两张封面写了不同 EP 时不静默挑第一张，弹窗转为歧义确认 | `verify_bug1382` B2/B3/B5 | `OK` 或 `NG: ...` |
+
+```text
+BUG-1382 E1=OK E2=OK E3=OK E4=OK E5=OK
+```
