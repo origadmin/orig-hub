@@ -26,6 +26,13 @@
       "file": "tauri-shell/src/components/TgPanel.tsx",
       "primary": false,
       "reason_if_secondary": "频道流气泡与相册入库入口，与筛选命中共用同一入库弹窗"
+    },
+    {
+      "kind": "section",
+      "path": "tg.channel.saved-content.detail",
+      "file": "tauri-shell/src/components/tg/TgMediaCard.tsx",
+      "primary": false,
+      "reason_if_secondary": "收藏（Saved Messages）深链内容与普通/命中详情共用 TgCardDetail；水印探测不在频道流单分支单独挂"
     }
   ],
   "display": [
@@ -108,6 +115,17 @@
       "result": "创建剧集并返回 id，后续成员落位到该剧集",
       "error": "创建失败中止本次修正归属并提示",
       "status": "wired"
+    },
+    {
+      "id": "A5",
+      "label": "检测水印候选（频道/收藏深链/命中详情/相册视频）",
+      "position": "tg-card-detail.video-section",
+      "precondition": "内容单元为 video 且有 channelId/messageId；相册逐成员提供",
+      "endpoint": "/api/tg/monitor/probe",
+      "impl": "tauri-shell/src/components/tg/TgWatermarkProbe.tsx",
+      "result": "按 0=未确认 / 1=官方水印 / 2=污染水印显示；OCR 文字逐条显示名单态，无文字显示 tg.probeNoText",
+      "error": "OCR 不可用/探测失败如实提示，不改变入库动作且不写成无水印",
+      "status": "wired"
     }
   ],
   "data_sources": [
@@ -170,6 +188,21 @@
         "id"
       ],
       "truth_source": "media_series 表"
+    },
+    {
+      "id": "S6",
+      "endpoint": "/api/tg/monitor/probe",
+      "method": "POST",
+      "provider": "tauri-shell/src/api/tg.ts:1266",
+      "impl": "download-engine/crates/orig-daemon/src/routes.rs:4589",
+      "provides": [
+        "watermark",
+        "verdict",
+        "ocrOk",
+        "texts",
+        "listStates"
+      ],
+      "truth_source": "orig-tg 探测结果 + 水印名单实时派生；机器只给证据，裁定权在人"
     }
   ],
   "flow": {
@@ -196,7 +229,8 @@
       "筛选/频道/查询三条入口全部落到同一个入库弹窗与同一个 cacheAndIngest 提交",
       "组=入库单位，整组缺字节成员一次入队，成员按 message_id 升序",
       "已登记单元只显示修正归属，未登记单元只显示入库动作（BUG-1280）",
-      "修正归属走同一目标剧集窗口，按 kind 分流 moveItemToSlot / attachEpisodeImages"
+      "修正归属走同一目标剧集窗口，按 kind 分流 moveItemToSlot / attachEpisodeImages",
+      "普通/收藏深链/命中详情与相册视频共用 TgCardDetail 的水印探测入口，旧分支形态必红（BUG-1376 复报）"
     ],
     "evidence_dir": "tauri-shell/verify/evidence"
   },

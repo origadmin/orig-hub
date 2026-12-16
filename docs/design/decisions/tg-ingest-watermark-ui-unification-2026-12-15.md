@@ -79,6 +79,14 @@ ref: git-bug BUG-1376；docs/rules/tg-card-standard.md；docs/design/specs/featu
 | `tauri-shell/verify/verify_bug1376_tg_ingest_watermark_ui.cjs` | 新增静态 + 真 DOM + teeth 判据。 |
 | `tauri-shell/verify/verify_bug1313_1314_single_card.cjs` | R3/R7 从「两颗入库按钮各一次」改为「合计一次、相册只留整组」。 |
 
+## 5.1 2026-12-17 复报扩围（BUG-1376）
+
+用户复报「频道->收藏->内容,看了下没有水印检测」推翻首轮 W1 的窄口径（仅普通频道单条视频详情）。根因不是漏挂一颗按钮，而是探测入口被放在 `MessageBubble` 的 `sourceUrl === false` 分支：收藏深链、筛选/查询命中与相册成员走另外三条详情路径，全部没有承载面。
+
+修正后的判据 W1′：**水印探测是内容详情模板 `TgCardDetail` 的固有能力**，凡 `view.type === 'video'` 均自动渲染 `TgWatermarkProbe`；集合入口不再传 `watermarkProbe` ReactNode，相册视频成员在展开详情内逐个挂载并以 `#messageId` 区分。W2–W5 的判定语义、文案与失败处理不变。
+
+验收扩展：`verify_bug1376_tg_ingest_watermark_ui.cjs` 增加 S7–S9 静态与 R4–R5 真栈；装回「深链无探测 / 模板不自带探测」旧形态必须 FAIL + exit 1。
+
 ## 6. 验收判据
 
 - S1 源码中不存在 `fixedIngest` 同时渲染两颗入库按钮的分支，`LinkEmbeds` 同口径。

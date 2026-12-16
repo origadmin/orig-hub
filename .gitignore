@@ -137,3 +137,6 @@ tauri-shell/verify-e2e.mjs
 
 # WorkBuddy workspace marker (not orig-hub source)
 /package.json
+
+# WorkBuddy local session/voice artifact (not orig-hub source)
+/*.miora

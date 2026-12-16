@@ -33,7 +33,7 @@ function loadSelection() {
   return require(out).selectIngestActions
 }
 
-function predicates(panel, media, probe) {
+function predicates(panel, media, probe, hitUnit) {
   const calls = (panel.match(/selectIngestActions\(/g) || []).length
   return {
     sharedSelector: calls === 2 &&
@@ -45,11 +45,20 @@ function predicates(panel, media, probe) {
       /fixedActions\?\.group && onLinkIngestGroup && replacement\.group/.test(panel),
     detailProbeSlot: /watermarkProbe\?: ReactNode/.test(media) &&
       /\{watermarkProbe\}/.test(media),
-    channelProbe: /<TgWatermarkProbe channelId=\{m\.chatId\} messageId=\{m\.messageId\} \/>/.test(panel),
+    channelProbe: /view\.type === 'video'/.test(media) &&
+      /<TgWatermarkProbe channelId=\{view\.channelId\} messageId=\{view\.messageId\} \/>/.test(media),
     probeContract: /probeTgHit\(props\.channelId, props\.messageId\)/.test(probe) &&
       /deriveWatermarkVerdictFromStates\(/.test(probe) &&
       /tg\.watermarkColor\.unconfirmed/.test(probe) &&
       /tg\.probeNoText/.test(probe),
+    /* BUG-1376 复报：探测承载面必须下沉到唯一详情模板，不能按入口分支各自挂。 */
+    detailSelfProbe: /import \{ TgWatermarkProbe \}/.test(media) &&
+      /view\.type === 'video'/.test(media) &&
+      /<TgWatermarkProbe channelId=\{view\.channelId\} messageId=\{view\.messageId\} \/>/.test(media),
+    noBranchProbeProp: !/watermarkProbe=/.test(panel) && !/watermarkProbe/.test(hitUnit),
+    albumProbe: /data-testid="tg-album-watermark-probes"/.test(panel) &&
+      /it\.type === 'video'/.test(panel) &&
+      /channelId=\{it\.chatId\}\s+messageId=\{it\.messageId\}/.test(panel),
   }
 }
 
@@ -57,13 +66,17 @@ function staticChecks() {
   const panel = read('src/components/TgPanel.tsx')
   const media = read('src/components/tg/TgMediaCard.tsx')
   const probe = read('src/components/tg/TgWatermarkProbe.tsx')
-  const p = predicates(panel, media, probe)
+  const hitUnit = read('src/components/tg/TgHitUnit.tsx')
+  const p = predicates(panel, media, probe, hitUnit)
   check('S1 两处动作都走共享选择器', p.sharedSelector, JSON.stringify(p))
   check('S2 链接卡详情单条与整组互斥', p.singleExclusive)
   check('S3 频道流固定槽单条与整组互斥', p.fixedExclusive)
   check('S4 内容详情有水印探测承载槽', p.detailProbeSlot)
   check('S5 普通频道视频详情挂探测入口', p.channelProbe)
   check('S6 探测组件复用既有端点与 BL15 判定', p.probeContract)
+  check('S7 详情模板自带视频水印探测（收藏深链/命中详情同源）', p.detailSelfProbe, JSON.stringify(p))
+  check('S8 各入口不再各自传探测节点', p.noBranchProbeProp)
+  check('S9 相册视频成员有探测承载面', p.albumProbe)
 
   const select = loadSelection()
   check('P1 单条单元只出缓存入库', JSON.stringify(select({ hasSingle: true, groupSize: 0 })) ===
@@ -86,12 +99,23 @@ function staticChecks() {
       .replace(/fixedActions\?\.single/g, 'true')
       .replace(/fixedActions\?\.group/g, 'true')
       .replace('<TgWatermarkProbe channelId={m.chatId} messageId={m.messageId} />', '')
-    const q = predicates(oldPanel, media.replace(/\{watermarkProbe\}/, ''), probe.replace('probeTgHit(props.channelId, props.messageId)', ''))
+      .replace(/data-testid="tg-album-watermark-probes"[\s\S]*?<\/div>/, '')
+    const oldMedia = media
+      .replace(/import \{ TgWatermarkProbe \} from '\.\/TgWatermarkProbe'\n/, '')
+      .replace(/\{watermarkProbe \|\| !canProbe \? null : \(\s*<TgWatermarkProbe[\s\S]*?\)\}/, '')
+    const q = predicates(
+      oldPanel,
+      oldMedia,
+      probe.replace('probeTgHit(props.channelId, props.messageId)', ''),
+      hitUnit,
+    )
     check('T2 装回旧实现后动作与入口判据必红',
-      !q.sharedSelector && !q.singleExclusive && !q.fixedExclusive && !q.channelProbe && !q.probeContract,
+      !q.sharedSelector && !q.singleExclusive && !q.fixedExclusive && !q.channelProbe &&
+      !q.probeContract && !q.detailSelfProbe && !q.albumProbe,
       JSON.stringify(q))
-    check('T3 未突变源码六项静态判据复绿',
-      p.sharedSelector && p.singleExclusive && p.fixedExclusive && p.detailProbeSlot && p.channelProbe && p.probeContract)
+    check('T3 未突变源码静态判据复绿',
+      p.sharedSelector && p.singleExclusive && p.fixedExclusive && p.detailProbeSlot &&
+      p.channelProbe && p.probeContract && p.detailSelfProbe && p.noBranchProbeProp && p.albumProbe)
   }
   return p
 }
@@ -109,6 +133,12 @@ function installStub(page) {
       hasMedia: true, date: 1765000000, createdAt: 1765000000, downloaded: false,
       mimeType: 'video/mp4', size: 4096,
     }
+    const saved = {
+      channelId: 424242, messageId: 9201,
+      caption: 'BUG1376 收藏标题 https://t.me/bug1376/77', type: 'video',
+      hasMedia: true, date: 1765000001, createdAt: 1765000001, downloaded: false,
+      mimeType: 'video/mp4', size: 8192,
+    }
     window.fetch = async (input, init) => {
       const url = typeof input === 'string' ? input : input.url
       const method = ((init && init.method) || 'GET').toUpperCase()
@@ -116,8 +146,18 @@ function installStub(page) {
       if (method === 'GET' && /\/api\/tg\/monitor\/channels(?:\?|$)/.test(url)) return json([channel])
       if (method === 'GET' && /\/api\/tg\/monitor\/filters(?:\?|$)/.test(url)) return json([])
       if (method === 'GET' && /\/api\/tg\/monitor\/messages(?:\?|$)/.test(url))
-        return json({ items: [video], hasMore: false })
-      if (method === 'GET' && /\/api\/tg\/downloaded\/424242(?:\?|$)/.test(url)) return json({ downloaded: {} })
+        return json({ items: [video, saved], hasMore: false })
+      if (method === 'GET' && /\/api\/tg\/link\?/.test(url) && url.includes('bug1376')) return json({
+        preview: {
+          chatId: 777001, messageId: 77, title: 'BUG1376 深链频道', username: 'bug1376',
+          hasThumb: false, url: 'https://t.me/bug1376/77',
+          item: {
+            id: 77, caption: 'BUG1376 深链视频', type: 'video', hasMedia: true,
+            date: 1765000002, mimeType: 'video/mp4', size: 16384,
+          },
+        },
+      })
+      if (method === 'GET' && /\/api\/tg\/downloaded\/(424242|777001)(?:\?|$)/.test(url)) return json({ downloaded: {} })
       if (method === 'POST' && /\/api\/tg\/monitor\/probe(?:\?|$)/.test(url)) return json({
         status: 'ok', cached: false, cancelled: false, frames: [], format: null,
         watermark: {
@@ -172,6 +212,35 @@ async function liveChecks() {
       dom.verdict.includes('污染水印') && dom.texts.some((t) => t.includes('black')) && dom.probes === 1,
       JSON.stringify(dom))
     await page.screenshot(path.join(OUT, 'channel-detail-watermark.png'))
+
+    /* 复报路径：频道 → 收藏（同一 monitor 会话内的深链内容）→ 内容详情。 */
+    await page.evaluate(() => {
+      const shells = document.querySelectorAll('[data-testid="tg-bubble-shell"]')
+      const target = shells[1]
+      const toggle = Array.from(target?.querySelectorAll('button') ?? [])
+        .find((b) => b.hasAttribute('aria-expanded'))
+      toggle?.click()
+    })
+    await page.waitForFunction(() =>
+      !!document.querySelector('[data-testid="tg-link-embed"][data-variant="replacement"]'),
+      { timeout: 15000 })
+    await page.waitForFunction(() =>
+      !!document.querySelector('[data-testid="tg-link-embed"][data-variant="replacement"] [data-testid="tg-channel-watermark-probe"]'),
+      { timeout: 15000 })
+    check('R4 收藏深链内容详情出现水印检测入口', true)
+    await page.evaluate(() => {
+      document.querySelector('[data-testid="tg-link-embed"][data-variant="replacement"] [data-testid="tg-channel-watermark-probe"]')?.click()
+    })
+    await page.waitForFunction(() =>
+      !!document.querySelector('[data-testid="tg-link-embed"][data-variant="replacement"] [data-testid="tg-channel-watermark-verdict"][data-verdict="2"]'),
+      { timeout: 15000 })
+    const deepDom = await page.evaluate(() => ({
+      probes: window.__bug1376.calls.filter((c) => c.method === 'POST' && c.url.includes('/api/tg/monitor/probe')).length,
+      verdict: document.querySelector('[data-testid="tg-link-embed"][data-variant="replacement"] [data-testid="tg-channel-watermark-verdict"]')?.textContent || '',
+    }))
+    check('R5 深链内容探测走同一端点并显示污染判定',
+      deepDom.probes >= 2 && deepDom.verdict.includes('污染水印'), JSON.stringify(deepDom))
+    await page.screenshot(path.join(OUT, 'saved-deep-link-watermark.png'))
   } finally {
     await browser.close()
   }

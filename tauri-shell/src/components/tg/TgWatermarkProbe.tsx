@@ -28,6 +28,8 @@ const STATE_KEY: Record<TgProbeRecognizedText['state'], string> = {
 export function TgWatermarkProbe(props: {
   channelId: number
   messageId: number
+  /** 相册内多视频时用于区分成员；单条详情不传。 */
+  label?: string
 }) {
   const { t } = useTranslation()
   const [pending, setPending] = useState(false)
@@ -61,6 +63,11 @@ export function TgWatermarkProbe(props: {
   return (
     <div className="mt-2 border-t border-border-subtle/40 pt-2" data-testid="tg-channel-watermark-probe-panel">
       <div className="flex items-center gap-2">
+        {props.label ? (
+          <span className="shrink-0 text-[12px] text-muted" data-testid="tg-channel-watermark-probe-label">
+            {props.label}
+          </span>
+        ) : null}
         <Button
           type="button"
           variant={TONE_VARIANT.subtle}

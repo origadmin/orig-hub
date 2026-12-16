@@ -4,6 +4,7 @@ import { useTranslation } from '../../i18n'
 import { cn } from '../../lib/utils'
 import { fmtDuration, fmtSize, fmtTime } from '../../lib/tgmedia'
 import { TgThumb } from './TgThumb'
+import { TgWatermarkProbe } from './TgWatermarkProbe'
 import { TG_CARD_SPEC, TgCardOpenInAppButton, TgCardReingestButton } from './TgCardSpec'
 import {
   tgCardShell,
@@ -289,7 +290,10 @@ export function TgCardDetail(props: {
   progress?: ReactNode
   /** 面专属动作（入库面 = 缓存入库；链接卡 = 主入库动作） */
   actions?: ReactNode
-  /** BUG-1376：普通频道内容详情的水印探测承载面，不进入动作白名单。 */
+  /**
+   * BUG-1376 复报：水印探测是「内容详情」模板固有能力，不再由各入口分支决定是否挂载。
+   * 保留显式节点仅兼容历史调用；未提供且 view.type=video 时由模板自动渲染同一探测组件。
+   */
   watermarkProbe?: ReactNode
   /**
    * BUG-1314：动作行固定在本卡折叠行，不在展开详情里再画一遍。
@@ -321,6 +325,8 @@ export function TgCardDetail(props: {
     belowCaption, onMediaActivate, onOpenContent, openLabel, openTestId = 'tg-hit-view-in-tg',
     testId, dataAttrs, children,
   } = props
+  /* BUG-1376 复报：收藏深链 / 筛选命中 / 普通频道共用本模板，探测入口只在这里派生一次。 */
+  const canProbe = view.type === 'video' && view.channelId > 0 && view.messageId > 0
   return (
     <div
       className={cn(
@@ -382,6 +388,9 @@ export function TgCardDetail(props: {
       </div>
       {/* BUG-1376：水印探测是内容详情的一段，不占用卡片动作白名单槽位。 */}
       {watermarkProbe}
+      {watermarkProbe || !canProbe ? null : (
+        <TgWatermarkProbe channelId={view.channelId} messageId={view.messageId} />
+      )}
       {/* BUG-1211 M1 / §4 动作行：openInApp 恒在且真实可调；其余动作按白名单顺序追加。
           移出缩略图右侧列，作为外壳内独立的底部行（分隔线 + 内距 + 右对齐）——
           窄列下不再随文字换行到卡片边界之外。 */}

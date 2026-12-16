@@ -5827,10 +5827,7 @@ const MessageBubble = memo(function MessageBubble(props: {
               onMediaActivate={mediaActivate}
               onOpenContent={onOpenLink}
               openTestId="tg-link-open-app"
-              /* BUG-1376：普通频道视频详情常驻探测入口；不挂进动作白名单。 */
-              watermarkProbe={m.type === 'video' ? (
-                <TgWatermarkProbe channelId={m.chatId} messageId={m.messageId} />
-              ) : undefined}
+              /* BUG-1376 复报：探测入口由 TgCardDetail 按 view 自动派生，深链/普通视频同源。 */
               belowCaption={
                 <LinkEmbeds
                   text={m.caption}
@@ -8007,6 +8004,19 @@ const AlbumBubble = memo(function AlbumBubble(props: {
                 </div>
               ))}
             </div>
+            {/* BUG-1376 复报：相册内每个视频成员都要能在详情里自检水印，不因「不是单条」而消失。 */}
+            {items.some((it) => it.type === 'video') ? (
+              <div className="mt-2 border-t border-border-subtle/40 pt-2" data-testid="tg-album-watermark-probes">
+                {items.filter((it) => it.type === 'video').map((it) => (
+                  <TgWatermarkProbe
+                    key={`${it.chatId}:${it.messageId}`}
+                    channelId={it.chatId}
+                    messageId={it.messageId}
+                    label={`#${it.messageId}`}
+                  />
+                ))}
+              </div>
+            ) : null}
           </div>
         ) : null}
       />

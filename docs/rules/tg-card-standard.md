@@ -75,6 +75,7 @@ className、动作按钮的 `data-card-action` 序列与 className 必须**完�
 | 5 | `reingest` | 文字按钮「修正归属」 | BUG-1267 固定尾槽 + `TgCardReingestButton` 唯一出口、同一张卡只有一颗、展开详情不重复；**BUG-1280 NG（2026-12-05 用户裁定）推翻「恒定显示」**：与入库动作按登记态二选一——未入库只有入库动作（无修正归属），已入库只有修正归属（无入库按钮）。判据 = `media_item` 登记态（feed 同源带出 `registered`），禁用 `downloaded` 冒充；不得异步 by-refs 推断（闪烁）。preview 无登记态证据时按未入库处理。 |
 | — | **BUG-1313/1314（2026-12-09 用户裁定；BUG-1376 修订 2026-12-15）** | 深链 `replacement` 面 | 深内容在宿主卡内**内联**呈现，不再画第二张带边框卡；`openInApp` 只在宿主折叠行固定槽出现一次，主入库动作（`ingest` 或 `ingestGroup`）**合计一次**，相册只留 `ingestGroup`、单条只留 `ingest`；展开详情通过 `hideActionRow` 关掉整条动作行，按钮坐标不随展开/收缩变化。其余三面的行槽/详情动作口径不变。判据：`verify_bug1313_1314_single_card.cjs`、`verify_bug1376_tg_ingest_watermark_ui.cjs`。 |
 
+- **水印探测不是动作白名单项**：它是 `TgCardDetail` 对 `type=video` 的固有详情段，普通频道单条、收藏深链替换卡、筛选/查询命中详情与相册视频成员同源可见（BUG-1376 复报，2026-12-17）。入口不得按「从哪进来」分叉，也不得在卡片动作行再画一颗按钮；相册多视频以 `#messageId` 标签区分成员。
 - 所有文字按钮**只能**由 `TgCardActionButton` 渲染，外观从 `TG_CARD_SPEC.actionClass` 取。
 - **禁止动作**：`external` / `openInBrowser` / `<a target="_blank">` / `ExternalLink` 图标 /
   `sourceMessageUrl()` / `tg.linkOpenOriginal` / 卡片内 `play` / 卡片内 `openWithSystem` /

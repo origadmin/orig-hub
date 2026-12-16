@@ -450,6 +450,17 @@ flowchart LR
 - **不改**：默认落点仍是「全部订阅」（BUG-1190）；真实 folder 的 pin 顺序与计数口径不变（BUG-196）；`tgMode` 五值与 session.user_id 真源不变；侧栏媒体库「收藏 17」（BUG-905/999）是另一功能。
 - 判据 `verify_bug1364_subscription_groups.cjs`：S1–S9 结构（含 M37 顶部刷新覆盖 / 节头无重扫钮 / 收藏在节头右侧）+ D1–D5 真跑纯函数 + 牙齿；`--live` 验证三条分组行、收藏在节头右侧且在 `#tg-channel-list` 外、无计数、无 `data-group-key`、点击进 `tg-channel-header` 且不激活分组行。
 
+## 9.15 水印探测入口覆盖全部内容详情（BUG-1376 复报，2026-12-17）
+
+用户复报：「频道->收藏->内容,看了下没有水印检测。」首轮 BUG-1376 只把探测入口挂在普通频道单条视频分支，收藏深链走 `LinkEmbeds` 替换分支、筛选/查询命中走 `HitDetailPane`、相册走 `AlbumBubble`，三处都没有承载面；这不是新算法需求，而是同一能力被按入口分支切断。
+
+| 契约 | 规定 |
+|---|---|
+| 唯一承载 | `TgCardDetail` 对 `view.type === 'video'` 自动渲染 `TgWatermarkProbe`；`TgWatermarkProbe` 仍复用 `probeTgHit`（`/api/tg/monitor/probe`）与 `deriveWatermarkVerdictFromStates()`，不改后端名单与 `media_item.watermark_verdict` 写路径 |
+| 覆盖面 | 普通频道单条、收藏/深链替换卡、筛选/查询命中详情全部由同一模板继承；相册视频成员在展开详情内逐个给出探测入口，用 `#messageId` 标签区分 |
+| 不变量 | 探测入口不进 `TgCardRow` 动作白名单，不增加第二颗入库按钮；判定固定 0=未确认 / 1=官方水印 / 2=污染水印；OCR 无文字只写 `tg.probeNoText`，不得写成「无水印」 |
+| 判据 | `verify_bug1376_tg_ingest_watermark_ui.cjs` 扩至 S7–S9（模板自带探测 / 分支零节点 / 相册承载）+ R4–R5（真栈收藏深链出现入口、点击后 POST `/api/tg/monitor/probe` 且 verdict=2）；旧形态 teeth 必 FAIL + exit 1 |
+
 ## 讨论节点台账
 
 | 代号 | 原话 / 时机 | 结论 | 落点 |
