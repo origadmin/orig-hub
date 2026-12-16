@@ -1114,7 +1114,9 @@ BUG-1379 U1=OK U2=OK U3=OK
 
 **处置**：新增 `domains/tg/ingestEpisodeHint.ts::episodeHintSourceOfUnit()` 与 `withUnitEpisodeHints()`，统一「自身 caption/fileName > 同单元 caption 供体 > 自身原文」；多供体同号合并、异号回落自身原文交 `resolveAutoRule()` 判歧义，photo 只作供体不占 `LandingSeed` 行。五个 TgPanel 入口与批量/重归共用同一 `episodeHintSource`，不改 `parseEpisodeRange()` 和 `buildLandingRows()` 算法，不改展示标题语义。
 
-**验收证据**：`verify_bug1382_album_ep_hint.cjs` 常态 18/18、`--teeth` 13/13、`--self-test` 6/6；入口扩展前先跑出 13/18、失败项 U1–U5 的红灯。回归：BUG-1219 8/8、BUG-1288 21/21、BUG-1332 17/17 + 13/13；`tsc --noEmit` PASS；`check-docs.py` fail=0（4 存量 warn）、`check-pollution.sh` OK、`check-fcs.py` 21/0、`check-eol.py --all` OK、`verify_jsx_text.cjs` OK。提交 `cc5884dc`。git-bug `/_/issues/025526e` 保持 OPEN / `stage:完成`，首评已回填 C13–C17 与 TDD 证据。`bin` 未交付，需用户另行授权。
+**验收证据**：`verify_bug1382_album_ep_hint.cjs` 常态 18/18、`--teeth` 13/13、`--self-test` 6/6；入口扩展前先跑出 13/18、失败项 U1–U5 的红灯。回归：BUG-1219 8/8、BUG-1288 21/21、BUG-1332 17/17 + 13/13；`tsc --noEmit` PASS；`check-docs.py` fail=0（4 存量 warn）、`check-pollution.sh` OK、`check-fcs.py` 21/0、`check-eol.py --all` OK、`verify_jsx_text.cjs` OK。提交 `cc5884dc`、`222201eb`。git-bug `/_/issues/025526e` 保持 OPEN / `stage:完成`，首评已回填 C13–C17 与 TDD 证据。
+
+**bin 交付**（2026-12-16，用户确认「同意出 bin」）：`hub.py release stop` 停掉占用壳后，`bin-update.py probe` 显示 sidecar occupied=false / pending=null；`deliver.sh` 仅重建前端壳（引擎跳过，`sync-sidecars` OK），`check-delivery.py PASS`。`bin/orig-hub.exe` sha256 `abca974b1f21257082beab11e4d17e02eb1bd22c5f1b5dce3994ccb3365d5084`；`bin/orig-daemon.exe` sha256 `cea53ef5d3b3665e8993a1d330c6d9d8929f9fc655666e4fba259e73629e734f`（未变）；`bin/orig-tg.exe` sha256 `cfd24211ed9fa8215bbeb532506898a0150b1cf0f94b657e60bebff0de9d5e2a`（未变）；NSIS 安装包 `6aba47cd85fbe2feab1d1ca51e4fbd87c696fc21e1f4d61ea7cee788c7917915`、MSI `8a30a41489a5cb73d51516aac060969596be30c944124f48718bb918c562453e`。交付后 probe 仍 occupied=false、无 pending；release 保持 DOWN，双击 `bin/orig-hub.exe` 按 E1–E5 验收。
 
 | 填写位 | 你核对的用户可见结果 | AI 侧判据（不用你填） | 请填 |
 |---|---|---|---|
