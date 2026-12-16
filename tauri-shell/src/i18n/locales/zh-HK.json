@@ -217,6 +217,7 @@
   "download.ingest.entry.registeredUnslotted": "Registered, not slotted",
   "download.ingest.entry.slotted": "Slotted",
   "download.ingest.entryDetail": "Item detail",
+  "download.ingest.entryNoName": "No file name available",
   "download.ingest.errActionUnsupported": "This ingest task does not support the action: {action}",
   "download.ingest.errDlUnavailable": "Downloads unavailable",
   "download.ingest.errTgUnavailable": "Ingest tasks are temporarily unavailable",

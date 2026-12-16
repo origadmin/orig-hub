@@ -334,7 +334,7 @@ export function IngestGroupRow({
       onOpenDetail={() => setSheetOpen(true)}
       detailTitle={t('download.ingest.headerTitle')}
       name={ingestDisplayName(latest)}
-      nameTitle={latest.title || latest.itemKey}
+      nameTitle={ingestDisplayName(latest)}
       nameTestId="ingest-group-name"
       badge={{ text: t(meta.key), variant: meta.variant }}
       badgesExtra={badgesExtra}

@@ -1047,3 +1047,28 @@ BUG-1377 Z1=OK Z2=OK Z3=OK
 ```text
 BUG-1378 W1=OK W2=OK W3=OK
 ```
+
+## 五十五、2026-12-16 失败入库任务把内部键当标题、消息号当文件名（BUG-1380，实现待验收）
+
+用户原话：「下载为什么只认出一个莫名奇妙的标题,连基础的文件名都识别不了吗? 那下载了个什么?」截图任务 `m:86420000:8642000041` 为失败任务：`done=0`、大小未知、频道不可访问，**没有拿到字节，也就没有真实文件名**。
+
+**已核实事实**：① daemon `cache_view()` 无标题时把 `item_key` 填进 `TaskView.name`，前端 `toCacheTask()` 抄成 `TgCacheTask.title`；② `ingestDisplayName()` 只判「标题非空」，于是把裸键当人类标题，绕过既有 `describeItemKey()`；③ `IngestDetailSheet` 无 caption/fileName 时用 `#<messageId>` 兜底，把消息锚点放进文件名列。
+
+**处置**（决策档 `docs/design/decisions/failed-ingest-task-display-2026-12-16.md`）：
+- 新增 `isStorageLocatorKey()`，识别 `m:` / `g:` / `b:` 三类存储键；`ingestDisplayName()` 遇到这类「标题」回落人话定位行，真实标题行为不变。
+- 行 hover 与可见标题同源，不再单独暴露裸 `itemKey`；来源坐标仍由「查看来源」按钮承载。
+- 新增 `ingestEntryTitle()`：有 caption/fileName 时展示它们（空白 caption 回落 fileName），两者全缺时显示 i18n「未获取到文件名」，不再拿 `#<id>` 冒充文件名。
+
+**明确不改**：不改 `cache_task` schema、`itemKey` 聚合语义、`groupKey == itemKey` 契约；不改 daemon 字段形状；不改失败任务重试/取消动作集；这批 bin 未出，需用户授权后才替换 `bin/`。
+
+**验收证据**：`verify_bug1380_failed_task_display.cjs --teeth` 14/14（S1–S5 + D1–D5 + 4 组牙齿）；`verify_bug1378_filter_ingest_target.cjs --teeth` 12/12；前端 `tsc --noEmit` PASS；`check-docs.py` fail=0 warn=4 skip=2；`check-decisions.py` OK；`check-i18n-keys.py` 922（与本轮前基线一致，未新增违规）；`git diff --check` clean。git-bug `BUG-1380`（`/_/issues/b4ce911`，OPEN）。
+
+| 填写位 | 你核对的用户可见结果 | AI 侧判据（不用你填） | 请填 |
+|---|---|---|---|
+| V1 | 失败任务行不再显示 `m:86420000:8642000041`，改为「消息 8642000041 · 频道 86420000」一类人话定位 | `verify_bug1380` D1/D2 + S2 | `OK` 或 `NG: ...` |
+| V2 | 点开明细，缺 caption/fileName 的条目显示「未获取到文件名」，不再显示 `#8642000041`；「查看来源」仍能定位到原消息 | `verify_bug1380` D4/D5 + S3 | `OK` 或 `NG: ...` |
+| V3 | 有真实标题的入库行与有文件名的明细条目显示不变；重试/取消动作未丢 | `verify_bug1380` D3 + `verify_bug1378` 全量 | `OK` 或 `NG: ...` |
+
+```text
+BUG-1380 V1=OK V2=OK V3=OK
+```

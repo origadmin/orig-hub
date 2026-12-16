@@ -225,6 +225,7 @@
   "download.ingest.entry.registeredUnslotted": "已登记未入位",
   "download.ingest.entry.slotted": "已入位",
   "download.ingest.entryDetail": "条目明细",
+  "download.ingest.entryNoName": "未获取到文件名",
   "download.ingest.errActionUnsupported": "该入库任务当前不支持操作：{action}",
   "download.ingest.errDlUnavailable": "普通下载不可用",
   "download.ingest.errTgUnavailable": "TG 入库任务暂时无法读取",

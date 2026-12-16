@@ -13,6 +13,7 @@ import {
   ingestByteReading,
   ingestDisplayName,
   ingestEntryCounts,
+  ingestEntryTitle,
   ingestProgressPct,
   isCacheActive,
 } from './ingestGroups'
@@ -625,7 +626,7 @@ export function IngestDetailSheet({
                      * `season`/`episodeNo` 两个字段 —— 取不到就渲不出来。
                      */
                     const kindLabel = t(kindKey(e.mediaType))
-                    const title = e.caption ?? e.fileName ?? undefined
+                    const title = ingestEntryTitle(e.caption, e.fileName)
                   const dateText =
                     typeof e.msgDate === 'number' && e.msgDate > 0
                       ? (() => {
@@ -836,8 +837,8 @@ export function IngestDetailSheet({
                         title={title}
                         data-testid="ingest-sheet-entry-title"
                       >
-                        {/* 没有 caption / fileName 时退回 messageId —— 它是唯一锚点。 */}
-                        {title ?? `#${e.messageId}`}
+                        {/* BUG-1380：无 caption / fileName 就是没有文件名，不拿消息号冒充。 */}
+                        {title}
                       </span>
                       {/* BUG-524 ②：行级「已下载 / 总大小」（完成行只给文件大小）。 */}
                       <span

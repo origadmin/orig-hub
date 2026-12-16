@@ -180,12 +180,42 @@ export function describeItemKey(key: string): string {
   return t('download.ingest.itemKeyLine', { kind, tail, chat })
 }
 
-/** 入库对象标题：优先入库内容标题，缺失才把定位键翻成人话。 */
+/**
+ * BUG-1380：`m:` / `g:` / `b:` 是缓存任务的**存储定位键**，不是内容标题。
+ *
+ * daemon `cache_view()` 在无标题时把 `item_key` 填进 `name`，前端 `toCacheTask()`
+ * 又原样抄成 `title`。旧 `ingestDisplayName()` 只判「非空」，于是把裸键当用户标题。
+ * 这里把「看起来像定位键」识别出来，交回 `describeItemKey()` 翻成人话；
+ * `itemKey` 字段本身仍是聚合 / 定位真源，不受影响。
+ */
+export function isStorageLocatorKey(value: string | null | undefined): boolean {
+  return /^[gmb]:-?\d+:.+$/.test((value ?? '').trim())
+}
+
+/** 入库对象标题：内容标题优先；定位键与空标题都回落人话定位行。 */
 export function ingestDisplayName(task: TgCacheTask): string {
   const title = (task.title ?? '').trim()
-  if (title) return title
+  if (title && !isStorageLocatorKey(title)) return title
   // BUG-141：兜底文案同样走 i18n（原「未知内容」是硬编码中文）。
   return describeItemKey(task.itemKey ?? '') || t('download.ingest.unknownContent')
+}
+
+/**
+ * BUG-1380：明细条目的标题 / 文件名兜底。
+ *
+ * `caption` / `fileName` 都没有时，**不存在文件名**——消息号 `#<id>` 是来源锚点，
+ * 放进文件名列会让人误以为真的下载到了这个文件。此处如实说「未获取到文件名」，
+ * 来源坐标仍由行内「查看来源」按钮承载。
+ */
+export function ingestEntryTitle(
+  caption: string | null | undefined,
+  fileName: string | null | undefined,
+): string {
+  for (const raw of [caption, fileName]) {
+    const text = (raw ?? '').trim()
+    if (text) return text
+  }
+  return t('download.ingest.entryNoName')
 }
 
 /**
