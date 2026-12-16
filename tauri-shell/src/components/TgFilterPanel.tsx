@@ -68,6 +68,8 @@ import { buildLandingRows, parseEpisodeRange } from '../domains/tg/ingestLanding
 import type { EpisodeParseRules } from '../domains/tg/ingestLanding'
 // BUG-1201 / M6-3：多组入库标题猜测唯一入口（清理复用 lib/titleClean.ts）。
 import { guessBatchTitle, guessIngestTitle } from '../domains/tg/ingestTitle'
+// BUG-1382：相册封面 caption 可作为同组视频的 EP 提示供体；photo 仍不占入库行。
+import { episodeHintSourceOfUnit } from '../domains/tg/ingestEpisodeHint'
 import { useStore } from '../store/useStore'
 import { Button } from './ui/button'
 import { NativeSelect } from './ui/select'
@@ -1270,9 +1272,17 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
     const groupDescs: IngestGroupDesc[] = picked.map((u) => {
       const members = membersOf(u)
       const photoMembers = members.filter((m) => m.type === 'photo')
-      const videoMembers = members
+      const sourceVideoMembers = members
         .filter((m) => m.type !== 'photo')
         .sort((a, b) => a.messageId - b.messageId)
+      // BUG-1382：videoMembers 是同源派生视图。视频自身无 EP 原文时，把同单元封面
+      // caption 放进 fileName 提示位，让既有 caption || fileName 解析链与组徽标读同一原文；
+      // 原始 membersOf(u) 不变，photo 仍只在 photos 里作下载/挂图供体。
+      const videoMembers = sourceVideoMembers.map((m) => {
+        const inherited = episodeHintSourceOfUnit(members, m, episodeRules)
+        if (m.caption || !inherited || m.fileName === inherited) return m
+        return { ...m, fileName: inherited }
+      })
       const seeds = videoMembers.map((m) => {
         const { hint, hintEnd } = parseEpisodeRange(m.caption || m.fileName, episodeRules)
         return { messageId: m.messageId, kind: 'video' as const, hint, hintEnd }
@@ -1580,13 +1590,17 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
       .filter((m) => m.type !== 'photo')
       .map((m) => {
         const hit = u.members.find((x) => x.messageId === m.messageId)
-        const range = parseEpisodeRange(hit?.caption ?? hit?.fileName ?? '', episodeRules)
+        // BUG-1382：重归与批量入库共用单元级提示派生；相册封面 caption 不因路径不同而丢失。
+        const hintSource = hit
+          ? episodeHintSourceOfUnit(u.members, hit, episodeRules)
+          : ''
+        const range = parseEpisodeRange(hintSource, episodeRules)
         return {
           messageId: m.messageId,
           title: hit ? hitTitle(hit) : `${m.messageId}`,
           ep: range.hint,
           // BUG-1219：重归路径同样原文分流，避免弹窗从清理标题再推断一次。
-          hintSource: (hit?.caption ?? hit?.fileName ?? '').split(/\r?\n/)[0],
+          hintSource: hintSource.split(/\r?\n/)[0],
           kind: 'video' as const,
         }
       })

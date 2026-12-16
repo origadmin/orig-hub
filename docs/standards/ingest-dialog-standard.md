@@ -306,6 +306,17 @@ D3 的「自动推断优先」依赖 `parseEpisodeRange()` 的硬编码正则。
 
 组预览（`TgFilterPanel`）与入库弹窗的 `rowSeeds`/`hintSlots` 必须从同一份原文 `caption/fileName` 派生 `hintSource`。`guessIngestTitle()` / `cleanTitle()` 的输出只用于**显示剧名**：`stripEpisodeMarkers()` 会剥掉 `EP16`，拿它再解析必然得到「标题无集号」。批量路径把 `hintSource` 经 `IngestGroupDesc.videos[].hintSource → FeedItem.episodeHintSource` 传进弹窗；单条/相册路径无 `episodeHintSource` 时回落到原始 `caption`。
 
+### D7.1 相册封面 caption 可作为视频的集号提示供体（BUG-1382）
+
+同一 `group_id` 的相册里，EP 号可能只写在 photo 封面的 caption，视频成员只有通用文件名。此时视频自身的 caption/fileName 无提示，组预览却遍历全单元成员能解析出 EP —— 这是 D7 的同一条真源在成员维度裂成两半，必须修。
+
+- 提示源优先级：视频自身 caption/fileName 有 EP 提示时用它；否则取同单元其他成员 caption 中第一条有 EP 提示的原文；仍无提示才回落视频自身原文。
+- 派生入口唯一：`domains/tg/ingestEpisodeHint.ts::episodeHintSourceOfUnit()`；批量入库与重归都调用它，禁止各自写「只解析 video」的过滤分支。
+- photo 只作提示供体，**photo 不得占据 LandingSeed 行**；`IngestGroupDesc.videos` 仍只含视频，`photos` 仍只用于下载/挂图。
+- `landingRows[].episodeNo` 继续是写入真源；本条只修进入 `buildLandingRows()` 之前的提示，不改编号算法，也不把展示标题当提示源。
+
+反向判据：`verify_bug1382_album_ep_hint.cjs --teeth` 把继承分支移除、把消费路径改回「仅视频 caption/fileName」时，对应断言必须 FAIL 且 exit 1。
+
 ### D8 生效模式只有一个，自动计算是可见的第一模式（BUG-1288 修订）
 
 `numberingMode` 五选一：`auto` / `append` / `byTitle` / `fromStart` / `custom`。用户 2026-12-07 选 A 落实 11-25 裁定：`auto` 是默认且**可见**的模式，`resolveAutoRule()` 按 `ingest-numbering-auto-evaluation-2026-11-25.md §4.3` 优先级链解析成一条严格规则，弹窗显示「自动计算·<规则名>」。禁止退回四选一 + 隐藏 `inferredNumbering` 的旧口径（BUG-1288 根因）；显式选择后自动规则不再覆盖用户值。
@@ -320,3 +331,4 @@ D3 的「自动推断优先」依赖 `parseEpisodeRange()` 的硬编码正则。
 |---|---|---|---|
 | `M1` | 集号识别从硬编码改为「内置只读 + 自定义可编辑」，自定义优先、非法不落盘；后端兜底不动 | §6 D6；`AppSettings` / 设置页 / `parseEpisodeRange(text, rules)` | 用户 2026-11-26「第6集 EP6这种无法识别. 这个识别规则能不在配置中展示编辑,修改? 这样不用每次动代码了」 |
 | `M2` | 集号提示只读原文、四选一为唯一生效模式、自动推断退为推荐；季号未就绪禁提交 | §7 D7/D8；`verify_bug1219_ingest_numbering.cjs` | 用户 2026-12-01「组内序 EP16 却提示标题无集号、落位 EP18……追加/按标题/从1起和自动本身冲突」 |
+| `M3` | 相册封面 caption 可继承为视频 EP 提示；photo 不占 LandingSeed 行 | §7 D7.1；`domains/tg/ingestEpisodeHint.ts`；`verify_bug1382_album_ep_hint.cjs` | 用户 2026-12-16「命名有EP了，为什么没有识别，多集入库从1开始了？」 |
