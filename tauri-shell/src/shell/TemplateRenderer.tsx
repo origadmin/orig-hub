@@ -499,6 +499,29 @@ export function TemplateRenderer({ pluginId, template, pageTitle, onAfterSave, c
     )
   }
 
+  // BUG-1245 C4/C7：错误态独占渲染。旧实现把 error、loading、空态、分页状态并排，
+  // 用户同一屏既看到「加载中」又看到「暂无数据」，无法判断该重试还是该等。
+  if (error) {
+    return (
+      <PageError
+        testId="plugin-error"
+        message={needsConfig ? t('plugin.error.needsConfig') : error}
+        retryLabel="重试"
+        onRetry={() => void load(page)}
+        actionLabel={needsConfig ? t('plugin.error.openConfig') : undefined}
+        onAction={needsConfig ? onOpenConfig : undefined}
+        actionTestId="plugin-config-cta"
+      />
+    )
+  }
+  if (loading && !data) {
+    return (
+      <div className="text-xs text-fg-soft" data-testid="plugin-loading">
+        加载中…
+      </div>
+    )
+  }
+
   return (
     <>
     <div className="flex min-h-0 flex-1 flex-col gap-3" data-testid={`plugin-page-${template.layout}`}>
@@ -507,17 +530,6 @@ export function TemplateRenderer({ pluginId, template, pageTitle, onAfterSave, c
         （ContextBar > ViewTitle，文案取 pluginNav）；pageTitle prop 仅保留给 form 布局的
         SectionCard 节标题（TemplateRenderer 内部），与页面标题是两回事。
       */}
-      {error ? (
-        <PageError
-          testId="plugin-error"
-          message={needsConfig ? t('plugin.error.needsConfig') : error}
-          retryLabel="重试"
-          onRetry={() => void load(page)}
-          actionLabel={needsConfig ? t('plugin.error.openConfig') : undefined}
-          onAction={needsConfig ? onOpenConfig : undefined}
-          actionTestId="plugin-config-cta"
-        />
-      ) : null}
       {actionResult ? (
         <div
           role="status"
@@ -555,11 +567,6 @@ export function TemplateRenderer({ pluginId, template, pageTitle, onAfterSave, c
           </span>
         </div>
       ) : null}
-      {loading && !data ? (
-        <div className="text-xs text-fg-soft" data-testid="plugin-loading">
-          加载中…
-        </div>
-      ) : null}
       {template.layout === 'table' ? (
         <TableLayout
           rows={filteredRows}
@@ -576,6 +583,8 @@ export function TemplateRenderer({ pluginId, template, pageTitle, onAfterSave, c
           actions={template.actions ?? []}
           busyKeys={busyKeys}
           onAction={runAction}
+          /* BUG-1245 C7：空态原因由宿主状态派生，插件零感知。 */
+          emptyReason={needsConfig ? 'config' : 'empty'}
           /* BUG-1150：筛选态不追加下一页，否则过滤结果被新页覆盖、计数失真。 */
           sentinel={query.trim() ? null : infiniteSentinel}
         />
@@ -606,7 +615,7 @@ export function TemplateRenderer({ pluginId, template, pageTitle, onAfterSave, c
         <div className="flex shrink-0 items-center justify-between gap-2" data-testid="plugin-pagination">
           <span className="text-[11px] text-fg-soft" data-testid="plugin-page-status">
             {infiniteScroll
-              ? `已加载 ${rows.length} 条${loading ? ' · 加载中…' : hasMore ? ' · 滚动加载更多' : ''}${typeof pageMeta.total === 'number' ? ` · 共 ${pageMeta.total} 条` : ''}`
+              ? `已加载 ${rows.length} 条${hasMore ? ' · 滚动加载更多' : ''}${typeof pageMeta.total === 'number' ? ` · 共 ${pageMeta.total} 条` : ''}`
               : `第 ${pageMeta.page ?? page} 页 · 本页 ${rows.length} 条${typeof pageMeta.total === 'number' ? ` · 共 ${pageMeta.total} 条` : ''}${totalPages ? ` · 共 ${totalPages} 页` : ''}`}
           </span>
           {!infiniteScroll ? (
@@ -857,6 +866,37 @@ function IngestFlowDialog(props: {
 }
 
 /**
+ * BUG-1245 C1/C8：卡片封面是「有 image 列才存在」的槽位；失败时用统一占位，
+ * 不再给无图模板留 220px 空洞，也不让不同插件各自拼 fallback。
+ */
+function PluginCoverImage({ src, alt }: { src: string; alt: string }) {
+  const [failed, setFailed] = useState(false)
+  useEffect(() => setFailed(false), [src])
+  const usable = src.startsWith('/api/plugin/') && !failed
+  return (
+    <div className="relative aspect-[4/3] w-full shrink-0 overflow-hidden bg-surface-2" data-testid="plugin-card-cover-slot">
+      {usable ? (
+        <img
+          src={`${daemonBase()}${src}`}
+          alt={alt}
+          loading="lazy"
+          className="h-full w-full object-cover"
+          data-testid="plugin-card-cover"
+          onError={() => setFailed(true)}
+        />
+      ) : (
+        <div
+          className="flex h-full items-center justify-center text-2xl text-fg-soft"
+          data-testid="plugin-card-cover-fallback"
+        >
+          ▣
+        </div>
+      )}
+    </div>
+  )
+}
+
+/**
  * 视频展览卡片布局（2026-11-20 第1/5点）：源站列表从文本表格改为海报卡片墙，
  * 与媒体库视觉一致。仍走声明式模板（零插件视觉代码）：
  *   - `type=image` 的列作海报（只接受 /api/plugin/ 代理路径，BUG-1116）；
@@ -871,6 +911,7 @@ function CardLayout({
   busyKeys,
   onAction,
   sentinel,
+  emptyReason,
 }: {
   rows: Record<string, unknown>[]
   columns: PluginTemplateColumn[]
@@ -879,13 +920,23 @@ function CardLayout({
   onAction: (a: PluginTemplateAction, key: string, label: string, row?: Record<string, unknown>) => void
   /** BUG-1141：无限滚动哨兵必须作为 grid 的最后一个子元素渲染。 */
   sentinel?: ReactNode
+  /** BUG-1245 C7：空态原因由渲染层下推，零「取不到 = 没有」的误判。 */
+  emptyReason?: 'empty' | 'config' | 'loading'
 }) {
   const coverCol = columns.find((c) => c.type === 'image')
   const titleCol = columns.find((c) => c.type === 'title') ?? columns.find((c) => c.key === 'title')
   const metaCols = columns.filter((c) => c !== coverCol && c !== titleCol)
 
   if (rows.length === 0) {
-    return <div className="py-16 text-center text-xs text-fg-soft" data-testid="plugin-card-empty">暂无数据</div>
+    return (
+      <div
+        className="py-16 text-center text-xs text-fg-soft"
+        data-testid="plugin-card-empty"
+        data-reason={emptyReason ?? 'empty'}
+      >
+        {emptyReason === 'config' ? '插件尚未配置' : '暂无数据'}
+      </div>
+    )
   }
   return (
     /*
@@ -900,8 +951,6 @@ function CardLayout({
       data-testid="plugin-card-grid"
     >
       {rows.map((row, i) => {
-        const coverRaw = coverCol ? String(row[coverCol.key] ?? '') : ''
-        const coverOk = coverRaw.startsWith('/api/plugin/')
         const title = titleCol ? String(row[titleCol.key] ?? '') : String(row.title ?? `#${i + 1}`)
         return (
           <div
@@ -909,19 +958,7 @@ function CardLayout({
             className="flex min-w-0 flex-col overflow-hidden rounded-md border border-border-subtle bg-surface-2/40 transition-colors hover:border-accent/60"
             data-testid="plugin-card"
           >
-            <div className="relative h-[220px] w-full shrink-0 overflow-hidden bg-surface-2 sm:h-[260px]">
-              {coverOk ? (
-                <img
-                  src={`${daemonBase()}${coverRaw}`}
-                  alt={title}
-                  loading="lazy"
-                  className="h-full w-full object-cover"
-                  data-testid="plugin-card-cover"
-                />
-              ) : (
-                <div className="flex h-full items-center justify-center text-2xl text-fg-soft">▣</div>
-              )}
-            </div>
+            {coverCol ? <PluginCoverImage src={String(row[coverCol.key] ?? '')} alt={title} /> : null}
             <div className="flex min-w-0 flex-1 flex-col gap-1 p-2">
               <div className="truncate text-xs font-medium text-fg-strong" title={title} data-testid="plugin-card-title">
                 {title}
@@ -929,15 +966,18 @@ function CardLayout({
               {metaCols.length > 0 ? (
                 <div className="flex flex-wrap gap-x-2 gap-y-0.5">
                   {metaCols.map((c) => {
-                    // BUG-1131：简介等长文本必须截断，不能撑破定宽卡片；短元信息仍单行。
-                    const value = String(row[c.key] ?? '—')
-                    const isLong = c.key === 'desc' || value.length > 24
+                    // BUG-1245 C2/C3：card 与 table 共用列类型渲染器；元信息不再直出原始值，
+                    // 也不再用 10px 灰字（与内置 TG 面板不是同一信息密度模型）。
+                    const rawValue = row[c.key]
+                    const value = renderValue(c.type ?? 'text', rawValue)
+                    const text = rawValue === null || rawValue === undefined || rawValue === '' ? '—' : String(rawValue)
+                    const isLong = c.key === 'desc' || text.length > 24
                     return (
                       <span
                         key={c.key}
-                        className={`text-fg-soft ${isLong ? 'line-clamp-2 w-full text-[10px] leading-snug' : 'truncate text-[10px]'}`}
+                        className={`text-fg-soft ${isLong ? 'line-clamp-2 w-full text-xs leading-snug' : 'truncate text-xs'}`}
                         data-testid={`plugin-card-meta-${c.key}`}
-                        title={value}
+                        title={text}
                       >
                         {c.label ? `${c.label} ` : ''}{value}
                       </span>
@@ -956,7 +996,7 @@ function CardLayout({
                         data-testid={`plugin-action-${a.id}`}
                         disabled={busy}
                         aria-busy={busy}
-                        size="xs"
+                        size="sm"
                         variant="secondary"
                         className="flex-1"
                         onClick={() => onAction(resolveRowAction(a, row), key, `${a.label ?? a.id}${title ? ` · ${title}` : ''}`, row)}
