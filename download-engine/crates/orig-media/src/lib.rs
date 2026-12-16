@@ -37,6 +37,7 @@ pub mod ohc;
 pub mod routes;
 pub mod schema;
 pub mod state;
+pub mod studio_upload;
 pub mod store;
 pub mod transcode;
 pub mod transfer;
