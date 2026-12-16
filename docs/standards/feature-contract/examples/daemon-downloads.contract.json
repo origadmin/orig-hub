@@ -1,0 +1,156 @@
+{
+  "identity": {
+    "id": "daemon.downloads",
+    "name": "下载域统一列表与任务控制",
+    "domain": "daemon",
+    "owner": "",
+    "anchor": "docs/design/specs/feature-download.md"
+  },
+  "entrypoints": [
+    {
+      "kind": "route",
+      "path": "/download",
+      "file": "tauri-shell/src/domains/download/DownloadPanel.tsx",
+      "primary": true
+    },
+    {
+      "kind": "dialog",
+      "path": "download.add",
+      "file": "tauri-shell/src/domains/download/AddDownloadDialog.tsx",
+      "primary": false,
+      "reason_if_secondary": "手动新增下载在 AddDownloadDialog，动作统一走 /api/downloads"
+    }
+  ],
+  "display": [
+    {
+      "id": "D1",
+      "widget": "list",
+      "label": "统一下载/入库任务快照（tasks / 来源健康 / 计数 / 生成时间）",
+      "fields": [
+        "tasks",
+        "sources",
+        "counts",
+        "generated_at"
+      ],
+      "source": "S1"
+    }
+  ],
+  "actions": [
+    {
+      "id": "A1",
+      "label": "新增下载",
+      "position": "download-add-dialog",
+      "precondition": "URL 合法且目标目录在受管根内",
+      "endpoint": "/api/downloads",
+      "impl": "download-engine/crates/orig-daemon/src/routes.rs:969",
+      "result": "创建下载任务并返回 id，列表刷新可见新行",
+      "error": "非 2xx 返回人话化错误并保留弹窗输入",
+      "status": "wired"
+    },
+    {
+      "id": "A2",
+      "label": "探测下载路径",
+      "position": "download-add-dialog",
+      "precondition": "已填写待探测路径",
+      "endpoint": "/api/downloads/probe-path",
+      "impl": "download-engine/crates/orig-daemon/src/routes.rs:938",
+      "result": "返回路径可达性与探测信息",
+      "error": "不可达/非法路径如实返回原因",
+      "status": "wired"
+    },
+    {
+      "id": "A3",
+      "label": "单条任务状态变更（pause/resume/cancel/retry/prefer/unprefer）",
+      "position": "download-row",
+      "precondition": "行 id 存在（dl: 原生引擎 / tg: TG 入库），按前缀由服务端分流",
+      "endpoint": "/api/downloads/:id",
+      "impl": "download-engine/crates/orig-daemon/src/routes.rs:1305",
+      "result": "动作写入并刷新统一列表",
+      "error": "失败就地报错，不乐观改行状态",
+      "status": "wired"
+    },
+    {
+      "id": "A4",
+      "label": "批量操作（重试/取消）",
+      "position": "download-batch-bar",
+      "precondition": "已勾选任务行",
+      "endpoint": "/api/downloads/bulk",
+      "impl": "download-engine/crates/orig-daemon/src/routes.rs:1341",
+      "result": "一次请求处理选中集合并刷新列表",
+      "error": "失败保留选中态并提示",
+      "status": "wired"
+    },
+    {
+      "id": "A5",
+      "label": "单条重试",
+      "position": "download-row",
+      "precondition": "任务处于失败/可重试态",
+      "endpoint": "/api/downloads/:id/retry",
+      "impl": "download-engine/crates/orig-daemon/src/routes.rs:347",
+      "result": "重新入队并刷新列表",
+      "error": "失败保留原状态并提示",
+      "status": "wired"
+    },
+    {
+      "id": "A6",
+      "label": "重新下载",
+      "position": "download-row",
+      "precondition": "任务对应源可重新获取",
+      "endpoint": "/api/downloads/:id/redownload",
+      "impl": "download-engine/crates/orig-daemon/src/routes.rs:410",
+      "result": "重新创建下载并刷新列表",
+      "error": "失败保留原行并提示",
+      "status": "wired"
+    },
+    {
+      "id": "A7",
+      "label": "删除下载记录",
+      "position": "download-row",
+      "precondition": "任务行存在",
+      "endpoint": "/api/downloads/:id",
+      "impl": "download-engine/crates/orig-daemon/src/routes.rs:1492",
+      "result": "移除下载记录并刷新列表",
+      "error": "失败保留行并提示",
+      "status": "wired"
+    }
+  ],
+  "data_sources": [
+    {
+      "id": "S1",
+      "endpoint": "/api/downloads",
+      "method": "GET",
+      "provider": "tauri-shell/src/api/daemon.ts:1379",
+      "impl": "download-engine/crates/orig-daemon/src/routes.rs:1587",
+      "provides": [
+        "tasks",
+        "sources",
+        "counts",
+        "generated_at"
+      ],
+      "truth_source": "下载引擎任务表 + TG 入库任务 + 缓存任务聚合（唯一列表端点；/api/activity 为废弃别名）"
+    }
+  ],
+  "flow": {
+    "steps": [
+      {"n": 1, "actor": "前端", "action": "打开下载域请求 S1 /api/downloads（缺省 scope=all）", "async": false},
+      {"n": 2, "actor": "引擎", "action": "按行 id 前缀聚合原生引擎/TG 入库/缓存任务与来源健康", "async": false},
+      {"n": 3, "actor": "用户", "action": "对单行执行暂停/恢复/取消/重试/优先下载或批量操作", "async": false},
+      {"n": 4, "actor": "前端", "action": "POST /api/downloads/:id 或 /api/downloads/bulk，成功后刷新列表", "async": true}
+    ],
+    "state_machine": "任务态: queued → running → done | failed | cancelled；行 id 前缀 dl: / tg: 由服务端分流",
+    "error_branches": [
+      "TG 插件不可用 → 入库分组行显示不可用态（dl-tg-unavailable），不伪造空任务",
+      "单条动作失败 → 保留行原状态并就地报错"
+    ]
+  },
+  "acceptance": {
+    "script": "tauri-shell/verify/verify_bug392_unified_downloads.cjs",
+    "assertions": [
+      "统一列表只有 /api/downloads 一个端点，/api/activity 仅作废弃别名",
+      "状态变更走 /api/downloads/:id，按 dl:/tg: 前缀由服务端分流",
+      "入库分组行与普通下载行同域不同组，底栏只读状态来自同一快照"
+    ],
+    "evidence_dir": "tauri-shell/verify/evidence"
+  },
+  "deviations": []
+}

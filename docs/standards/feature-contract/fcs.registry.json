@@ -27254,48 +27254,6 @@
   "dual_impl_modules": [],
   "breaks": [
     {
-      "rule": "B7",
-      "level": "HARD",
-      "module": "daemon",
-      "evidence": "actions present, no *.contract.json",
-      "suggested_fix": "Create <feature>.contract.json following 02-TEMPLATE; register in fcs.adapter contract_roots"
-    },
-    {
-      "rule": "B7",
-      "level": "HARD",
-      "module": "files",
-      "evidence": "actions present, no *.contract.json",
-      "suggested_fix": "Create <feature>.contract.json following 02-TEMPLATE; register in fcs.adapter contract_roots"
-    },
-    {
-      "rule": "B7",
-      "level": "HARD",
-      "module": "guest",
-      "evidence": "actions present, no *.contract.json",
-      "suggested_fix": "Create <feature>.contract.json following 02-TEMPLATE; register in fcs.adapter contract_roots"
-    },
-    {
-      "rule": "B7",
-      "level": "HARD",
-      "module": "tauri",
-      "evidence": "actions present, no *.contract.json",
-      "suggested_fix": "Create <feature>.contract.json following 02-TEMPLATE; register in fcs.adapter contract_roots"
-    },
-    {
-      "rule": "B7",
-      "level": "HARD",
-      "module": "transcode",
-      "evidence": "actions present, no *.contract.json",
-      "suggested_fix": "Create <feature>.contract.json following 02-TEMPLATE; register in fcs.adapter contract_roots"
-    },
-    {
-      "rule": "B7",
-      "level": "HARD",
-      "module": "usedaemonwatchdog",
-      "evidence": "actions present, no *.contract.json",
-      "suggested_fix": "Create <feature>.contract.json following 02-TEMPLATE; register in fcs.adapter contract_roots"
-    },
-    {
       "rule": "B1",
       "level": "CANDIDATE",
       "module": "daemon",
@@ -34143,13 +34101,11 @@
     "entities": 0,
     "config_keys": 0,
     "breaks_by_rule": {
-      "B7": 6,
       "B1": 47,
       "B5": 920,
       "B6": 10
     },
     "breaks_by_level": {
-      "HARD": 6,
       "CANDIDATE": 977
     }
   }

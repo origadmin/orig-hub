@@ -1,0 +1,234 @@
+{
+  "identity": {
+    "id": "daemon.config",
+    "name": "daemon 配置读写与设置面",
+    "domain": "daemon",
+    "owner": "",
+    "anchor": "docs/design/specs/config-layering-release-artifacts.md"
+  },
+  "entrypoints": [
+    {
+      "kind": "route",
+      "path": "/settings",
+      "file": "tauri-shell/src/components/SettingsPanel.tsx",
+      "primary": true
+    }
+  ],
+  "display": [
+    {
+      "id": "D1",
+      "widget": "form",
+      "label": "配置总览（端口 / 下载根 / 库根 / 生效根 / 连接数 / 分类 / 代理 / CORS / 插件清单）",
+      "fields": [
+        "port",
+        "download_dir",
+        "library_root",
+        "effective_download_root",
+        "manual_download_root",
+        "default_download_dir",
+        "max_connections",
+        "classify_enabled",
+        "classify_rules",
+        "proxy",
+        "cors_origins",
+        "plugins"
+      ],
+      "source": "S1"
+    },
+    {
+      "id": "D2",
+      "widget": "section",
+      "label": "解析器视图 / 默认值 / 网卡 / 目录浏览读数",
+      "fields": [
+        "resolver",
+        "defaults",
+        "interfaces",
+        "dirs"
+      ],
+      "source": "S2"
+    }
+  ],
+  "actions": [
+    {
+      "id": "A1",
+      "label": "保存最大连接数",
+      "position": "settings-download",
+      "precondition": "输入为正整数且在合法区间",
+      "endpoint": "/api/config/connections",
+      "impl": "download-engine/crates/orig-daemon/src/routes.rs:2873",
+      "result": "写入 max_connections 并使配置缓存失效重取",
+      "error": "非法值 400 并就地提示",
+      "status": "wired"
+    },
+    {
+      "id": "A2",
+      "label": "保存 CORS 访问源",
+      "position": "settings-cors",
+      "precondition": "每项为合法 origin",
+      "endpoint": "/api/config/cors",
+      "impl": "download-engine/crates/orig-daemon/src/routes.rs:1933",
+      "result": "写入 cors_origins 并重取配置",
+      "error": "非法 origin 400 并提示",
+      "status": "wired"
+    },
+    {
+      "id": "A3",
+      "label": "保存代理配置",
+      "position": "settings-proxy",
+      "precondition": "代理 URL 格式合法",
+      "endpoint": "/api/config/proxy",
+      "impl": "download-engine/crates/orig-daemon/src/routes.rs:3017",
+      "result": "写入 HTTP/TG 两条通道代理配置并重取配置",
+      "error": "非法代理 400 并提示",
+      "status": "wired"
+    },
+    {
+      "id": "A4",
+      "label": "验证代理",
+      "position": "settings-proxy",
+      "precondition": "已填代理配置",
+      "endpoint": "/api/proxy/verify",
+      "impl": "download-engine/crates/orig-daemon/src/routes.rs:3323",
+      "result": "返回代理连通性验证结果",
+      "error": "验证失败如实返回原因，不显示假通过",
+      "status": "wired"
+    },
+    {
+      "id": "A5",
+      "label": "保存分类规则",
+      "position": "settings-classify",
+      "precondition": "扩展名到目录名映射合法",
+      "endpoint": "/api/config/classify",
+      "impl": "download-engine/crates/orig-daemon/src/routes.rs:2828",
+      "result": "写入 classify_enabled/classify_rules 并重取配置",
+      "error": "非法规则 400 并提示",
+      "status": "wired"
+    },
+    {
+      "id": "A6",
+      "label": "保存下载目录",
+      "position": "settings-download",
+      "precondition": "目录为绝对路径且位于受管根边界内",
+      "endpoint": "/api/config/download",
+      "impl": "download-engine/crates/orig-daemon/src/routes.rs:2716",
+      "result": "写入 download_dir 并重取配置（库根随下载根派生）",
+      "error": "越界/非法路径 400 并提示",
+      "status": "wired"
+    },
+    {
+      "id": "A7",
+      "label": "浏览目录（WEB 与桌面壳同源）",
+      "position": "directory-picker",
+      "precondition": "可选 path；缺省列出文件系统根",
+      "endpoint": "/api/fs/dirs",
+      "impl": "download-engine/crates/orig-daemon/src/fsbrowse.rs:75",
+      "result": "返回 {path, parent, entries, roots}",
+      "error": "目录不存在/非绝对路径/无权访问返回 {code,message}，不渲染成空目录",
+      "status": "wired"
+    },
+    {
+      "id": "A8",
+      "label": "写库根（派生值，恒 422 显式拒绝）",
+      "position": "settings-download",
+      "precondition": "库根 = <生效下载路径>/library，不可独立配置",
+      "endpoint": "/api/config/library",
+      "impl": "download-engine/crates/orig-daemon/src/routes.rs:2812",
+      "result": "显式 422 拒绝，设置页只展示 library_root",
+      "error": "返回 422 与原因",
+      "status": "wired"
+    }
+  ],
+  "data_sources": [
+    {
+      "id": "S1",
+      "endpoint": "/api/config",
+      "method": "GET",
+      "provider": "tauri-shell/src/api/daemon.ts:768",
+      "impl": "download-engine/crates/orig-daemon/src/routes.rs:1812",
+      "provides": [
+        "port",
+        "download_dir",
+        "library_root",
+        "effective_download_root",
+        "manual_download_root",
+        "default_download_dir",
+        "max_connections",
+        "classify_enabled",
+        "classify_rules",
+        "proxy",
+        "cors_origins",
+        "plugins"
+      ],
+      "truth_source": "download-engine.toml + daemon 运行期派生（只读配置，不做探测）"
+    },
+    {
+      "id": "S2",
+      "endpoint": "/api/config/resolver",
+      "method": "GET",
+      "provider": "tauri-shell/src/api/daemon.ts:381",
+      "impl": "download-engine/crates/orig-daemon/src/routes.rs:2088",
+      "provides": [
+        "resolver"
+      ],
+      "truth_source": "daemon 解析器视图"
+    },
+    {
+      "id": "S3",
+      "endpoint": "/api/config/defaults",
+      "method": "GET",
+      "provider": "tauri-shell/src/api/daemon.ts:846",
+      "impl": "download-engine/crates/orig-daemon/src/routes.rs:2912",
+      "provides": [
+        "defaults"
+      ],
+      "truth_source": "daemon 内置默认值"
+    },
+    {
+      "id": "S4",
+      "endpoint": "/api/interfaces",
+      "method": "GET",
+      "provider": "tauri-shell/src/api/daemon.ts:385",
+      "impl": "download-engine/crates/orig-daemon/src/routes.rs:3945",
+      "provides": [
+        "interfaces"
+      ],
+      "truth_source": "OS 网卡枚举"
+    },
+    {
+      "id": "S5",
+      "endpoint": "/api/fs/dirs",
+      "method": "GET",
+      "provider": "tauri-shell/src/api/daemon.ts:735",
+      "impl": "download-engine/crates/orig-daemon/src/fsbrowse.rs:75",
+      "provides": [
+        "dirs"
+      ],
+      "truth_source": "本机目录树只读浏览"
+    }
+  ],
+  "flow": {
+    "steps": [
+      {"n": 1, "actor": "前端", "action": "进入设置页读取 S1 /api/config 与 S2-S4 辅助读数", "async": false},
+      {"n": 2, "actor": "用户", "action": "修改连接数/代理/分类/下载目录并保存", "async": false},
+      {"n": 3, "actor": "前端", "action": "调用对应 PUT /api/config/*，成功后 invalidateConfig 并重取", "async": true},
+      {"n": 4, "actor": "用户", "action": "在目录选择器点「浏览」请求 /api/fs/dirs", "async": true}
+    ],
+    "state_machine": "",
+    "error_branches": [
+      "daemon 不可达 → 设置页错误态，不渲染默认值冒充真实配置",
+      "PUT /api/config/library 恒 422（库根为派生值）",
+      "目录浏览失败返回 {code,message}，不渲染成空目录"
+    ]
+  },
+  "acceptance": {
+    "script": "tauri-shell/verify/verify_config_layering_bug1216.cjs",
+    "assertions": [
+      "/api/config 只读配置零探测，不承担状态上报",
+      "库根为 <生效下载路径>/library 派生值，PUT /api/config/library 恒 422",
+      "配置保存后 invalidateConfig 并重取，不靠轮询刷新",
+      "目录浏览端点与桌面壳同源，失败返回可读 code/message"
+    ],
+    "evidence_dir": "tauri-shell/verify/evidence"
+  },
+  "deviations": []
+}

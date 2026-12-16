@@ -1,0 +1,188 @@
+{
+  "identity": {
+    "id": "daemon.plugins",
+    "name": "插件生命周期与插件页数据代理",
+    "domain": "daemon",
+    "owner": "",
+    "anchor": "docs/design/specs/feature-plugins.md"
+  },
+  "entrypoints": [
+    {
+      "kind": "section",
+      "path": "settings.plugins",
+      "file": "tauri-shell/src/components/SettingsPanel.tsx",
+      "primary": true
+    },
+    {
+      "kind": "table",
+      "path": "plugins.unified-table",
+      "file": "tauri-shell/src/components/plugins/PluginTable.tsx",
+      "primary": false,
+      "reason_if_secondary": "统一插件表是设置页插件区块的展示载体"
+    },
+    {
+      "kind": "route",
+      "path": "plugin.page",
+      "file": "tauri-shell/src/shell/PluginPage.tsx",
+      "primary": false,
+      "reason_if_secondary": "插件声明式页面由宿主 PluginPage 按 /api/plugins/:id/ui 渲染"
+    }
+  ],
+  "display": [
+    {
+      "id": "D1",
+      "widget": "table",
+      "label": "已装插件清单（id / 启用态 / 运行态 / 版本 / 来源）",
+      "fields": [
+        "plugins"
+      ],
+      "source": "S1"
+    },
+    {
+      "id": "D2",
+      "widget": "list",
+      "label": "可安装插件目录",
+      "fields": [
+        "items"
+      ],
+      "source": "S2"
+    },
+    {
+      "id": "D3",
+      "widget": "page",
+      "label": "插件声明式页面模板（TemplateRenderer 消费）",
+      "fields": [
+        "pages"
+      ],
+      "source": "S3"
+    }
+  ],
+  "actions": [
+    {
+      "id": "A1",
+      "label": "启用/禁用插件",
+      "position": "plugins-unified-actions",
+      "precondition": "插件已安装",
+      "endpoint": "/api/plugins/:id/enabled",
+      "impl": "download-engine/crates/orig-daemon/src/routes.rs:3399",
+      "result": "切换插件 enabled 并重取配置；首启用才授权",
+      "error": "失败保留原开关状态并提示",
+      "status": "wired"
+    },
+    {
+      "id": "A2",
+      "label": "重启插件",
+      "position": "plugins-unified-actions",
+      "precondition": "插件已安装且运行中或可拉起",
+      "endpoint": "/api/plugins/:id/restart",
+      "impl": "download-engine/crates/orig-daemon/src/routes.rs:3485",
+      "result": "重启插件进程并刷新运行态",
+      "error": "拉起失败返回 lastError 并如实显示",
+      "status": "wired"
+    },
+    {
+      "id": "A3",
+      "label": "安装本地 .ohplug 包",
+      "position": "settings-plugins",
+      "precondition": "选择本地包路径且包结构合法",
+      "endpoint": "/api/plugins/install",
+      "impl": "download-engine/crates/orig-daemon/src/routes.rs:3584",
+      "result": "安装到插件目录并刷新插件清单（默认 enabled=false）",
+      "error": "非法包/422 如实报错并提示",
+      "status": "wired"
+    },
+    {
+      "id": "A4",
+      "label": "从 URL 安装插件",
+      "position": "settings-plugins",
+      "precondition": "URL 合法且目录条目允许远程安装",
+      "endpoint": "/api/plugins/install-from-url",
+      "impl": "download-engine/crates/orig-daemon/src/routes.rs:2591",
+      "result": "下载安装并刷新插件清单",
+      "error": "远程安装被禁/下载失败如实报错",
+      "status": "wired"
+    },
+    {
+      "id": "A5",
+      "label": "卸载插件",
+      "position": "plugins-unified-actions",
+      "precondition": "插件已安装",
+      "endpoint": "/api/plugins/:id",
+      "impl": "download-engine/crates/orig-daemon/src/routes.rs:3858",
+      "result": "卸载并刷新插件清单，运行态同步清除",
+      "error": "卸载失败保留插件并提示",
+      "status": "wired"
+    },
+    {
+      "id": "A6",
+      "label": "插件页数据请求代理",
+      "position": "plugin-page",
+      "precondition": "目标插件声明 [service] 且 proxy_support 生效",
+      "endpoint": "/api/plugin/:id/*rest",
+      "impl": "download-engine/crates/orig-daemon/src/routes.rs:3746",
+      "result": "转发到插件自带服务并返回响应",
+      "error": "插件不可用/上游错误按统一错误体返回",
+      "status": "wired"
+    }
+  ],
+  "data_sources": [
+    {
+      "id": "S1",
+      "endpoint": "/api/config",
+      "method": "GET",
+      "provider": "tauri-shell/src/api/daemon.ts:768",
+      "impl": "download-engine/crates/orig-daemon/src/routes.rs:1812",
+      "provides": [
+        "plugins"
+      ],
+      "truth_source": "插件注册表 + 配置（plugins[] 保留配置字段）"
+    },
+    {
+      "id": "S2",
+      "endpoint": "/api/plugins/catalog",
+      "method": "GET",
+      "provider": "tauri-shell/src/api/daemon.ts:1027",
+      "impl": "download-engine/crates/orig-daemon/src/routes.rs:2675",
+      "provides": [
+        "items"
+      ],
+      "truth_source": "可安装插件目录（静态清单）"
+    },
+    {
+      "id": "S3",
+      "endpoint": "/api/plugins/:id/ui",
+      "method": "GET",
+      "provider": "tauri-shell/src/api/daemon.ts:1156",
+      "impl": "download-engine/crates/orig-daemon/src/routes.rs:3628",
+      "provides": [
+        "pages"
+      ],
+      "truth_source": "插件声明式页面模板 JSON"
+    }
+  ],
+  "flow": {
+    "steps": [
+      {"n": 1, "actor": "前端", "action": "设置页读取 S1 插件清单与 S2 可安装目录", "async": false},
+      {"n": 2, "actor": "用户", "action": "安装/启用/重启/卸载插件", "async": false},
+      {"n": 3, "actor": "前端", "action": "调用对应 /api/plugins/* 端点并刷新配置", "async": true},
+      {"n": 4, "actor": "用户", "action": "打开插件页，宿主请求 /api/plugins/:id/ui 取模板", "async": true},
+      {"n": 5, "actor": "前端", "action": "插件页数据请求走 /api/plugin/:id/*rest 代理", "async": true}
+    ],
+    "state_machine": "插件态: 未安装 → 已安装(disabled) → enabled(running/stopped/failed)",
+    "error_branches": [
+      "安装非法包/远程被禁 → 422 可读错误",
+      "插件重启失败 → lastError 如实显示，不假装 running",
+      "插件页模板缺失 → 不渲染假页面"
+    ]
+  },
+  "acceptance": {
+    "script": "tauri-shell/verify/verify_bug1218_plugin_lifecycle.cjs",
+    "assertions": [
+      "安装/启用/重启/卸载全链路走 /api/plugins/* 且刷新插件清单",
+      "插件页数据只经 /api/plugin/:id/*rest 代理，前端不按插件名分支",
+      "插件运行态与配置字段分离，/api/config 不承担运行态"
+    ],
+    "evidence_dir": "tauri-shell/verify/evidence"
+  },
+  "deviations": []
+}

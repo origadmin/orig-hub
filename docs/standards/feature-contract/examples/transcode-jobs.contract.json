@@ -1,0 +1,237 @@
+{
+  "identity": {
+    "id": "transcode.jobs",
+    "name": "格式转换任务、合集打包与 .ohc 索引",
+    "domain": "transcode",
+    "owner": "",
+    "anchor": "docs/design/specs/feature-transcode-budget.md"
+  },
+  "entrypoints": [
+    {
+      "kind": "panel",
+      "path": "plugins.transcode-panel",
+      "file": "tauri-shell/src/domains/plugins/TranscodePanel.tsx",
+      "primary": true
+    }
+  ],
+  "display": [
+    {
+      "id": "D1",
+      "widget": "table",
+      "label": "转码任务列表（状态 / 进度 / 速度 / 预计剩余 / 输出条目 / 错误）",
+      "fields": [
+        "jobs",
+        "id",
+        "itemId",
+        "sourceTitle",
+        "status",
+        "progress",
+        "speed",
+        "etaSec",
+        "error",
+        "newItemId",
+        "kind"
+      ],
+      "source": "S1"
+    },
+    {
+      "id": "D2",
+      "widget": "stats",
+      "label": "转码队列并发配置（auto 或 1..=4 / 硬件上限 / 软件上限）",
+      "fields": [
+        "concurrency",
+        "hwLimit",
+        "swLimit"
+      ],
+      "source": "S2"
+    },
+    {
+      "id": "D3",
+      "widget": "stats",
+      "label": "播放侧活动 ffmpeg 快照（只读进程注册表）",
+      "fields": [
+        "activeJobs",
+        "count"
+      ],
+      "source": "S3"
+    },
+    {
+      "id": "D4",
+      "widget": "list",
+      "label": "合集 .ohc 段索引元信息（播放前必取）",
+      "fields": [
+        "jobId",
+        "path",
+        "segments"
+      ],
+      "source": "S4"
+    }
+  ],
+  "actions": [
+    {
+      "id": "A1",
+      "label": "新建转码任务",
+      "position": "transcode-panel",
+      "precondition": "选中条目存在且参数合法、ffmpeg 就绪",
+      "endpoint": "/api/media/transcode/jobs",
+      "impl": "download-engine/crates/orig-media/src/routes.rs:13661",
+      "result": "创建转码任务并入队，产物注册为新条目，源条目与源字节不动",
+      "error": "参数非法/ffmpeg 未就绪返回 422 + 原因",
+      "status": "wired"
+    },
+    {
+      "id": "A2",
+      "label": "取消转码任务",
+      "position": "transcode-queue",
+      "precondition": "任务运行中或排队中",
+      "endpoint": "/api/media/transcode/jobs/:id/cancel",
+      "impl": "download-engine/crates/orig-media/src/routes.rs:13677",
+      "result": "任务置取消并终止子进程",
+      "error": "失败保留任务状态并提示",
+      "status": "wired"
+    },
+    {
+      "id": "A3",
+      "label": "删除转码任务",
+      "position": "transcode-queue",
+      "precondition": "任务不在运行中（运行中先取消）",
+      "endpoint": "/api/media/transcode/jobs/:id",
+      "impl": "download-engine/crates/orig-media/src/routes.rs:13688",
+      "result": "删除任务记录并刷新列表",
+      "error": "运行中删除被拒绝并提示先取消",
+      "status": "wired"
+    },
+    {
+      "id": "A4",
+      "label": "重试转码任务",
+      "position": "transcode-queue",
+      "precondition": "任务处于失败或取消态",
+      "endpoint": "/api/media/transcode/jobs/:id/retry",
+      "impl": "download-engine/crates/orig-media/src/routes.rs:13699",
+      "result": "重新入队并返回复位后的任务",
+      "error": "非法状态拒绝并提示",
+      "status": "wired"
+    },
+    {
+      "id": "A5",
+      "label": "清空已结束任务",
+      "position": "transcode-panel",
+      "precondition": "存在已结束（成功/失败/取消）任务",
+      "endpoint": "/api/media/transcode/jobs/clear-finished",
+      "impl": "download-engine/crates/orig-media/src/routes.rs:13710",
+      "result": "删除全部已结束任务并返回 deleted 数",
+      "error": "失败保留列表并提示",
+      "status": "wired"
+    },
+    {
+      "id": "A6",
+      "label": "创建合集打包任务（多源 → 单 .ohc）",
+      "position": "transcode-source-dialog",
+      "precondition": "itemIds 非空且切片/压缩参数合法",
+      "endpoint": "/api/media/transcode/collection",
+      "impl": "download-engine/crates/orig-media/src/routes.rs:13735",
+      "result": "创建 kind=collection 任务并返回 job",
+      "error": "非法参数 422 并提示",
+      "status": "wired"
+    },
+    {
+      "id": "A7",
+      "label": "创建 .ohc 虚拟索引",
+      "position": "transcode-source-dialog",
+      "precondition": "源条目字节就绪",
+      "endpoint": "/api/media/ohc",
+      "impl": "download-engine/crates/orig-media/src/routes.rs:14103",
+      "result": "零字节复制直出 .ohc 索引并返回 id/path",
+      "error": "失败如实报错，不写半成品索引",
+      "status": "wired"
+    }
+  ],
+  "data_sources": [
+    {
+      "id": "S1",
+      "endpoint": "/api/media/transcode/jobs",
+      "method": "GET",
+      "provider": "tauri-shell/src/api/transcode.ts:329",
+      "impl": "download-engine/crates/orig-media/src/routes.rs:13645",
+      "provides": [
+        "jobs",
+        "id",
+        "itemId",
+        "sourceTitle",
+        "status",
+        "progress",
+        "speed",
+        "etaSec",
+        "error",
+        "newItemId",
+        "kind"
+      ],
+      "truth_source": "转码任务表（格式转换插件任务，非播放代理转码 failures/repair）"
+    },
+    {
+      "id": "S2",
+      "endpoint": "/api/media/transcode/queue",
+      "method": "GET",
+      "provider": "tauri-shell/src/api/transcode.ts:386",
+      "impl": "download-engine/crates/orig-media/src/routes.rs:14383",
+      "provides": [
+        "concurrency",
+        "hwLimit",
+        "swLimit"
+      ],
+      "truth_source": "转码队列并发配置（auto 时由硬件探测推测上限）"
+    },
+    {
+      "id": "S3",
+      "endpoint": "/api/media/transcode/active",
+      "method": "GET",
+      "provider": "tauri-shell/src/api/transcode.ts:174",
+      "impl": "download-engine/crates/orig-media/src/routes.rs:14795",
+      "provides": [
+        "activeJobs",
+        "count"
+      ],
+      "truth_source": "播放侧活动 ffmpeg 进程注册表（只读）"
+    },
+    {
+      "id": "S4",
+      "endpoint": "/api/media/collection/:id/meta",
+      "method": "GET",
+      "provider": "tauri-shell/src/api/transcode.ts:260",
+      "impl": "download-engine/crates/orig-media/src/routes.rs:13752",
+      "provides": [
+        "jobId",
+        "path",
+        "segments"
+      ],
+      "truth_source": ".ohc 容器段索引"
+    }
+  ],
+  "flow": {
+    "steps": [
+      {"n": 1, "actor": "用户", "action": "在转码面板选择源条目与预设参数", "async": false},
+      {"n": 2, "actor": "前端", "action": "POST /api/media/transcode/jobs 创建任务", "async": true},
+      {"n": 3, "actor": "引擎", "action": "转码泵按并发配置执行 ffmpeg，进度/速度/eta 落任务表", "async": true},
+      {"n": 4, "actor": "用户", "action": "对任务取消/重试/删除/清空已结束", "async": false},
+      {"n": 5, "actor": "用户", "action": "对多短视频创建合集任务或 .ohc 索引", "async": false},
+      {"n": 6, "actor": "播放器", "action": "播放前 GET /api/media/collection/:id/meta 取段索引", "async": true}
+    ],
+    "state_machine": "任务态: queued → running → done | failed | cancelled；kind: transcode | collection",
+    "error_branches": [
+      "参数非法/ffmpeg 未就绪 → 422 + 原因",
+      "运行中删除 → 拒绝（先取消）",
+      "合集元信息缺失 → 播放器不启动，提示未就绪"
+    ]
+  },
+  "acceptance": {
+    "script": "tauri-shell/verify/verify_bug754_transcode_plugin.cjs",
+    "assertions": [
+      "格式转换任务走 /api/media/transcode/jobs 族，与播放代理转码 failures/repair 区分",
+      "产物注册为新条目，源条目与源字节不动",
+      "任务删除/重试/清空/取消的状态约束由后端执行",
+      "合集打包与 .ohc 索引端点与单条转码共存，互不替换"
+    ],
+    "evidence_dir": "tauri-shell/verify/evidence"
+  },
+  "deviations": []
+}

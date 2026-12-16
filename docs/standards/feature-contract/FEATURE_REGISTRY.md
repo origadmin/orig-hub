@@ -17,16 +17,10 @@
 
 ## 2. 断链清单
 
-HARD 6 ｜ CANDIDATE 977
+HARD 0 ｜ CANDIDATE 977
 
 | 规则 | 级别 | 模块 | 证据 | 修复方向 |
 |---|---|---|---|---|
-| B7 | HARD | daemon | actions present, no *.contract.json | Create <feature>.contract.json following 02-TEMPLATE; register in fcs.adapter contract_roots |
-| B7 | HARD | files | actions present, no *.contract.json | Create <feature>.contract.json following 02-TEMPLATE; register in fcs.adapter contract_roots |
-| B7 | HARD | guest | actions present, no *.contract.json | Create <feature>.contract.json following 02-TEMPLATE; register in fcs.adapter contract_roots |
-| B7 | HARD | tauri | actions present, no *.contract.json | Create <feature>.contract.json following 02-TEMPLATE; register in fcs.adapter contract_roots |
-| B7 | HARD | transcode | actions present, no *.contract.json | Create <feature>.contract.json following 02-TEMPLATE; register in fcs.adapter contract_roots |
-| B7 | HARD | usedaemonwatchdog | actions present, no *.contract.json | Create <feature>.contract.json following 02-TEMPLATE; register in fcs.adapter contract_roots |
 | B1 | CANDIDATE | daemon | tauri-shell\src\api\daemon.ts calls /config.tgCredentialSource | Verify live; if valid register in route-contract VERIFIED_MANUAL_ROUTES, else fix call site |
 | B1 | CANDIDATE | daemon | tauri-shell\src\api\daemon.ts calls /downloads/native | Verify live; if valid register in route-contract VERIFIED_MANUAL_ROUTES, else fix call site |
 | B1 | CANDIDATE | media | tauri-shell\src\api\media.ts calls /media/episodes/{} | Verify live; if valid register in route-contract VERIFIED_MANUAL_ROUTES, else fix call site |

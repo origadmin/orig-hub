@@ -1,0 +1,197 @@
+{
+  "identity": {
+    "id": "media.watermark",
+    "name": "水印候选识别、人工补录/纠正与名单三态",
+    "domain": "media",
+    "owner": "",
+    "anchor": "docs/design/specs/feature-watermark-blacklist.md"
+  },
+  "entrypoints": [
+    {
+      "kind": "dialog",
+      "path": "item.edit",
+      "file": "tauri-shell/src/components/media/ItemEditDialog.tsx",
+      "primary": true
+    },
+    {
+      "kind": "section",
+      "path": "settings.watermark-blacklist",
+      "file": "tauri-shell/src/components/SettingsPanel.tsx",
+      "primary": false,
+      "reason_if_secondary": "全局水印名单（黑/白/中间三态）在设置页管理"
+    }
+  ],
+  "display": [
+    {
+      "id": "D1",
+      "widget": "list",
+      "label": "水印候选列表（文字/包围盒/时间跨度/置信度/来源/名单态/原识别文字）",
+      "fields": [
+        "candidates",
+        "id",
+        "itemId",
+        "text",
+        "verdict",
+        "blacklisted",
+        "matchedText",
+        "listState",
+        "source",
+        "confidence",
+        "originalText"
+      ],
+      "source": "S1"
+    },
+    {
+      "id": "D2",
+      "widget": "table",
+      "label": "全局水印名单（文字 / 三态 / 创建时间）",
+      "fields": [
+        "items",
+        "state",
+        "createdAt"
+      ],
+      "source": "S2"
+    }
+  ],
+  "actions": [
+    {
+      "id": "A1",
+      "label": "检测水印候选",
+      "position": "item-watermark-card",
+      "precondition": "条目有可解码字节",
+      "endpoint": "/api/media/items/:id/watermark/detect",
+      "impl": "download-engine/crates/orig-media/src/routes.rs:9382",
+      "result": "OCR/检测结果写入候选表，原厂/第三方裁定权在人",
+      "error": "OCR 不可用/检测失败如实返回，不伪造候选",
+      "status": "wired"
+    },
+    {
+      "id": "A2",
+      "label": "人工补录漏检文字",
+      "position": "item-watermark-card",
+      "precondition": "条目存在且文字非空",
+      "endpoint": "/api/media/items/:id/watermark/candidates/manual",
+      "impl": "download-engine/crates/orig-media/src/routes.rs:9676",
+      "result": "只写候选表（source=manual），不写 item verdict",
+      "error": "空白/非法文字 422 并提示",
+      "status": "wired"
+    },
+    {
+      "id": "A3",
+      "label": "纠正候选文字与正确率 / 裁定候选",
+      "position": "item-watermark-card",
+      "precondition": "候选存在",
+      "endpoint": "/api/media/items/:id/watermark/candidates/:cid",
+      "impl": "download-engine/crates/orig-media/src/routes.rs:9778",
+      "result": "PATCH 更新 text/confidence/verdict，保留 originalText，按需写 item verdict",
+      "error": "非法 verdict 400 并提示",
+      "status": "wired"
+    },
+    {
+      "id": "A4",
+      "label": "忽略候选",
+      "position": "item-watermark-card",
+      "precondition": "候选存在",
+      "endpoint": "/api/media/items/:id/watermark/candidates/:cid",
+      "impl": "download-engine/crates/orig-media/src/routes.rs:9970",
+      "result": "删除候选并返回 itemVerdictWritten",
+      "error": "失败保留候选并提示",
+      "status": "wired"
+    },
+    {
+      "id": "A5",
+      "label": "新增水印名单条目",
+      "position": "settings-watermark-blacklist",
+      "precondition": "文字非空白、非纯标点",
+      "endpoint": "/api/media/watermark-blacklist",
+      "impl": "download-engine/crates/orig-media/src/routes.rs:17515",
+      "result": "重名幂等（ASCII 折叠查重并更新态），返回 id",
+      "error": "空白/纯标点 422 并提示",
+      "status": "wired"
+    },
+    {
+      "id": "A6",
+      "label": "切换名单条目三态（black/white/middle）",
+      "position": "settings-watermark-blacklist",
+      "precondition": "名单条目存在",
+      "endpoint": "/api/media/watermark-blacklist/:id",
+      "impl": "download-engine/crates/orig-media/src/routes.rs:17541",
+      "result": "只改名单条目 state，不识别、不写 item verdict",
+      "error": "非法 state 400 并提示",
+      "status": "wired"
+    },
+    {
+      "id": "A7",
+      "label": "删除名单条目",
+      "position": "settings-watermark-blacklist",
+      "precondition": "名单条目存在",
+      "endpoint": "/api/media/watermark-blacklist/:id",
+      "impl": "download-engine/crates/orig-media/src/routes.rs:17555",
+      "result": "删除名单条目并刷新列表",
+      "error": "失败保留条目并提示",
+      "status": "wired"
+    }
+  ],
+  "data_sources": [
+    {
+      "id": "S1",
+      "endpoint": "/api/media/items/:id/watermark/candidates",
+      "method": "GET",
+      "provider": "tauri-shell/src/api/media.ts:1672",
+      "impl": "download-engine/crates/orig-media/src/routes.rs:8461",
+      "provides": [
+        "candidates",
+        "id",
+        "itemId",
+        "text",
+        "verdict",
+        "blacklisted",
+        "matchedText",
+        "listState",
+        "source",
+        "confidence",
+        "originalText"
+      ],
+      "truth_source": "watermark_candidate 表 + watermark_blacklist 实时派生（不落库）"
+    },
+    {
+      "id": "S2",
+      "endpoint": "/api/media/watermark-blacklist",
+      "method": "GET",
+      "provider": "tauri-shell/src/api/media.ts:2887",
+      "impl": "download-engine/crates/orig-media/src/routes.rs:17491",
+      "provides": [
+        "items",
+        "state",
+        "createdAt"
+      ],
+      "truth_source": "watermark_blacklist 表（state=black/white/middle）"
+    }
+  ],
+  "flow": {
+    "steps": [
+      {"n": 1, "actor": "用户", "action": "在条目详情触发水印检测", "async": false},
+      {"n": 2, "actor": "引擎", "action": "POST /detect 跑 OCR/检测并写候选表", "async": true},
+      {"n": 3, "actor": "用户", "action": "查看候选列表，人工补录漏检或纠正文字/正确率", "async": false},
+      {"n": 4, "actor": "前端", "action": "POST /candidates/manual 或 PATCH /candidates/:cid", "async": true},
+      {"n": 5, "actor": "用户", "action": "在设置页维护全局水印名单三态", "async": false},
+      {"n": 6, "actor": "前端", "action": "POST/PATCH/DELETE /api/media/watermark-blacklist", "async": true}
+    ],
+    "state_machine": "候选 source: ocr | manual；名单 state: black | white | middle；候选 listState: new | black | white | middle",
+    "error_branches": [
+      "OCR 不可用 → 检测失败如实提示，候选列表不伪造",
+      "人工补录只写候选表，不直接改 item verdict",
+      "重名名单条目幂等更新态而非重复插入"
+    ]
+  },
+  "acceptance": {
+    "script": "tauri-shell/verify/verify_bug1377_manual_watermark_correction.cjs",
+    "assertions": [
+      "人工补录/纠正写候选表并保留 originalText 与 confidence",
+      "名单 state 与 item verdict 正交，改名单不写 verdict",
+      "重名名单条目幂等，空白/纯标点 422"
+    ],
+    "evidence_dir": "tauri-shell/verify/evidence"
+  },
+  "deviations": []
+}

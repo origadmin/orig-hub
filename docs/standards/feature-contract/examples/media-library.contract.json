@@ -1,0 +1,198 @@
+{
+  "identity": {
+    "id": "media.library",
+    "name": "媒体库条目、剧集、标签与标记",
+    "domain": "media",
+    "owner": "",
+    "anchor": "docs/design/specs/feature-media-library-visibility.md"
+  },
+  "entrypoints": [
+    {
+      "kind": "route",
+      "path": "/items",
+      "file": "tauri-shell/src/components/MediaLibraryPanel.tsx",
+      "primary": true
+    },
+    {
+      "kind": "route",
+      "path": "/series",
+      "file": "tauri-shell/src/components/media/SeriesDetail.tsx",
+      "primary": false,
+      "reason_if_secondary": "剧集详情展示分集与来源，条目编辑在 ItemEditDialog"
+    }
+  ],
+  "display": [
+    {
+      "id": "D1",
+      "widget": "grid",
+      "label": "媒体库条目列表（条目 / 总数）",
+      "fields": [
+        "items",
+        "total"
+      ],
+      "source": "S1"
+    },
+    {
+      "id": "D2",
+      "widget": "stats",
+      "label": "媒体库统计（条目 / 视频 / 图片 / 音频 / 文件 / 剧集 / 标签 / 收藏 / 总大小）",
+      "fields": [
+        "stats",
+        "videos",
+        "photos",
+        "audios",
+        "series",
+        "tags",
+        "totalSize"
+      ],
+      "source": "S2"
+    },
+    {
+      "id": "D3",
+      "widget": "list",
+      "label": "剧集 / 标签 / 标记 列表",
+      "fields": [
+        "series",
+        "tags",
+        "marks"
+      ],
+      "source": "S3"
+    }
+  ],
+  "actions": [
+    {
+      "id": "A1",
+      "label": "编辑条目（标题/内容类型/水印判定等）",
+      "position": "item-edit-dialog",
+      "precondition": "条目存在",
+      "endpoint": "/api/media/items/:id",
+      "impl": "download-engine/crates/orig-media/src/routes.rs:6765",
+      "result": "PATCH 写回条目并刷新列表/详情",
+      "error": "非法字段 400/422 并就地提示",
+      "status": "wired"
+    },
+    {
+      "id": "A2",
+      "label": "删除条目",
+      "position": "item-edit-dialog",
+      "precondition": "条目存在且用户确认",
+      "endpoint": "/api/media/items/:id",
+      "impl": "download-engine/crates/orig-media/src/routes.rs:6841",
+      "result": "删除条目并刷新列表",
+      "error": "失败保留条目并提示",
+      "status": "wired"
+    },
+    {
+      "id": "A3",
+      "label": "设置条目标签",
+      "position": "item-edit-dialog",
+      "precondition": "标签 id 列表合法",
+      "endpoint": "/api/media/items/:id/tags",
+      "impl": "download-engine/crates/orig-media/src/routes.rs:7160",
+      "result": "替换条目关联标签并刷新",
+      "error": "失败保留原标签并提示",
+      "status": "wired"
+    },
+    {
+      "id": "A4",
+      "label": "设置条目标记（独立表，与标签零共享）",
+      "position": "item-edit-dialog",
+      "precondition": "标记 id 列表合法",
+      "endpoint": "/api/media/items/:id/marks",
+      "impl": "download-engine/crates/orig-media/src/routes.rs:17627",
+      "result": "替换条目关联标记并刷新",
+      "error": "失败保留原标记并提示",
+      "status": "wired"
+    },
+    {
+      "id": "A5",
+      "label": "新建剧集",
+      "position": "series-toolbar",
+      "precondition": "标题非空",
+      "endpoint": "/api/media/series",
+      "impl": "download-engine/crates/orig-media/src/routes.rs:16116",
+      "result": "创建剧集并返回 id",
+      "error": "重名/非法标题如实报错",
+      "status": "wired"
+    },
+    {
+      "id": "A6",
+      "label": "扫描本地目录导入",
+      "position": "settings-scan",
+      "precondition": "目录位于受管根内",
+      "endpoint": "/api/media/scan",
+      "impl": "download-engine/crates/orig-media/src/routes.rs:17661",
+      "result": "返回扫描到的本地文件列表供导入",
+      "error": "越界/不可读目录如实报错",
+      "status": "wired"
+    }
+  ],
+  "data_sources": [
+    {
+      "id": "S1",
+      "endpoint": "/api/media/items",
+      "method": "GET",
+      "provider": "tauri-shell/src/api/media.ts:1510",
+      "impl": "download-engine/crates/orig-media/src/routes.rs:6019",
+      "provides": [
+        "items",
+        "total"
+      ],
+      "truth_source": "media_item 表（过滤与 total 同源）"
+    },
+    {
+      "id": "S2",
+      "endpoint": "/api/media/stats",
+      "method": "GET",
+      "provider": "tauri-shell/src/api/media.ts:1565",
+      "impl": "download-engine/crates/orig-media/src/routes.rs:6060",
+      "provides": [
+        "stats",
+        "videos",
+        "photos",
+        "audios",
+        "series",
+        "tags",
+        "totalSize"
+      ],
+      "truth_source": "media_item / media_series / media_tag 聚合统计"
+    },
+    {
+      "id": "S3",
+      "endpoint": "/api/media/series",
+      "method": "GET",
+      "provider": "tauri-shell/src/api/media.ts:1934",
+      "impl": "download-engine/crates/orig-media/src/routes.rs:16071",
+      "provides": [
+        "series",
+        "tags",
+        "marks"
+      ],
+      "truth_source": "media_series / media_tag / media_mark 表"
+    }
+  ],
+  "flow": {
+    "steps": [
+      {"n": 1, "actor": "前端", "action": "进入媒体库请求 S1 条目列表与 S2 统计", "async": false},
+      {"n": 2, "actor": "用户", "action": "按 kind/内容类型/水印判定/标签筛选（服务端过滤与 total 同源）", "async": false},
+      {"n": 3, "actor": "用户", "action": "打开条目编辑对话框修改并保存", "async": false},
+      {"n": 4, "actor": "前端", "action": "PATCH /api/media/items/:id 后失效缓存并刷新列表", "async": true}
+    ],
+    "state_machine": "",
+    "error_branches": [
+      "空列表 → 空态文案，不渲染假条目",
+      "筛选请求失败保留上次结果并提示",
+      "写操作成功后 invalidateCache + notifyMediaChanged"
+    ]
+  },
+  "acceptance": {
+    "script": "tauri-shell/verify/verify_bug138_media_list_cache.cjs",
+    "assertions": [
+      "条目列表过滤与 total 同源（服务端过滤）",
+      "标签与标记分表存储，互不共享",
+      "条目/剧集写操作后缓存失效并刷新列表"
+    ],
+    "evidence_dir": "tauri-shell/verify/evidence"
+  },
+  "deviations": []
+}

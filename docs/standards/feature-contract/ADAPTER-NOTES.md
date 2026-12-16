@@ -119,6 +119,16 @@ python scripts/scan-features.py --root . --adapter docs/standards/feature-contra
 | `share-service.contract.json` | 共享服务开关与配置 | `docs/design/specs/feature-share.md` | `domains/share/SharePanel.tsx` / `ShareSettings.tsx` | `/api/share/status`、`/api/share/config`、`/api/share/firewall/allow`、`/api/interfaces` |
 | `share-token.contract.json` | 共享访问令牌与邀请链接 | `docs/design/specs/feature-share.md` | `domains/share/SharePanel.tsx` | `/api/share/token`、`/api/share/token/rotate`、`/api/share/invite` |
 | `share-access-events.contract.json` | 共享访问记录 | `docs/design/specs/feature-share.md` | `domains/share/SharePanel.tsx` | `/api/share/access-events` |
+| `daemon-downloads.contract.json` | 下载域统一列表与任务控制 | `docs/design/specs/feature-download.md` | `domains/download/DownloadPanel.tsx` / `AddDownloadDialog.tsx` | `/api/downloads`、`/api/downloads/:id`、`/api/downloads/bulk`、`probe-path`、`retry`、`redownload` |
+| `daemon-config.contract.json` | daemon 配置读写与设置面 | `docs/design/specs/config-layering-release-artifacts.md` | `components/SettingsPanel.tsx` | `/api/config`、`/api/config/*`、`/api/proxy/verify`、`/api/interfaces`、`/api/fs/dirs` |
+| `daemon-plugins.contract.json` | 插件生命周期与插件页数据代理 | `docs/design/specs/feature-plugins.md` | `SettingsPanel.tsx` / `components/plugins/PluginTable.tsx` / `shell/PluginPage.tsx` | `/api/plugins/*`、`/api/plugin/:id/*rest` |
+| `transcode-jobs.contract.json` | 格式转换任务、合集打包与 .ohc 索引 | `docs/design/specs/feature-transcode-budget.md` | `domains/plugins/TranscodePanel.tsx` | `/api/media/transcode/jobs*`、`/api/media/transcode/queue`、`/api/media/transcode/active`、`/api/media/collection/:id/meta`、`/api/media/ohc` |
+| `tauri-daemon-lifecycle.contract.json` | 桌面壳守护的 daemon 生命周期与窗口置顶 | `docs/design/specs/daemon-keepalive.md` | `shell/BootGate.tsx` / `shell/EngineStatusPopover.tsx` | IPC：`daemon_status`、`ensure_daemon`、`restart_daemon`、`stop_daemon`、`set_window_always_on_top` |
+| `daemon-watchdog.contract.json` | 壳侧 daemon 保活看门狗恢复提示 | `docs/design/specs/daemon-keepalive.md` | `shell/MainLayout.tsx` / `api/useDaemonWatchdog.ts` | Tauri 事件 `daemon-watchdog-recovered` + IPC `daemon_status` |
+| `files-managed-outputs.contract.json` | 受管下载根成品文件枚举与删除 | `docs/design/specs/feature-download.md` | `domains/files/FilesPanel.tsx` | `/api/files`（GET/DELETE） |
+| `guest-readonly-browse.contract.json` | 共享访客只读浏览 | `docs/design/specs/feature-share.md` | `tauri-shell/src/guest.tsx` | `/s/browse`、`/s/items/:id/raw` |
+| `media-library.contract.json` | 媒体库条目、剧集、标签与标记 | `docs/design/specs/feature-media-library-visibility.md` | `components/MediaLibraryPanel.tsx` / `components/media/SeriesDetail.tsx` | `/api/media/items*`、`/api/media/stats`、`/api/media/series`、`/api/media/tags`、`/api/media/marks`、`/api/media/scan` |
+| `media-watermark.contract.json` | 水印候选识别、人工补录/纠正与名单三态 | `docs/design/specs/feature-watermark-blacklist.md` | `components/media/ItemEditDialog.tsx` / `SettingsPanel.tsx` | `/api/media/items/:id/watermark/*`、`/api/media/watermark-blacklist*` |
 
 ### 7.1 第 1 批执行记录（2026-12-16）
 
@@ -126,3 +136,15 @@ python scripts/scan-features.py --root . --adapter docs/standards/feature-contra
 - `scan-features.py` B7 HARD：**9 → 6**（已解除 `tg`、`share`、`tgreaddedup`；剩余 `daemon`、`files`、`guest`、`tauri`、`transcode`、`usedaemonwatchdog` 归第 2/3 批）。
 - 说明：B7 判定是 `mod in domain or domain in mod` 的子串匹配，`identity.domain="tg"` 会连带掩盖 `tgreaddedup`。为免子串误绿，本批同步产出 `tg-read-dedup.contract.json`（`domain="tgreaddedup"`），该条基线缩减是真实覆盖而非误匹配。
 - 待补批次：第 2 批 `daemon`、`transcode`（并核对 `tauri` / `useDaemonWatchdog` 归属）；第 3 批 `media` 其余功能、`files`、`guest`。
+
+### 7.2 第 2 批执行记录（2026-12-16）
+
+- 新增 6 份契约：`daemon-downloads`、`daemon-config`、`daemon-plugins`、`transcode-jobs`、`tauri-daemon-lifecycle`、`daemon-watchdog`（`tauri` / `useDaemonWatchdog` 归属：均为桌面壳 IPC 薄封装，各立一份功能契约，不并入 daemon 域）。
+- `check-fcs.py` **PASS 17 contract(s) / 0 violations**。
+- `scan-features.py` B7 HARD：**6 → 2**（已解除 `daemon`、`transcode`、`tauri`、`usedaemonwatchdog`；剩余 `files`、`guest`）。
+
+### 7.3 第 3 批执行记录（2026-12-16）
+
+- 新增 4 份契约：`files-managed-outputs`、`guest-readonly-browse`、`media-library`、`media-watermark`（`tgReadDedup` 已在第 1 批补齐；`media` 其余功能按既有 spec 继续分批，B7 模块级缺口已闭合）。
+- `check-fcs.py` **PASS 21 contract(s) / 0 violations**。
+- `scan-features.py` B7 HARD：**2 → 0**（基线 `fcs.registry.baseline.json` 已缩为空数组）；全仓 CANDIDATE=977 维持 §4 分诊结论（B1/B5/B6 存量，无新增）。

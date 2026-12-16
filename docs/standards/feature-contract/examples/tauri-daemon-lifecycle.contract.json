@@ -1,0 +1,139 @@
+{
+  "identity": {
+    "id": "tauri.daemon-lifecycle",
+    "name": "桌面壳守护的 daemon 生命周期与窗口置顶",
+    "domain": "tauri",
+    "owner": "",
+    "anchor": "docs/design/specs/daemon-keepalive.md"
+  },
+  "entrypoints": [
+    {
+      "kind": "gate",
+      "path": "boot.gate",
+      "file": "tauri-shell/src/shell/BootGate.tsx",
+      "primary": true
+    },
+    {
+      "kind": "popover",
+      "path": "shell.engine-status",
+      "file": "tauri-shell/src/shell/EngineStatusPopover.tsx",
+      "primary": false,
+      "reason_if_secondary": "引擎状态浮层展示 daemonStatus 并提供重启引擎入口"
+    }
+  ],
+  "display": [
+    {
+      "id": "D1",
+      "widget": "status-card",
+      "label": "daemon 权威身份（alive / port / managed / pid / version）",
+      "fields": [
+        "alive",
+        "port",
+        "managed",
+        "pid",
+        "version"
+      ],
+      "source": "S1"
+    }
+  ],
+  "actions": [
+    {
+      "id": "A1",
+      "label": "确保 daemon 运行（3 次有界重试）",
+      "position": "boot-gate",
+      "precondition": "Tauri 宿主环境；每次失败先探 daemonStatus 再决定是否重拉",
+      "endpoint": "ipc:ensure_daemon",
+      "impl": "tauri-shell/src-tauri/src/lib.rs:704",
+      "result": "返回 {started, port, reason}；已自行起来时返回 started=false + already-running",
+      "error": "3 次封顶后抛出最后一次错误，界面进入离线态而非无限等待",
+      "status": "wired"
+    },
+    {
+      "id": "A2",
+      "label": "重启引擎",
+      "position": "engine-status-popover",
+      "precondition": "Tauri 宿主环境",
+      "endpoint": "ipc:restart_daemon",
+      "impl": "tauri-shell/src-tauri/src/lib.rs:1120",
+      "result": "重启常驻引擎并返回新的 DaemonStatus",
+      "error": "重启失败如实返回错误并保留当前状态",
+      "status": "wired"
+    },
+    {
+      "id": "A3",
+      "label": "停止由本应用托管的 daemon",
+      "position": "engine-status-popover",
+      "precondition": "daemon 由本壳托管（managed=true）",
+      "endpoint": "ipc:stop_daemon",
+      "impl": "tauri-shell/src-tauri/src/lib.rs:1095",
+      "result": "停止托管 daemon",
+      "error": "失败返回错误字符串",
+      "status": "wired"
+    },
+    {
+      "id": "A4",
+      "label": "切换窗口置顶",
+      "position": "titlebar",
+      "precondition": "Tauri 宿主环境",
+      "endpoint": "ipc:set_window_always_on_top",
+      "impl": "tauri-shell/src-tauri/src/lib.rs:1157",
+      "result": "设置并返回窗口置顶布尔值",
+      "error": "失败返回错误字符串",
+      "status": "wired"
+    }
+  ],
+  "data_sources": [
+    {
+      "id": "S1",
+      "endpoint": "ipc:daemon_status",
+      "method": "IPC",
+      "provider": "tauri-shell/src/api/tauri.ts:5",
+      "impl": "tauri-shell/src-tauri/src/lib.rs:688",
+      "provides": [
+        "alive",
+        "port",
+        "managed",
+        "pid",
+        "version"
+      ],
+      "truth_source": "Tauri 宿主 DaemonState（托管状态 + /health 自报版本）"
+    },
+    {
+      "id": "S2",
+      "endpoint": "ipc:ensure_daemon",
+      "method": "IPC",
+      "provider": "tauri-shell/src/api/tauri.ts:10",
+      "impl": "tauri-shell/src-tauri/src/lib.rs:704",
+      "provides": [
+        "started",
+        "port",
+        "reason"
+      ],
+      "truth_source": "Tauri 宿主拉起 daemon 的返回值（就绪等待有上限）"
+    }
+  ],
+  "flow": {
+    "steps": [
+      {"n": 1, "actor": "前端", "action": "BootGate 并发：端口自愈/读 /api/config 与 ensureDaemonReady()", "async": true},
+      {"n": 2, "actor": "宿主", "action": "ensure_daemon 拉起或复用常驻 daemon，等待就绪（有上限）", "async": true},
+      {"n": 3, "actor": "前端", "action": "成功后用 daemonStatus 补充身份信息（失败不阻断启动）", "async": true},
+      {"n": 4, "actor": "用户", "action": "在引擎状态浮层点击重启引擎", "async": false}
+    ],
+    "state_machine": "daemon: stopped → starting → ready；managed=true 表示本壳拉起，复用常驻实例为 false",
+    "error_branches": [
+      "ensure_daemon 失败 → 3 次有界重试（1s/3s 退避），仍失败则界面进入离线态",
+      "daemonStatus 失败 → 非致命，不拦住启动",
+      "非 Tauri 环境调用 IPC → 由调用方兜底提示"
+    ]
+  },
+  "acceptance": {
+    "script": "tauri-shell/verify/verify_bug1096_boot_gate_tg_timeout.cjs",
+    "assertions": [
+      "启动门不把 TG 就绪当 daemon 就绪的阻塞条件，TG 超时不影响主界面",
+      "ensureDaemonReady 为 3 次有界重试，每次失败先探 daemonStatus 避免重复拉起",
+      "重启引擎为常驻引擎唯一显式出口，返回新 DaemonStatus"
+    ],
+    "evidence_dir": "tauri-shell/verify/evidence"
+  },
+  "deviations": []
+}

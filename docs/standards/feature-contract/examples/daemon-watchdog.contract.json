@@ -1,0 +1,95 @@
+{
+  "identity": {
+    "id": "daemon.watchdog",
+    "name": "壳侧 daemon 保活看门狗恢复提示",
+    "domain": "usedaemonwatchdog",
+    "owner": "",
+    "anchor": "docs/design/specs/daemon-keepalive.md"
+  },
+  "entrypoints": [
+    {
+      "kind": "hook",
+      "path": "app.shell",
+      "file": "tauri-shell/src/shell/MainLayout.tsx",
+      "primary": true
+    },
+    {
+      "kind": "module",
+      "path": "api.useDaemonWatchdog",
+      "file": "tauri-shell/src/api/useDaemonWatchdog.ts",
+      "primary": false,
+      "reason_if_secondary": "事件监听与 toast 逻辑封装在 useDaemonWatchdogEvents，由 MainLayout 挂载一次"
+    }
+  ],
+  "display": [
+    {
+      "id": "D1",
+      "widget": "toast",
+      "label": "引擎被看门狗自动拉起后的用户提示",
+      "fields": [
+        "recovered"
+      ],
+      "source": "S1"
+    }
+  ],
+  "actions": [
+    {
+      "id": "A1",
+      "label": "监听看门狗恢复事件",
+      "position": "app-shell",
+      "precondition": "Tauri 宿主环境（非 Tauri 直接不注册）",
+      "endpoint": "",
+      "impl": "tauri-shell/src/api/useDaemonWatchdog.ts:18",
+      "result": "收到 daemon-watchdog-recovered 事件后刷新权威引擎身份并弹 toast；卸载自动释放监听",
+      "error": "监听注册失败静默忽略，不阻断应用启动",
+      "status": "wired"
+    },
+    {
+      "id": "A2",
+      "label": "恢复后刷新权威引擎身份",
+      "position": "app-shell",
+      "precondition": "收到恢复事件",
+      "endpoint": "ipc:daemon_status",
+      "impl": "tauri-shell/src-tauri/src/lib.rs:688",
+      "result": "setDaemon 写入最新端口/启动时刻，提示用户刚才发生过中断",
+      "error": "刷新失败静默忽略，不覆盖已有状态",
+      "status": "wired"
+    }
+  ],
+  "data_sources": [
+    {
+      "id": "S1",
+      "endpoint": "tauri://event/daemon-watchdog-recovered",
+      "method": "LISTEN",
+      "provider": "tauri-shell/src/api/useDaemonWatchdog.ts:18",
+      "impl": "tauri-shell/src-tauri/src/lib.rs:838",
+      "provides": [
+        "recovered"
+      ],
+      "truth_source": "Rust 侧 spawn_daemon_watchdog 的 app.emit 事件（含 at/reason）"
+    }
+  ],
+  "flow": {
+    "steps": [
+      {"n": 1, "actor": "宿主", "action": "daemon 崩溃后被看门狗自动拉起并 emit daemon-watchdog-recovered", "async": true},
+      {"n": 2, "actor": "前端", "action": "useDaemonWatchdogEvents 收到事件", "async": false},
+      {"n": 3, "actor": "前端", "action": "调 daemonStatus 刷新权威身份并弹 autoRestarted toast", "async": true}
+    ],
+    "state_machine": "",
+    "error_branches": [
+      "非 Tauri 环境 → 不注册监听",
+      "daemonStatus 失败 → 忽略刷新，不阻断 toast",
+      "组件卸载 → 释放监听，停止后续 setState"
+    ]
+  },
+  "acceptance": {
+    "script": "tauri-shell/verify/verify_bug1237_stale_daemon.cjs",
+    "assertions": [
+      "只在 Tauri 宿主注册监听，事件名与 Rust 侧 emit 对齐",
+      "收到恢复事件后用 daemonStatus 刷新端口/身份再提示用户",
+      "卸载时释放监听，不向已卸载组件写状态"
+    ],
+    "evidence_dir": "tauri-shell/verify/evidence"
+  },
+  "deviations": []
+}

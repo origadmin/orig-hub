@@ -1,0 +1,94 @@
+{
+  "identity": {
+    "id": "files.managed-outputs",
+    "name": "受管下载根成品文件枚举与删除",
+    "domain": "files",
+    "owner": "",
+    "anchor": "docs/design/specs/feature-download.md"
+  },
+  "entrypoints": [
+    {
+      "kind": "route",
+      "path": "/files",
+      "file": "tauri-shell/src/domains/files/FilesPanel.tsx",
+      "primary": true
+    }
+  ],
+  "display": [
+    {
+      "id": "D1",
+      "widget": "table",
+      "label": "受管成品文件列表（受管根 / 路径 / 文件名 / 扩展名 / 分类 / 粗类型 / 大小 / 修改时间）",
+      "fields": [
+        "roots",
+        "files",
+        "path",
+        "name",
+        "ext",
+        "category",
+        "kind",
+        "size",
+        "modified_at"
+      ],
+      "source": "S1"
+    }
+  ],
+  "actions": [
+    {
+      "id": "A1",
+      "label": "删除受管成品文件",
+      "position": "files-row-actions",
+      "precondition": "文件位于受管根边界内且用户确认",
+      "endpoint": "/api/files",
+      "impl": "download-engine/crates/orig-daemon/src/files.rs:303",
+      "result": "删除文件本体并刷新列表",
+      "error": "越出受管根被边界守卫拒绝，失败如实报错",
+      "status": "wired"
+    }
+  ],
+  "data_sources": [
+    {
+      "id": "S1",
+      "endpoint": "/api/files",
+      "method": "GET",
+      "provider": "tauri-shell/src/api/files.ts:98",
+      "impl": "download-engine/crates/orig-daemon/src/files.rs:282",
+      "provides": [
+        "roots",
+        "files",
+        "path",
+        "name",
+        "ext",
+        "category",
+        "kind",
+        "size",
+        "modified_at"
+      ],
+      "truth_source": "受管下载根 FS 枚举（含用户手动放入的文件；与 media_item 按绝对路径去重合并）"
+    }
+  ],
+  "flow": {
+    "steps": [
+      {"n": 1, "actor": "前端", "action": "打开文件域请求 GET /api/files", "async": false},
+      {"n": 2, "actor": "引擎", "action": "枚举受管根成品并带出分类/类型/大小/mtime", "async": false},
+      {"n": 3, "actor": "用户", "action": "点击删除并确认", "async": false},
+      {"n": 4, "actor": "前端", "action": "DELETE /api/files {path}，成功后刷新列表", "async": true}
+    ],
+    "state_machine": "",
+    "error_branches": [
+      "无受管根 → roots=[]（与「根下没有成品」区分，不冒充空结果）",
+      "路径越出受管根 → 边界守卫拒绝删除",
+      "size=0 → 照常显示并带缺字节标记"
+    ]
+  },
+  "acceptance": {
+    "script": "tauri-shell/verify/verify_bug299_files_explorer_list.cjs",
+    "assertions": [
+      "文件域数据源是 daemon GET /api/files（不是 orig-tg 媒体端点）",
+      "受管成品与已登记媒体按绝对路径去重合并，一侧不吃掉另一侧",
+      "删除受管根边界守卫生效"
+    ],
+    "evidence_dir": "tauri-shell/verify/evidence"
+  },
+  "deviations": []
+}

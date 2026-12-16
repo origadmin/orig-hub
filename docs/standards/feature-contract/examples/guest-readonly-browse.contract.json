@@ -1,0 +1,120 @@
+{
+  "identity": {
+    "id": "guest.readonly-browse",
+    "name": "共享访客只读浏览（剧集/散片分类与就地预览）",
+    "domain": "guest",
+    "owner": "",
+    "anchor": "docs/design/specs/feature-share.md"
+  },
+  "entrypoints": [
+    {
+      "kind": "route",
+      "path": "/s/",
+      "file": "tauri-shell/src/guest.tsx",
+      "primary": true
+    }
+  ],
+  "display": [
+    {
+      "id": "D1",
+      "widget": "list",
+      "label": "访客只读列表（视图 / 分类 / 计数 / 分页 / 排序 / 剧集 / 分集条目）",
+      "fields": [
+        "view",
+        "category",
+        "counts",
+        "total",
+        "pages",
+        "page",
+        "page_size",
+        "sort",
+        "series",
+        "entries"
+      ],
+      "source": "S1"
+    }
+  ],
+  "actions": [
+    {
+      "id": "A1",
+      "label": "浏览 / 搜索 / 续页 / 排序",
+      "position": "guest-list",
+      "precondition": "请求携带有效令牌（?token= 或 Authorization: Bearer）",
+      "endpoint": "/s/browse",
+      "impl": "download-engine/crates/orig-daemon/src/share.rs:913",
+      "result": "返回剧集或分集/散片分页数据；sort 按读法白名单下推 SQL",
+      "error": "无/错令牌 401 不泄露条目是否存在；跨读法或未知 sort 422",
+      "status": "wired"
+    },
+    {
+      "id": "A2",
+      "label": "就地预览原始字节",
+      "position": "guest-viewer",
+      "precondition": "条目可预览且令牌有效",
+      "endpoint": "/s/items/:id/raw",
+      "impl": "download-engine/crates/orig-daemon/src/share.rs:1482",
+      "result": "复用 serve_local_file 返回字节（支持 Range 206 / ETag / MIME）",
+      "error": "越出 allowed_roots 404；非 GET/HEAD 405；无令牌 401",
+      "status": "wired"
+    }
+  ],
+  "data_sources": [
+    {
+      "id": "S1",
+      "endpoint": "/s/browse",
+      "method": "GET",
+      "provider": "tauri-shell/src/api/guest.ts:122",
+      "impl": "download-engine/crates/orig-daemon/src/share.rs:913",
+      "provides": [
+        "view",
+        "category",
+        "counts",
+        "total",
+        "pages",
+        "page",
+        "page_size",
+        "sort",
+        "series",
+        "entries"
+      ],
+      "truth_source": "媒体库只读投影（剧集 + 四类未归入剧集的散片；counts 与列表同谓词）"
+    },
+    {
+      "id": "S2",
+      "endpoint": "/s/items/:id/raw",
+      "method": "GET",
+      "provider": "tauri-shell/src/api/guest.ts:143",
+      "impl": "download-engine/crates/orig-daemon/src/share.rs:1482",
+      "provides": [
+        "rawUrl"
+      ],
+      "truth_source": "受管库文件（serve_local_file 同源 Range/ETag/MIME）"
+    }
+  ],
+  "flow": {
+    "steps": [
+      {"n": 1, "actor": "访客", "action": "打开 /s/ 链接（无令牌渲染令牌门，带 ?token= 直达列表）", "async": false},
+      {"n": 2, "actor": "前端", "action": "GET /s/browse 取当前视图分页数据与 counts", "async": true},
+      {"n": 3, "actor": "访客", "action": "切换分类/搜索/排序或滚到底自动续页（追加）", "async": false},
+      {"n": 4, "actor": "访客", "action": "点击可预览条目在浮层内就地播放/放大", "async": false},
+      {"n": 5, "actor": "前端", "action": "用 /s/items/:id/raw 作为媒体源（Range 支持拖动进度条）", "async": true}
+    ],
+    "state_machine": "视图: view=series（剧集墙）| view=items（分集或散片按 kind）",
+    "error_branches": [
+      "无/错令牌 → /s/* 一律 401；页面退回令牌门并给可读错误",
+      "series 与 kind 同给 / 未知 kind / 跨读法 sort → 422",
+      "无打包下载端点（/s/series/:id/zip 404），页面零下载锚点"
+    ]
+  },
+  "acceptance": {
+    "script": "tauri-shell/verify/verify_bug1045_static_site.cjs",
+    "assertions": [
+      "访客页由 WEB 前端静态站点提供，daemon 只保留 /s/browse 与 /s/items/:id/raw",
+      "无令牌也有画面（令牌门），带令牌直达列表，错令牌退回门",
+      "分类 counts 与列表 total 同源，四类之和 = 散片总数",
+      "raw 支持 Range 206；页面零下载入口、无 zip 端点"
+    ],
+    "evidence_dir": "tauri-shell/verify/evidence"
+  },
+  "deviations": []
+}
