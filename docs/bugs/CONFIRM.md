@@ -828,7 +828,7 @@ BUG-1364 V1=OK V2=OK V3=OK
 BUG-1364 V4=OK V5=OK
 ```
 
-桌面端 bin 本轮未替换（M37 为纯前端改动），等待用户授权出 bin；当前桌面端仍是 `63219759` 之前的版本。
+桌面端 bin 已替换（用户授权）：`python scripts/hub.py release stop` 停 release 后 `bash scripts/deliver.sh` 重打壳，`check-delivery.py PASS`（bin/orig-hub.exe 2026-12-16 13:49:23 ≥ 最新源码 13:38:33）；`bin/orig-hub.exe` sha256 `20a56f3ca17641a6f1187960ac891e7bd67ff2b8e22a1be36f95ab968f6f392f`，probe 无占用无 pending，sidecar 哈希未变（`3111caa7` / `49d0d086`）。release 当前 DOWN，双击 `bin/orig-hub.exe` 验收。
 
 ## 四十六、2026-12-14 选择浮条位置与功能设计错误（BUG-1367，实现待验收）
 
