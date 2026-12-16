@@ -1,0 +1,80 @@
+{
+  "_template": "FCL adapter template - copy to <project-root>/fcs.adapter.json and fill EVERY placeholder by inspecting the target project. Never copy values from another project.",
+  "_bundle": {
+    "source": "<source-project, e.g. orig-cms-ee>",
+    "source_commit": "<git commit hash of source at copy time>",
+    "scope": "common",
+    "expiry": "<date after which provenance must be re-evaluated>",
+    "direction": "source->project"
+  },
+  "project": "<project-id>",
+  "contract_roots": ["<dir-where-feature-contracts-live>"],
+  "path_base": ".",
+  "deviation_baseline": "fcs.deviations.json",
+  "endpoint_contract": {
+    "file": "<generated-endpoint-types-file>",
+    "prefix": "<endpoint-prefix, e.g. /api/v1; empty string if none>",
+    "note": "The target project's generated transport-contract artifact; endpoint existence is judged against it."
+  },
+  "source_roots": {
+    "frontend": "<frontend-source-root>",
+    "backend": "<backend-source-root>",
+    "acceptance": "<acceptance-tests-root>"
+  },
+  "checks": ["schema-structural", "fields-provided", "paths-exist", "deviations-ratchet"],
+  "enumeration": {
+    "routes": {
+      "root": "<route-definition-root>",
+      "glob": "<route-file-glob, e.g. **/*.tsx>",
+      "pattern": "<regex capturing route path from file>"
+    },
+    "api_actions": {
+      "root": "<api-client-root>",
+      "glob": "<api-client-glob, e.g. *.ts>",
+      "exclude_glob": "<test-file-glob, e.g. *.test.ts>",
+      "object_method_pattern": "<regex capturing object-literal method names>",
+      "fn_pattern": "<regex capturing exported function/const names>",
+      "url_pattern": "<regex capturing called URL literals>"
+    },
+    "proto_rpcs": {
+      "root": "<rpc-definition-root>",
+      "glob": "<rpc-file-glob, e.g. **/*.proto>",
+      "service_pattern": "<regex capturing service name>",
+      "rpc_pattern": "<regex capturing rpc name>"
+    },
+    "handlers": {
+      "roots": ["<backend-roots-that-register-routes>"],
+      "glob": "<source-file-glob, e.g. **/*.go>",
+      "route_pattern": "<regex capturing route string literals>"
+    },
+    "entities": {
+      "root": "<schema-entity-root>",
+      "glob": "<schema-file-glob, e.g. *.go>"
+    },
+    "configs": {
+      "root": "<service-config-root>",
+      "glob": "<config-file-glob, e.g. */config.yaml>",
+      "consumer_roots": ["<roots-of-config-consuming-code>"],
+      "jwt_reader_hint": "<regex identifying code that reads JWT/auth config; empty string if N/A>"
+    },
+    "locales": {
+      "root": "<locale-root>",
+      "reference": "<reference-language-file, e.g. zh.json>",
+      "glob": "<locale-file-glob, e.g. *.json>"
+    },
+    "acceptance": {
+      "root": "<acceptance-root>"
+    },
+    "dual_impl": {
+      "ce_roots": ["<community-edition-source-roots>"],
+      "ee_roots": ["<enterprise-edition-source-roots>"],
+      "file_glob": "<source-file-glob>",
+      "strip_suffixes": ["<suffixes-stripped-from-filenames, e.g. _handler, .go>"]
+    },
+    "normalize": {
+      "drop_suffixes": ["<name-suffixes-to-strip, e.g. service, api>"],
+      "drop_prefixes": ["<name-prefixes-to-strip, e.g. admin, public>"],
+      "plural_strip": true
+    }
+  }
+}

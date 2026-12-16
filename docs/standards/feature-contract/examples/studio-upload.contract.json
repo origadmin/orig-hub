@@ -1,0 +1,96 @@
+{
+  "identity": {
+    "id": "media.studio-upload",
+    "name": "导出后上传到 Studio",
+    "domain": "media",
+    "owner": "",
+    "anchor": "docs/design/decisions/studio-upload-orchestration-2026-12-16.md"
+  },
+  "entrypoints": [
+    {
+      "kind": "button",
+      "path": "media.export.studioUpload",
+      "file": "tauri-shell/src/components/media/ExportPreviewDialog.tsx",
+      "primary": true
+    }
+  ],
+  "display": [
+    {
+      "id": "D1",
+      "widget": "list",
+      "label": "Studio 上传结果（逐文件状态 + 失败列表）",
+      "fields": [
+        "items",
+        "failures",
+        "filename",
+        "status",
+        "partsDone",
+        "error",
+        "reason"
+      ],
+      "source": "S1"
+    }
+  ],
+  "actions": [
+    {
+      "id": "A1",
+      "label": "开始上传",
+      "position": "form",
+      "precondition": "P6 导出成功且已填 baseUrl / username / password",
+      "endpoint": "/api/media/studio/upload",
+      "impl": "download-engine/crates/orig-media/src/studio_upload.rs:300",
+      "result": "逐文件返回 items（done/failed）与 failures",
+      "error": "HTTP 400 返回 {\"error\": ...}，前端 onError 提示并清空密码",
+      "status": "wired"
+    }
+  ],
+  "data_sources": [
+    {
+      "id": "S1",
+      "endpoint": "/api/media/studio/upload",
+      "method": "POST",
+      "provider": "tauri-shell/src/api/media.ts:1906",
+      "impl": "download-engine/crates/orig-media/src/studio_upload.rs:300",
+      "provides": [
+        "items",
+        "failures",
+        "seriesId",
+        "episodeId",
+        "filename",
+        "status",
+        "partsDone",
+        "error",
+        "localPath",
+        "reason"
+      ],
+      "truth_source": "P6 manifest/content.json + 视频原始字节；Studio 契约 /api/v1/auth/signin → /api/v1/uploads/multipart → /parts/{n} → /complete"
+    }
+  ],
+  "flow": {
+    "steps": [
+      {"n": 1, "actor": "用户", "action": "在导出预览对话框点击导出", "async": false},
+      {"n": 2, "actor": "前端", "action": "POST /api/media/export 生成 P6 导出目录", "async": true},
+      {"n": 3, "actor": "用户", "action": "填写 Studio 地址 / 账号 / 密码并点击开始上传", "async": false},
+      {"n": 4, "actor": "前端", "action": "POST /api/media/studio/upload（凭据仅随本次请求）", "async": true},
+      {"n": 5, "actor": "引擎", "action": "逐 episode.video：signin → multipart（读 chunk_size）→ parts（base64）→ complete（全片 etag + 源文件 sha256）", "async": true},
+      {"n": 6, "actor": "引擎", "action": "整批返回 items / failures", "async": false}
+    ],
+    "state_machine": "",
+    "error_branches": [
+      "manifest.json / content.json 缺失或非法 → 400",
+      "单个视频打开 / 分片 / complete 失败 → 该条 status=failed 且带 error，不中断其余条目",
+      "缺文件 / chunk_size=0 → 进入 failures"
+    ]
+  },
+  "acceptance": {
+    "script": "download-engine/verify/verify_bug1379_studio_upload_orchestration.py",
+    "assertions": [
+      "每个 episode.video 对应一个上传会话",
+      "chunk_size 取自 initiate 响应而非硬编码 5MB",
+      "part data 为 base64，complete 传全片 etag 与整个源文件 sha256",
+      "单条失败不阻断其余条目，缺文件进 failures"
+    ],
+    "evidence_dir": "tauri-shell/verify/evidence"
+  },
+  "deviations": []
+}

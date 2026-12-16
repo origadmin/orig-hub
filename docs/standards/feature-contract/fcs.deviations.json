@@ -1,0 +1,4 @@
+{
+  "_note": "Ratchet baseline for ENG-FCL. Deviation what-strings must match exactly. Removing a debt requires deleting its entry here in the same change.",
+  "deviations": []
+}

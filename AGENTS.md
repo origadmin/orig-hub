@@ -121,6 +121,7 @@
 - **判定口径**：被 `.gitignore` 忽略 = 可容忍；**被跟踪或未忽略 = 违规**（ignore 对已跟踪文件无效）。
 - 门禁清单（19 个脚本 → 作用域 → 钩子 → CI）、钩子分工、按变更范围选择门禁：[`docs/standards/gates.md`](docs/standards/gates.md)。
   新克隆必须 `bash scripts/install-hooks.sh`；任一必需依赖缺失即失败，不顺延、不静默跳过。
+- **功能契约层（FCL）**：规则 [`00-STANDARD.md`](docs/standards/feature-contract/00-STANDARD.md)；守卫 `scripts/check-fcs.py`、普查 `scripts/scan-features.py`（分诊见同目录 `ADAPTER-NOTES.md`）。
 
 ## 7. 汇报与待拍板
 

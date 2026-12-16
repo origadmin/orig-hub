@@ -1,0 +1,83 @@
+{
+  "_bundle": {
+    "source": "orig-cms-ee",
+    "source_commit": "0832a5eb6418aa69d9461f7ebc94857d09620723",
+    "scope": "common",
+    "expiry": "2026-12-31",
+    "direction": "ee->project"
+  },
+  "project": "orig-hub",
+  "contract_roots": ["docs/standards/feature-contract/examples"],
+  "path_base": ".",
+  "deviation_baseline": "docs/standards/feature-contract/fcs.deviations.json",
+  "endpoint_contract": {
+    "file": "download-engine/crates/orig-daemon/src/routes.rs",
+    "prefix": "/api",
+    "note": "实测：orig-hub 无 OpenAPI/bindings 生成物；端点真源是 Rust axum 路由注册（orig-daemon routes.rs 为主表，另有 orig-media/orig-tg 的路由文件由 handlers.roots 覆盖）。prefix=/api 仅用于去前缀比对。"
+  },
+  "source_roots": {
+    "frontend": "tauri-shell/src",
+    "backend": "download-engine/crates",
+    "acceptance": "tauri-shell/verify"
+  },
+  "checks": ["schema-structural", "fields-provided", "paths-exist", "deviations-ratchet"],
+  "enumeration": {
+    "routes": {
+      "root": "tauri-shell/src/nav",
+      "glob": "*.ts",
+      "pattern": "^\\s*'(files|download|series|tg|transcode|share|settings)',?\\s*$"
+    },
+    "api_actions": {
+      "root": "tauri-shell/src/api",
+      "glob": "*.ts",
+      "exclude_glob": "*.test.ts",
+      "object_method_pattern": "^\\s{2,}([A-Za-z][A-Za-z0-9_]*)\\s*:\\s*async",
+      "fn_pattern": "export\\s+(?:async\\s+)?(?:function|const)\\s+([A-Za-z][A-Za-z0-9_]*)",
+      "url_pattern": "['\"`]((/[A-Za-z0-9_/{}$.:-]{3,}))['\"`]"
+    },
+    "proto_rpcs": {
+      "root": "download-engine/crates",
+      "glob": "**/*.proto",
+      "service_pattern": "^\\s*service\\s+([A-Za-z][A-Za-z0-9_]*)",
+      "rpc_pattern": "^\\s*rpc\\s+([A-Za-z][A-Za-z0-9_]*)"
+    },
+    "handlers": {
+      "roots": [
+        "download-engine/crates/orig-daemon/src",
+        "download-engine/crates/orig-media/src",
+        "download-engine/crates/orig-tg/src"
+      ],
+      "glob": "**/*.rs",
+      "route_pattern": "\"/[-A-Za-z0-9_/{}$.:*]{3,}\""
+    },
+    "entities": {
+      "root": "download-engine/crates/orig-media/src",
+      "glob": "**/*entity*.rs"
+    },
+    "configs": {
+      "root": "download-engine/crates",
+      "glob": "**/config.yaml",
+      "consumer_roots": ["download-engine/crates"],
+      "jwt_reader_hint": ""
+    },
+    "locales": {
+      "root": "tauri-shell/src/i18n/locales",
+      "reference": "zh-CN.json",
+      "glob": "*.json"
+    },
+    "acceptance": {
+      "root": "tauri-shell/verify"
+    },
+    "dual_impl": {
+      "ce_roots": [],
+      "ee_roots": [],
+      "file_glob": "**/*.rs",
+      "strip_suffixes": [".rs"]
+    },
+    "normalize": {
+      "drop_suffixes": [],
+      "drop_prefixes": [],
+      "plural_strip": false
+    }
+  }
+}

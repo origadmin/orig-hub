@@ -1,0 +1,11 @@
+[
+  "B7|daemon|actions present, no *.contract.json",
+  "B7|files|actions present, no *.contract.json",
+  "B7|guest|actions present, no *.contract.json",
+  "B7|share|actions present, no *.contract.json",
+  "B7|tauri|actions present, no *.contract.json",
+  "B7|tgreaddedup|actions present, no *.contract.json",
+  "B7|tg|actions present, no *.contract.json",
+  "B7|transcode|actions present, no *.contract.json",
+  "B7|usedaemonwatchdog|actions present, no *.contract.json"
+]

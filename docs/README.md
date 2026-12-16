@@ -14,7 +14,7 @@
 > | 看**文档该写哪些** / 全部文档清单 | [`docs/standards/design-doc-standard.md`](standards/design-doc-standard.md)（写作元标准：14 章矩阵 + 四类模板）→ [`docs/design/INDEX.md`](design/INDEX.md)（分类清单） |
 >
 > - 设计文档的分类清单与模块映射：[`docs/design/INDEX.md`](docs/design/INDEX.md)（`architecture / decisions / prd / specs` 四桶 = **归档维度**）。
-> - 强制标准集中在 [`docs/standards/`](standards/)：[`design-doc-standard.md`](standards/design-doc-standard.md) 管「文档该写哪些」，[`module-spec.md`](standards/module-spec.md) 管单模块规格模板，[`toolbar-content-standard.md`](standards/toolbar-content-standard.md) 管「工具栏只放标题+输入框+固定按钮、功能/可变按钮归次级工具栏」（门禁 `scripts/check_toolbar_content.py`），[`verification-preconditions.md`](standards/verification-preconditions.md) 管「verify 入口先探端口/依赖，不可达只 SKIP+exit 0，环境就绪后的断言失败才 FAIL」。
+> - 强制标准集中在 [`docs/standards/`](standards/)：[`design-doc-standard.md`](standards/design-doc-standard.md) 管「文档该写哪些」，[`module-spec.md`](standards/module-spec.md) 管单模块规格模板，[`toolbar-content-standard.md`](standards/toolbar-content-standard.md) 管「工具栏只放标题+输入框+固定按钮、功能/可变按钮归次级工具栏」（门禁 `scripts/check_toolbar_content.py`），[`verification-preconditions.md`](standards/verification-preconditions.md) 管「verify 入口先探端口/依赖，不可达只 SKIP+exit 0，环境就绪后的断言失败才 FAIL」，[`feature-contract/00-STANDARD.md`](standards/feature-contract/00-STANDARD.md) 管功能契约层（FCL：显示/动作/数据源/流程的机器可读真源 + 功能普查总账，实测分诊见 `feature-contract/ADAPTER-NOTES.md`）。
 > - 缺陷索引在 git-bug（缺陷唯一事实来源）。
 >
 > **★ 四桶是「文件放哪」，功能设计书是「怎么查一个功能」**——2026-11-09 用户质询

@@ -1,0 +1,64 @@
+{
+  "identity": {
+    "id": "domain.feature-name",
+    "name": "功能中文名",
+    "domain": "domain",
+    "owner": "",
+    "anchor": "docs/modules/<domain>/<feature>/00-INDEX.md"
+  },
+  "entrypoints": [
+    {
+      "kind": "route",
+      "path": "/path/to/page",
+      "file": "<frontend_root>/routes/<feature>/page.tsx",
+      "primary": true
+    }
+  ],
+  "display": [
+    {
+      "id": "D1",
+      "widget": "stat-card",
+      "label": "展示项标题",
+      "fields": ["field_a"],
+      "source": "S1"
+    }
+  ],
+  "actions": [
+    {
+      "id": "A1",
+      "label": "按钮名称",
+      "position": "page-header",
+      "precondition": "用户已登录且有权限",
+      "endpoint": "<endpoint_prefix>/<resource>",
+      "impl": "<backend_root>/<layer>/<file>:<line>",
+      "result": "成功后的状态/UI 变化",
+      "error": "失败分支与提示",
+      "status": "wired"
+    }
+  ],
+  "data_sources": [
+    {
+      "id": "S1",
+      "endpoint": "<endpoint_prefix>/<resource>",
+      "method": "GET",
+      "provider": "<frontend_root>/lib/api/<client>:<line>",
+      "impl": "<backend_root>/<layer>/<file>:<line>",
+      "provides": ["field_a"],
+      "truth_source": "table.field 或上游服务"
+    }
+  ],
+  "flow": {
+    "steps": [
+      {"n": 1, "actor": "用户", "action": "打开页面", "async": false},
+      {"n": 2, "actor": "前端", "action": "请求数据源 S1", "async": false}
+    ],
+    "state_machine": "",
+    "error_branches": []
+  },
+  "acceptance": {
+    "script": "<acceptance_root>/<feature>/verify.sh",
+    "assertions": ["断言要点"],
+    "evidence_dir": "<acceptance_root>/<feature>/evidence/"
+  },
+  "deviations": []
+}

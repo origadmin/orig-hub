@@ -1,0 +1,141 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://origadmin.local/feature-contract/01-SCHEMA.schema.json",
+  "title": "Feature Contract",
+  "description": "Machine-readable single source of truth for one user-facing feature. Project-agnostic.",
+  "type": "object",
+  "required": ["identity", "entrypoints", "display", "actions", "data_sources", "flow", "acceptance"],
+  "additionalProperties": false,
+  "properties": {
+    "identity": {
+      "type": "object",
+      "required": ["id", "name", "domain"],
+      "additionalProperties": false,
+      "properties": {
+        "id": {"type": "string", "pattern": "^[a-z0-9]+(\\.[a-z0-9_-]+)+$", "description": "Reverse-dns style, e.g. admin.dashboard"},
+        "name": {"type": "string", "minLength": 1},
+        "domain": {"type": "string", "description": "media|content|user|system|... or project-specific"},
+        "owner": {"type": "string"},
+        "anchor": {"type": "string", "description": "Optional design_anchor path this contract projects from"}
+      }
+    },
+    "entrypoints": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["kind", "path", "file", "primary"],
+        "additionalProperties": false,
+        "properties": {
+          "kind": {"type": "string", "enum": ["route", "button", "deeplink", "api"]},
+          "path": {"type": "string", "description": "URL path or action identifier"},
+          "file": {"type": "string", "description": "Source file that registers this entry (path-relative); checked to exist"},
+          "primary": {"type": "boolean"},
+          "reason_if_secondary": {"type": "string", "description": "Required by review rule R1 when primary=false"}
+        }
+      }
+    },
+    "display": {
+      "type": "array",
+      "minItems": 1,
+      "description": "What the feature shows. Each field MUST be provided by some data_sources[].provides (rule R3).",
+      "items": {
+        "type": "object",
+        "required": ["id", "widget", "fields", "source"],
+        "additionalProperties": false,
+        "properties": {
+          "id": {"type": "string"},
+          "widget": {"type": "string", "description": "stat-card|chart|table|list|form|..."},
+          "label": {"type": "string"},
+          "fields": {"type": "array", "minItems": 1, "items": {"type": "string"}},
+          "source": {"type": "string", "description": "data_sources id that supplies these fields"}
+        }
+      }
+    },
+    "actions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "label", "position"],
+        "additionalProperties": false,
+        "properties": {
+          "id": {"type": "string"},
+          "label": {"type": "string"},
+          "position": {"type": "string", "enum": ["page-header", "row", "toolbar", "form", "context-menu"]},
+          "precondition": {"type": "string"},
+          "endpoint": {"type": "string", "description": "HTTP path or RPC name this action calls; empty means UI-only"},
+          "impl": {"type": "string", "description": "Source file:line implementing the action"},
+          "result": {"type": "string"},
+          "error": {"type": "string"},
+          "status": {"type": "string", "enum": ["wired", "placeholder", "dead"], "description": "dead= renders but does nothing (must be in deviations)"}
+        }
+      }
+    },
+    "data_sources": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["id", "endpoint", "provider", "provides"],
+        "additionalProperties": false,
+        "properties": {
+          "id": {"type": "string"},
+          "endpoint": {"type": "string", "description": "HTTP path or RPC name"},
+          "method": {"type": "string", "enum": ["GET", "POST", "PUT", "PATCH", "DELETE", "RPC"]},
+          "provider": {"type": "string", "description": "Frontend client file:line that calls this endpoint"},
+          "impl": {"type": "string", "description": "Backend handler/repo file:line (optional)"},
+          "provides": {"type": "array", "minItems": 1, "items": {"type": "string"}, "description": "Fields actually returned by the backend"},
+          "truth_source": {"type": "string", "description": "Table/field or upstream that is the source of truth"}
+        }
+      }
+    },
+    "flow": {
+      "type": "object",
+      "required": ["steps"],
+      "additionalProperties": false,
+      "properties": {
+        "steps": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["n", "actor", "action"],
+            "additionalProperties": false,
+            "properties": {
+              "n": {"type": "integer", "minimum": 1},
+              "actor": {"type": "string"},
+              "action": {"type": "string"},
+              "async": {"type": "boolean"}
+            }
+          }
+        },
+        "state_machine": {"type": "string", "description": "e.g. draft -> active -> archived"},
+        "error_branches": {"type": "array", "items": {"type": "string"}}
+      }
+    },
+    "acceptance": {
+      "type": "object",
+      "required": ["script", "assertions"],
+      "additionalProperties": false,
+      "properties": {
+        "script": {"type": "string", "description": "Acceptance script path; checked to exist"},
+        "assertions": {"type": "array", "minItems": 1, "items": {"type": "string"}},
+        "evidence_dir": {"type": "string"}
+      }
+    },
+    "deviations": {
+      "type": "array",
+      "description": "Known debt, ratchet: may only shrink. New violations must NOT be added here silently.",
+      "items": {
+        "type": "object",
+        "required": ["what", "why", "cleanup"],
+        "additionalProperties": false,
+        "properties": {
+          "what": {"type": "string"},
+          "why": {"type": "string"},
+          "cleanup": {"type": "string"},
+          "linked_bug": {"type": "string"}
+        }
+      }
+    }
+  }
+}
