@@ -4364,6 +4364,8 @@ fn media_router(state: Arc<orig_media::state::AppState>) -> axum::Router {
         .route("/api/media/items/by-refs", get(orig_media::routes::media_item_by_refs))
         .route("/api/media/export/preview", get(orig_media::routes::export_preview))
         .route("/api/media/export", axum::routing::post(orig_media::routes::export_media))
+        // BUG-1379 / G6：P6 导出目录 → studio 逐片上传（凭据按请求传入，不落配置）。
+        .route("/api/media/studio/upload", axum::routing::post(orig_media::studio_upload::studio_upload))
         // D24-A（BUG-311）：批量整理（mp3tag 式）—— 预览全表 diff 与执行分两端点。
         // 「一动词一端点」：preview 只读、可随意重复调用；apply 才落盘。
         .route(

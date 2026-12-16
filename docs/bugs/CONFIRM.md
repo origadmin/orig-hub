@@ -1072,3 +1072,32 @@ BUG-1378 W1=OK W2=OK W3=OK
 ```text
 BUG-1380 V1=OK V2=OK V3=OK
 ```
+
+## 五十六、2026-12-16 BUG-1379 / G6 Studio 上传编排（实现待验收）
+
+用户 2026-12-16 在 G4 落地后选择「做 G6 后一起出 bin」，授权实现登录态承载 UI、逐片 HTTP 编排、上传结果回传与 bin 交付。精确契约来自 EE 交接稿 `28fbf2c7 §3/§4`，studio 侧零改动。
+
+**已核实事实与形态差异**：EE 交接稿 §2 期望「hub 插件 + session 能力字段」，但本仓 `feature-plugins.md §4.3` 的通用能力消费层仍标「待建」、§7 反模式禁止「新插件接入需改 hub 源码」。本期在宿主内实现同一 HTTP 契约，凭据按请求传入，不新建插件能力、不改注册表；判据不变（决策档 `studio-upload-orchestration-2026-12-16.md`）。
+
+**处置**：
+
+- `orig-media/src/studio_upload.rs` 新增 `run_upload()`：一批只登录一次；每个 `episode.video` initiate → 按**响应下发的 `chunk_size`** 流式切片 → base64 逐片上传并收 etag → complete 传全部片 + 原始文件 sha256；单文件失败进结果列表，整批继续。
+- 新增 `POST /api/media/studio/upload`：从 P6 导出目录读 manifest/content 并复用 G4 计划；凭据只在请求内存，不写配置、不进日志。
+- 导出成功视图新增 Studio 上传面板（地址 / 账号 / 密码 + 开始上传）与逐文件结果面板；发送后立即清密码。
+- 结果回传为本次请求的逐文件面板，**未接入全局活动中心**；全局任务类型需扩 `TaskView` 与 SSE 契约，属后续独立范围。
+
+**明确不改**：不改 studio 接口、不改 EE BUG-467 去重、不改 G4 纯函数契约、不改 P6 导出本体与字节归属。
+
+**验收证据**：`verify_bug1379_studio_upload_orchestration.py` 6/6（含 5 组反向证伪）；`studio_upload` 单测 8/8，其中 `run_upload_streams_by_server_chunk_and_collects_etags` 真起本地 stub HTTP：服务端下发 `chunk_size=4`，6 字节源片切成 `abcd`/`ef` 两片，两片 etag 全部进 complete，sha256 用源文件值；`tsc --noEmit` PASS；`check-docs.py` fail=0、`check-decisions.py` OK、i18n 922 存量基线未增加。
+
+**待用户提供的必要条件**：studio 测试账号（建议 editor，免审便于验证前台可见）与网关地址；未提供前不做真 studio UAT，只有本地 stub 契约验收。
+
+| 填写位 | 你核对的用户可见结果 | AI 侧判据（不用你填） | 请填 |
+|---|---|---|---|
+| U1 | 导出成功后出现「上传到 Studio」面板，填地址/账号/密码可启动；密码发送后被清空 | `verify_bug1379` A15/A16 + 前端 `studio-upload-*` testid | `OK` 或 `NG: ...` |
+| U2 | 一个 P6 导出目录逐视频上传，结果面板逐文件显示已上传/失败与片数；服务端下发多大分片就按多大传 | `studio_upload` mock HTTP 真跑 + `verify_bug1379` A9/A10 | `OK` 或 `NG: ...` |
+| U3 | 某个文件失败不影响同批其他文件；hub 不重复造去重，studio 前台可见性由 studio 审核策略决定 | `verify_bug1379` A11–A13 + EE BUG-467 契约不变 | `OK` 或 `NG: ...` |
+
+```text
+BUG-1379 U1=OK U2=OK U3=OK
+```

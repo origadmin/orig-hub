@@ -21,7 +21,9 @@ use std::collections::BTreeMap;
 use std::io;
 use std::path::Path;
 
+use base64::Engine;
 use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
 // ── P6 导出产物的 wire 结构（orighub-export/1，camelCase） ──────────────────
@@ -279,6 +281,350 @@ fn to_wire(p: &Path) -> String {
     s
 }
 
+// ── G6 daemon 端点：P6 导出目录 → 真上传 ───────────────────────────────────
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StudioUploadReq {
+    pub base_url: String,
+    pub username: String,
+    pub password: String,
+    /// P6 导出根目录（含 manifest.json）。
+    pub export_dir: String,
+}
+
+/// `POST /api/media/studio/upload`：同步跑完整批并返回逐文件结果。
+///
+/// 凭据只在这次请求的内存里，不写配置、不进日志；`progress` 用 noop，
+/// 文件终态结果整批回传，任务视图由前端依据 `UploadRunResult` 呈现。
+pub async fn studio_upload(
+    axum::extract::State(_st): axum::extract::State<std::sync::Arc<crate::state::AppState>>,
+    axum::Json(req): axum::Json<StudioUploadReq>,
+) -> Result<axum::response::Response, crate::routes::ApiError> {
+    use axum::response::IntoResponse;
+
+    if req.export_dir.trim().is_empty() {
+        return Err(crate::routes::ApiError::new(
+            axum::http::StatusCode::BAD_REQUEST,
+            "exportDir is empty",
+        ))
+    }
+    let root = Path::new(req.export_dir.trim());
+    let manifest_text = std::fs::read_to_string(root.join("manifest.json")).map_err(|e| {
+        crate::routes::ApiError::new(
+            axum::http::StatusCode::BAD_REQUEST,
+            &format!("manifest.json unreadable: {e}"),
+        )
+    })?;
+    let manifest: ExportManifest = serde_json::from_str(&manifest_text).map_err(|e| {
+        crate::routes::ApiError::new(
+            axum::http::StatusCode::BAD_REQUEST,
+            &format!("manifest.json invalid: {e}"),
+        )
+    })?;
+    let mut contents = BTreeMap::new();
+    for s in &manifest.series {
+        let path = root.join(&s.content_path);
+        let text = std::fs::read_to_string(&path).map_err(|e| {
+            crate::routes::ApiError::new(
+                axum::http::StatusCode::BAD_REQUEST,
+                &format!("content.json unreadable: {}: {e}", s.content_path),
+            )
+        })?;
+        let content: ExportContent = serde_json::from_str(&text).map_err(|e| {
+            crate::routes::ApiError::new(
+                axum::http::StatusCode::BAD_REQUEST,
+                &format!("content.json invalid: {}: {e}", s.content_path),
+            )
+        })?;
+        contents.insert(s.content_path.clone(), content);
+    }
+    // G4 的 part_count 只是规划值；G6 的分片边界只认 initiate 下发的 chunk_size。
+    let plan = build_upload_plan(root, &manifest, &contents, 1, &|p: &Path| sha256_file(p).ok());
+    let auth = StudioAuth {
+        base_url: req.base_url,
+        username: req.username,
+        password: req.password,
+    };
+    let noop = |_: &UploadRunItem| {};
+    let result = run_upload(&reqwest::Client::new(), &auth, &plan, &noop).await;
+    Ok(axum::Json(result).into_response())
+}
+
+// ── G6：登录 / 逐片 / complete 编排（BUG-1379） ────────────────────────────
+
+/// 凭据按请求传入，不写 hub 主配置、不落代码。
+#[derive(Debug, Clone)]
+pub struct StudioAuth {
+    pub base_url: String,
+    pub username: String,
+    pub password: String,
+}
+
+/// 单片完成事实：`etag` 必须收齐，complete 时要原样回传。
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub struct UploadPartDone {
+    pub part_number: u32,
+    pub etag: String,
+    pub size: u64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UploadRunItem {
+    pub series_id: i64,
+    pub episode_id: i64,
+    pub filename: String,
+    pub status: String,
+    pub parts_done: u32,
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct UploadRunResult {
+    pub items: Vec<UploadRunItem>,
+    pub failures: Vec<UploadFailure>,
+}
+
+pub fn signin_body(username: &str, password: &str) -> String {
+    json!({"username": username, "password": password}).to_string()
+}
+
+pub fn initiate_body(item: &UploadPlanItem) -> String {
+    json!({
+        "filename": item.filename,
+        "file_size": item.file_size,
+        "content_type": item.content_type,
+        "title": item.title,
+        "description": item.description,
+        "category_id": 0,
+        "channel_id": "",
+        "thumbnail": "",
+        "tags": [],
+    })
+    .to_string()
+}
+
+pub fn part_body(upload_id: &str, part_number: u32, data_b64: &str) -> String {
+    json!({"upload_id": upload_id, "part_number": part_number, "data": data_b64}).to_string()
+}
+
+pub fn complete_body(upload_id: &str, parts: &[UploadPartDone], expected_sha256: &str) -> String {
+    json!({"upload_id": upload_id, "parts": parts, "sha256": expected_sha256}).to_string()
+}
+
+fn val_str<'a>(v: &'a Value, snake: &str, camel: &str) -> Option<&'a str> {
+    v.get(snake)
+        .or_else(|| v.get(camel))
+        .and_then(Value::as_str)
+}
+
+fn val_u64(v: &Value, snake: &str, camel: &str) -> Option<u64> {
+    v.get(snake)
+        .or_else(|| v.get(camel))
+        .and_then(Value::as_u64)
+}
+
+pub fn parse_signin_token(body: &str) -> Result<String, String> {
+    let v: Value = serde_json::from_str(body).map_err(|e| format!("invalid signin response: {e}"))?;
+    val_str(&v, "access_token", "accessToken")
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .ok_or_else(|| "signin response has no access_token".to_string())
+}
+
+/// 返回 `(upload_id, chunk_size)`；chunk_size 只认 studio 下发值。
+pub fn parse_initiate(body: &str) -> Result<(String, u64), String> {
+    let v: Value = serde_json::from_str(body).map_err(|e| format!("invalid initiate response: {e}"))?;
+    let id = val_str(&v, "upload_id", "uploadId")
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| "initiate response has no upload_id".to_string())?;
+    let chunk = val_u64(&v, "chunk_size", "chunkSize")
+        .ok_or_else(|| "initiate response has no chunk_size".to_string())?;
+    Ok((id.to_string(), chunk))
+}
+
+pub fn parse_part(body: &str) -> Result<UploadPartDone, String> {
+    let v: Value = serde_json::from_str(body).map_err(|e| format!("invalid part response: {e}"))?;
+    let etag = val_str(&v, "etag", "etag")
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| "part response has no etag".to_string())?;
+    let size = val_u64(&v, "size", "size").unwrap_or(0);
+    Ok(UploadPartDone { part_number: 0, etag: etag.to_string(), size })
+}
+
+async fn post_json(
+    client: &reqwest::Client,
+    url: &str,
+    auth_header: Option<&str>,
+    body: String,
+) -> Result<String, String> {
+    let mut req = client
+        .post(url)
+        .header("content-type", "application/json")
+        .body(body);
+    if let Some(h) = auth_header {
+        req = req.header("authorization", h);
+    }
+    let resp = req.send().await.map_err(|e| format!("studio request failed: {e}"))?;
+    let status = resp.status();
+    let text = resp.text().await.map_err(|e| format!("studio response read failed: {e}"))?;
+    if !status.is_success() {
+        let brief: String = text.chars().take(240).collect();
+        return Err(format!("studio HTTP {status}: {brief}"))
+    }
+    Ok(text)
+}
+
+/// 把 G4 计划真跑成 studio 上传。单文件失败进结果，不中断整批。
+///
+/// `progress` 只在文件终态回调（成功或失败），不制造高频轮询；凭据只在本次调用内。
+pub async fn run_upload(
+    client: &reqwest::Client,
+    auth: &StudioAuth,
+    plan: &UploadPlan,
+    progress: &(dyn Fn(&UploadRunItem) + Send + Sync),
+) -> UploadRunResult {
+    use tokio::io::AsyncReadExt;
+
+    let mut result = UploadRunResult { failures: plan.failures.clone(), ..Default::default() };
+    let base = auth.base_url.trim().trim_end_matches('/').to_string();
+    let signin_url = format!("{base}/api/v1/auth/signin");
+    let signin_text = match post_json(
+        client,
+        &signin_url,
+        None,
+        signin_body(&auth.username, &auth.password),
+    )
+    .await
+    {
+        Ok(t) => t,
+        Err(e) => {
+            result.failures.push(UploadFailure {
+                series_id: 0,
+                episode_id: 0,
+                local_path: base,
+                reason: format!("signin failed: {e}"),
+            });
+            return result
+        }
+    };
+    let token = match parse_signin_token(&signin_text) {
+        Ok(t) => t,
+        Err(e) => {
+            result.failures.push(UploadFailure {
+                series_id: 0,
+                episode_id: 0,
+                local_path: base,
+                reason: e,
+            });
+            return result
+        }
+    };
+    // Bearer token 只在内存里，整批复用一次登录结果。
+    let auth_header = format!("Bearer {token}");
+
+    for item in &plan.items {
+        let mut run_item = UploadRunItem {
+            series_id: item.series_id,
+            episode_id: item.episode_id,
+            filename: item.filename.clone(),
+            status: "failed".to_string(),
+            parts_done: 0,
+            error: None,
+        };
+        let init_url = format!("{base}/api/v1/uploads/multipart");
+        let init_text = match post_json(client, &init_url, Some(&auth_header), initiate_body(item)).await {
+            Ok(t) => t,
+            Err(e) => {
+                run_item.error = Some(e);
+                result.items.push(run_item.clone());
+                progress(&run_item);
+                continue
+            }
+        };
+        let (upload_id, chunk_size) = match parse_initiate(&init_text) {
+            Ok(v) if v.1 > 0 => v,
+            Ok(_) => {
+                run_item.error = Some("studio chunk_size is 0".into());
+                result.items.push(run_item.clone());
+                progress(&run_item);
+                continue
+            }
+            Err(e) => {
+                run_item.error = Some(e);
+                result.items.push(run_item.clone());
+                progress(&run_item);
+                continue
+            }
+        };
+        let mut file = match tokio::fs::File::open(&item.local_path).await {
+            Ok(f) => f,
+            Err(e) => {
+                run_item.error = Some(format!("open video failed: {e}"));
+                result.items.push(run_item.clone());
+                progress(&run_item);
+                continue
+            }
+        };
+        // 分片边界只认 initiate 下发的 chunk_size，hub 不硬编码 5MB。
+        let mut buf = vec![0u8; chunk_size as usize];
+        let mut parts: Vec<UploadPartDone> = Vec::new();
+        loop {
+            let n = match file.read(&mut buf).await {
+                Ok(0) => break,
+                Ok(n) => n,
+                Err(e) => {
+                    run_item.error = Some(format!("read video failed: {e}"));
+                    break
+                }
+            };
+            let part_number = parts.len() as u32 + 1;
+            let data_b64 = base64::engine::general_purpose::STANDARD.encode(&buf[..n]);
+            let url = format!("{base}/api/v1/uploads/{upload_id}/parts/{part_number}");
+            let part_text = match post_json(
+                client,
+                &url,
+                Some(&auth_header),
+                part_body(&upload_id, part_number, &data_b64),
+            )
+            .await
+            {
+                Ok(t) => t,
+                Err(e) => {
+                    run_item.error = Some(e);
+                    break
+                }
+            };
+            match parse_part(&part_text) {
+                Ok(mut done) => {
+                    done.part_number = part_number;
+                    parts.push(done);
+                }
+                Err(e) => {
+                    run_item.error = Some(e);
+                    break
+                }
+            }
+        }
+        run_item.parts_done = parts.len() as u32;
+        if run_item.error.is_none() {
+            let url = format!("{base}/api/v1/uploads/{upload_id}/complete");
+            // sha256 必须是整个源文件的原始字节摘要（G4 已算好），不是文件名 hash。
+            let body = complete_body(&upload_id, &parts, &item.expected_sha256);
+            match post_json(client, &url, Some(&auth_header), body).await {
+                Ok(_) => run_item.status = "done".to_string(),
+                Err(e) => run_item.error = Some(e),
+            }
+        }
+        result.items.push(run_item.clone());
+        progress(&run_item);
+    }
+    result
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -405,5 +751,156 @@ mod tests {
         assert_eq!(plan.failures.len(), 1);
         assert!(plan.failures[0].reason.contains("content.json missing"));
         assert_eq!(plan.failures[0].local_path, "D:/export/series-967/content.json");
+    }
+
+    #[test]
+    fn request_bodies_and_parsers_follow_studio_contract() {
+        let item = UploadPlanItem {
+            series_id: 1,
+            episode_id: 2,
+            local_path: "D:/e/S1E1.mp4".into(),
+            filename: "S1E1.mp4".into(),
+            title: "第一集".into(),
+            description: Some("desc".into()),
+            content_type: "video/mp4".into(),
+            file_size: 10,
+            expected_sha256: "aa".into(),
+            part_count: 2,
+        };
+        let signin = signin_body("u", "p");
+        assert!(signin.contains("\"username\":\"u\"") && signin.contains("\"password\":\"p\""));
+        let init = initiate_body(&item);
+        assert!(init.contains("\"file_size\":10") && init.contains("\"title\":\"第一集\""));
+        assert!(init.contains("\"category_id\":0") && init.contains("\"channel_id\":\"\""));
+        let part = part_body("up1", 1, "YWJj");
+        assert!(part.contains("\"part_number\":1") && part.contains("\"data\":\"YWJj\""));
+        let parts = vec![UploadPartDone { part_number: 1, etag: "e1".into(), size: 4 }];
+        let complete = complete_body("up1", &parts, "aa");
+        assert!(complete.contains("\"etag\":\"e1\"") && complete.contains("\"sha256\":\"aa\""));
+
+        assert_eq!(parse_signin_token("{\"access_token\":\"tok\"}").unwrap(), "tok");
+        assert!(parse_signin_token("{}").is_err());
+        let (id, chunk) = parse_initiate("{\"upload_id\":\"u1\",\"chunk_size\":7}").unwrap();
+        assert_eq!(id, "u1");
+        assert_eq!(chunk, 7);
+        assert!(parse_initiate("{\"upload_id\":\"u1\"}").is_err());
+        let done = parse_part("{\"etag\":\"e9\",\"size\":3}").unwrap();
+        assert_eq!((done.etag.as_str(), done.size), ("e9", 3));
+        assert!(parse_part("{\"size\":3}").is_err());
+    }
+
+    #[tokio::test]
+    async fn run_upload_streams_by_server_chunk_and_collects_etags() {
+        use std::sync::{Arc, Mutex};
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::TcpListener;
+
+        let recorded: Arc<Mutex<Vec<(String, String, String)>>> = Arc::new(Mutex::new(Vec::new()));
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let seen = recorded.clone();
+        tokio::spawn(async move {
+            loop {
+                let Ok((mut sock, _)) = listener.accept().await else { return };
+                let mut buf = Vec::new();
+                let mut tmp = [0u8; 4096];
+                let header_end = loop {
+                    let n = sock.read(&mut tmp).await.unwrap_or(0);
+                    if n == 0 { return }
+                    buf.extend_from_slice(&tmp[..n]);
+                    if let Some(i) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                        break i + 4
+                    }
+                };
+                let head = String::from_utf8_lossy(&buf[..header_end]).into_owned();
+                let len = head
+                    .lines()
+                    .find_map(|l| {
+                        let (k, v) = l.split_once(':')?;
+                        if k.eq_ignore_ascii_case("content-length") { v.trim().parse::<usize>().ok() } else { None }
+                    })
+                    .unwrap_or(0);
+                while buf.len() < header_end + len {
+                    let n = sock.read(&mut tmp).await.unwrap_or(0);
+                    if n == 0 { break }
+                    buf.extend_from_slice(&tmp[..n]);
+                }
+                let body = String::from_utf8_lossy(&buf[header_end..header_end + len]).into_owned();
+                let line = head.lines().next().unwrap_or("");
+                let path = line.split_whitespace().nth(1).unwrap_or("").to_string();
+                let auth = head
+                    .lines()
+                    .find_map(|l| {
+                        let (k, v) = l.split_once(':')?;
+                        k.eq_ignore_ascii_case("authorization").then(|| v.trim().to_string())
+                    })
+                    .unwrap_or_default();
+                seen.lock().unwrap().push((path.clone(), auth, body));
+                let resp = if path == "/api/v1/auth/signin" {
+                    r#"{"access_token":"tok"}"#
+                } else if path == "/api/v1/uploads/multipart" {
+                    // chunk_size=4：6 字节源片必须切成 2 片（非硬编码 5MB）。
+                    r#"{"upload_id":"u1","total_parts":2,"chunk_size":4}"#
+                } else if path.contains("/parts/1") {
+                    r#"{"etag":"e1","size":4}"#
+                } else if path.contains("/parts/2") {
+                    r#"{"etag":"e2","size":2}"#
+                } else {
+                    r#"{"media":{"id":9}}"#
+                };
+                let reply = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    resp.len(), resp
+                );
+                let _ = sock.write_all(reply.as_bytes()).await;
+            }
+        });
+
+        let video = std::env::temp_dir().join(format!("orig-studio-upload-{}.bin", std::process::id()));
+        std::fs::write(&video, b"abcdef").unwrap();
+        let plan = UploadPlan {
+            items: vec![UploadPlanItem {
+                series_id: 1,
+                episode_id: 2,
+                local_path: video.to_string_lossy().into_owned(),
+                filename: "S1E1.mp4".into(),
+                title: "第一集".into(),
+                description: None,
+                content_type: "video/mp4".into(),
+                file_size: 6,
+                expected_sha256: "deadbeef".into(),
+                part_count: 0,
+            }],
+            failures: Vec::new(),
+        };
+        let auth = StudioAuth {
+            base_url: format!("http://127.0.0.1:{port}"),
+            username: "u".into(),
+            password: "p".into(),
+        };
+        let progressed = Arc::new(Mutex::new(Vec::new()));
+        let sink = progressed.clone();
+        let result = run_upload(&reqwest::Client::new(), &auth, &plan, &move |it: &UploadRunItem| {
+            sink.lock().unwrap().push(it.clone());
+        })
+        .await;
+        let _ = std::fs::remove_file(&video);
+
+        assert_eq!(result.items.len(), 1);
+        assert_eq!(result.items[0].status, "done", "error={:?}", result.items[0].error);
+        assert_eq!(result.items[0].parts_done, 2, "chunk_size=4 ⇒ 6 字节切 2 片");
+        assert_eq!(progressed.lock().unwrap().len(), 1);
+
+        let seen = recorded.lock().unwrap();
+        assert_eq!(seen.len(), 5, "signin + initiate + 2 parts + complete");
+        assert!(seen[0].2.contains("\"username\":\"u\""));
+        assert!(seen[1..].iter().all(|(_, a, _)| a == "Bearer tok"));
+        let part1: Value = serde_json::from_str(&seen[2].2).unwrap();
+        let part2: Value = serde_json::from_str(&seen[3].2).unwrap();
+        assert_eq!(part1["data"], "YWJjZA=="); // base64("abcd")
+        assert_eq!(part2["data"], "ZWY="); // base64("ef")
+        let complete = &seen[4].2;
+        assert!(complete.contains("\"etag\":\"e1\"") && complete.contains("\"etag\":\"e2\""));
+        assert!(complete.contains("\"sha256\":\"deadbeef\""));
     }
 }

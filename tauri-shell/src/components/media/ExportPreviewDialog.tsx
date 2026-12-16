@@ -4,7 +4,9 @@ import { Button } from '../ui/button'
 import {
   previewExport,
   exportMedia,
+  studioUpload,
   ExportError,
+  type StudioUploadResult,
   type ExportBundleResult,
   type ExportPreviewResult,
   type MediaSeries,
@@ -56,6 +58,13 @@ export function ExportPreviewDialog(props: {
   const [targetDir, setTargetDir] = useState('')
   const [exporting, setExporting] = useState(false)
   const [exportResult, setExportResult] = useState<ExportBundleResult | null>(null)
+
+  // BUG-1379 / G6：凭据只在本次弹窗内存里，不写 hub 配置；发送后立即清密码。
+  const [studioBase, setStudioBase] = useState('')
+  const [studioUser, setStudioUser] = useState('')
+  const [studioPass, setStudioPass] = useState('')
+  const [studioBusy, setStudioBusy] = useState(false)
+  const [studioResult, setStudioResult] = useState<StudioUploadResult | null>(null)
 
   const toggle = (id: number) =>
     setChecked((prev) => {
@@ -126,6 +135,26 @@ export function ExportPreviewDialog(props: {
       }
     } finally {
       setExporting(false)
+    }
+  }
+
+  const doStudioUpload = async () => {
+    if (!exportResult) return
+    setStudioBusy(true)
+    setStudioResult(null)
+    try {
+      const r = await studioUpload({
+        baseUrl: studioBase.trim(),
+        username: studioUser,
+        password: studioPass,
+        exportDir: exportResult.exportDir,
+      })
+      setStudioResult(r)
+    } catch (e) {
+      onError(e instanceof Error ? e.message : String(e))
+    } finally {
+      setStudioPass('')
+      setStudioBusy(false)
     }
   }
 
@@ -217,6 +246,76 @@ export function ExportPreviewDialog(props: {
             >
               {t('media.exportOpenFolder')}
             </Button>
+          </div>
+        )}
+
+        {/* BUG-1379 / G6：导出成功后可选上传到 studio（凭据按请求传入，不落配置） */}
+        {exportResult && (
+          <div className="mt-3 rounded-md border border-border-subtle bg-surface-2/30 p-3" data-testid="studio-upload-panel">
+            <p className="text-[12px] font-medium text-fg-strong">{t('media.studioUpload.title')}</p>
+            <div className="mt-2 grid grid-cols-2 gap-2">
+              <label className="col-span-2 flex flex-col gap-1 text-[11px] text-muted">
+                {t('media.studioUpload.baseUrl')}
+                <input
+                  className="h-8 rounded border border-border-subtle bg-surface px-2 text-[12px] text-fg-strong"
+                  value={studioBase}
+                  onChange={(e) => setStudioBase(e.target.value)}
+                  placeholder="https://example.com"
+                  data-testid="studio-upload-base"
+                />
+              </label>
+              <label className="flex flex-col gap-1 text-[11px] text-muted">
+                {t('media.studioUpload.username')}
+                <input
+                  className="h-8 rounded border border-border-subtle bg-surface px-2 text-[12px] text-fg-strong"
+                  value={studioUser}
+                  onChange={(e) => setStudioUser(e.target.value)}
+                  data-testid="studio-upload-user"
+                />
+              </label>
+              <label className="flex flex-col gap-1 text-[11px] text-muted">
+                {t('media.studioUpload.password')}
+                <input
+                  type="password"
+                  className="h-8 rounded border border-border-subtle bg-surface px-2 text-[12px] text-fg-strong"
+                  value={studioPass}
+                  onChange={(e) => setStudioPass(e.target.value)}
+                  data-testid="studio-upload-password"
+                />
+              </label>
+            </div>
+            <Button
+              size="sm"
+              className="mt-2 h-7 px-3 text-[11px]"
+              disabled={studioBusy || !studioBase.trim() || !studioUser || !studioPass}
+              onClick={doStudioUpload}
+              data-testid="studio-upload-run"
+            >
+              {studioBusy ? t('media.studioUpload.uploading') : t('media.studioUpload.start')}
+            </Button>
+            {studioResult && (
+              <div className="mt-2 space-y-0.5" data-testid="studio-upload-result">
+                <p className="text-[11px] text-muted">{t('media.studioUpload.result')}</p>
+                {studioResult.items.map((it) => (
+                  <p key={`${it.seriesId}-${it.episodeId}`} className="flex items-center gap-2 text-[11px]">
+                    <span className="min-w-0 flex-1 truncate text-fg-strong">{it.filename}</span>
+                    <span className={it.status === 'done' ? 'text-emerald-500' : 'text-destructive'}>
+                      {it.status === 'done'
+                        ? t('media.studioUpload.done')
+                        : `${t('media.studioUpload.failed')}${it.error ? `: ${it.error}` : ''}`}
+                    </span>
+                  </p>
+                ))}
+                {studioResult.failures.map((f, i) => (
+                  <p key={`${f.seriesId}-${f.episodeId}-${i}`} className="text-[11px] text-destructive">
+                    {f.reason}
+                  </p>
+                ))}
+                {studioResult.items.length === 0 && studioResult.failures.length === 0 && (
+                  <p className="text-[11px] text-muted">{t('media.studioUpload.noItems')}</p>
+                )}
+              </div>
+            )}
           </div>
         )}
 

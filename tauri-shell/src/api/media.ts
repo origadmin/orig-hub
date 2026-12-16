@@ -1880,6 +1880,53 @@ export async function exportMedia(
   return (await res.json()) as ExportBundleResult
 }
 
+/** BUG-1379 / G6：studio 逐文件上传的单条结果（字段与后端 UploadRunItem 同形）。 */
+export interface StudioUploadItem {
+  seriesId: number
+  episodeId: number
+  filename: string
+  status: 'done' | 'failed'
+  partsDone: number
+  error?: string | null
+}
+
+export interface StudioUploadFailure {
+  seriesId: number
+  episodeId: number
+  localPath: string
+  reason: string
+}
+
+export interface StudioUploadResult {
+  items: StudioUploadItem[]
+  failures: StudioUploadFailure[]
+}
+
+/** POST /api/media/studio/upload — 凭据按请求传入，不落 hub 配置。 */
+export async function studioUpload(body: {
+  baseUrl: string
+  username: string
+  password: string
+  exportDir: string
+}): Promise<StudioUploadResult> {
+  const res = await fetch(`${mediaBase()}/api/media/studio/upload`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  })
+  if (!res.ok) {
+    let msg = `${res.status} ${res.statusText}`
+    try {
+      const b = (await res.json()) as { error?: string }
+      if (b?.error) msg = b.error
+    } catch {
+      /* 保留状态码文案 */
+    }
+    throw new Error(msg)
+  }
+  return (await res.json()) as StudioUploadResult
+}
+
 /**
  * 列出剧集。`tagId` 用于按标签筛剧集（TG 自动归档的 #标签 落在剧集上）；
  * `favorite=true` 只返回收藏的剧集（BUG-613「媒体库收藏」筛选入口）。

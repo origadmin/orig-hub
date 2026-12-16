@@ -403,6 +403,7 @@
 | `docs/design/decisions/share-core-boundary-2026-11-16.md` | governance | engine+shell | decided | 2026-11-16 | 否 | docs/design/specs/feature-share.md §1（不做什么 / 边界硬约束） |
 | `docs/design/decisions/sprite-frame-clarity-2026-12-08.md` | media-library | engine+shell | decided | 2026-12-08 | 否 | BUG-1301；单格背景百分比映射 + 单格长边 384 + JPEG 高质量编码 + SPRITE_REV v4 |
 | `docs/design/decisions/stream-ingest-plugin-2026-11-19.md` | governance | engine+shell | decided | 2026-11-19 | 否 | projects/orig-hub-stream-ingest（独立插件项目）；hub 侧零改动（复用 `/api/media/ohc`、`/ohc/meta`、`/ohc/segment` 与声明式 `PluginPage`） |
+| `docs/design/decisions/studio-upload-orchestration-2026-12-16.md` | delivery | engine+shell | decided | 2026-12-16 | 否 | BUG-1379（7c86f7e）G6 |
 | `docs/design/decisions/tg-clean-source-preference-design-2026-12-11.md` | tg | engine+shell | decided | 2026-12-11 | 否 | 本档与移交档；落地代码由单一 BUG 承载（规格先行、判据同批） |
 | `docs/design/decisions/tg-clean-source-preference-handoff-2026-12-11.md` | tg | engine+shell | decided | 2026-12-11 | 否 | 设计档 + 移交档；落地代码由单一 BUG 承载，规格先行、判据同批 |
 | `docs/design/decisions/tg-core-action-and-image-basics-2026-11-24.md` | tg | shell | decided | 2026-11-24 | 否 | tauri-shell/src/components/tg/TgCardSpec.tsx（viewMedia/primaryAction）、tauri-shell/src/components/tg/TgMediaCard.tsx（onMediaActivate/primaryAction）、tauri-shell/src/components/TgPanel.tsx（入库主位/相册单层网格/服务消息弱化）、docs/rules/tg-card-standard.md §5、tauri-shell/verify/verify_tg_card_standard.cjs（+2 牙） |
