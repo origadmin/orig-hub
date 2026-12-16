@@ -1059,9 +1059,11 @@ BUG-1378 W1=OK W2=OK W3=OK
 - 行 hover 与可见标题同源，不再单独暴露裸 `itemKey`；来源坐标仍由「查看来源」按钮承载。
 - 新增 `ingestEntryTitle()`：有 caption/fileName 时展示它们（空白 caption 回落 fileName），两者全缺时显示 i18n「未获取到文件名」，不再拿 `#<id>` 冒充文件名。
 
-**明确不改**：不改 `cache_task` schema、`itemKey` 聚合语义、`groupKey == itemKey` 契约；不改 daemon 字段形状；不改失败任务重试/取消动作集；这批 bin 未出，需用户授权后才替换 `bin/`。
+**明确不改**：不改 `cache_task` schema、`itemKey` 聚合语义、`groupKey == itemKey` 契约；不改 daemon 字段形状；不改失败任务重试/取消动作集。
 
 **验收证据**：`verify_bug1380_failed_task_display.cjs --teeth` 14/14（S1–S5 + D1–D5 + 4 组牙齿）；`verify_bug1378_filter_ingest_target.cjs --teeth` 12/12；前端 `tsc --noEmit` PASS；`check-docs.py` fail=0 warn=4 skip=2；`check-decisions.py` OK；`check-i18n-keys.py` 922（与本轮前基线一致，未新增违规）；`git diff --check` clean。git-bug `BUG-1380`（`/_/issues/b4ce911`，OPEN）。
+
+**bin 交付**（2026-12-16，用户授权后随 BUG-1379 G6 同批）：`hub.py release stop` → `deliver.sh --engine` 重建 release 引擎 → 单独 `npm run tauri:build` 成功 → `bin-update.py apply` 两个 sidecar（`matches_source: true`，未杀进程）→ 拷入新壳 → `check-delivery.py PASS`（三产物时间戳均新于源码）。`bin/orig-hub.exe` sha256 `3b54704f49a0f2e7799a5f42514b69a7a9d61fa2f1f6e97b955d311000c987c6`、`bin/orig-daemon.exe` sha256 `cea53ef5d3b3665e8993a1d330c6d9d8929f9fc655666e4fba259e73629e734f`、`bin/orig-tg.exe` sha256 `cfd24211ed9fa8215bbeb532506898a0150b1cf0f94b657e60bebff0de9d5e2a`；probe 无占用、无 pending 残留。当前 release 为 DOWN，双击 `bin/orig-hub.exe` 即可验收。
 
 | 填写位 | 你核对的用户可见结果 | AI 侧判据（不用你填） | 请填 |
 |---|---|---|---|
@@ -1089,6 +1091,8 @@ BUG-1380 V1=OK V2=OK V3=OK
 **明确不改**：不改 studio 接口、不改 EE BUG-467 去重、不改 G4 纯函数契约、不改 P6 导出本体与字节归属。
 
 **验收证据**：`verify_bug1379_studio_upload_orchestration.py` 6/6（含 5 组反向证伪）；`studio_upload` 单测 8/8，其中 `run_upload_streams_by_server_chunk_and_collects_etags` 真起本地 stub HTTP：服务端下发 `chunk_size=4`，6 字节源片切成 `abcd`/`ef` 两片，两片 etag 全部进 complete，sha256 用源文件值；`tsc --noEmit` PASS；`check-docs.py` fail=0、`check-decisions.py` OK、i18n 922 存量基线未增加。
+
+**bin 交付**（2026-12-16，用户「做 G6 后一起出 bin」授权）：`deliver.sh --engine` 因 G6 改 daemon 路由先拒绝旧引擎（`sync-sidecars` 检出产物比源码旧），已按门禁重建 release 引擎；单独 `npm run tauri:build` 成功后拷入新壳。`check-delivery.py PASS`，三产物哈希同 BUG-1380 段（壳 `3b54704f…987c6`、daemon `cea53ef5…e734f`、tg `cfd24211…d5e2a`）。release 当前 DOWN，双击 `bin/orig-hub.exe` 验收。
 
 **待用户提供的必要条件**：studio 测试账号（建议 editor，免审便于验证前台可见）与网关地址；未提供前不做真 studio UAT，只有本地 stub 契约验收。
 
