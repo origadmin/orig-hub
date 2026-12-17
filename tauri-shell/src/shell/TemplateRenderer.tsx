@@ -20,13 +20,15 @@ import { useTranslation } from '../i18n'
 import type {
   PluginIngestFlow,
   PluginTemplate,
+  PluginTemplateAccount,
   PluginTemplateAction,
   PluginTemplateColumn,
   PluginTemplateField,
   PluginTemplateGroup,
   PluginTemplateTile,
+  PluginTreeStream,
 } from '../api/daemon'
-import { daemonBase, httpStatusOf, pluginRequest } from '../api/daemon'
+import { daemonBase, fetchPluginConfig, httpStatusOf, pluginRequest, savePluginConfig } from '../api/daemon'
 import type { ViewerItem } from '../types'
 import { Badge } from '../components/ui/badge'
 import { Button } from '../components/ui/button'
@@ -119,8 +121,22 @@ function pickPath(obj: unknown, path: string): unknown {
   return cur
 }
 
-/** `$row.x` / `$form.x` 是取值引用，不是模板语言；递归展开，未命中的引用保留原串以便排查。 */
-function resolveRefs<T>(value: T, row: Record<string, unknown>, form?: Record<string, unknown>): T {
+/**
+ * BUG-1385 G4：勾选集合是第三种取值域，和 `$row` / `$form` 同级，宿主不解释业务字段。
+ * 引用形态：`$selected.ids`（勾选行主键数组）、`$selected.groupIds`（去重后的组键数组）。
+ */
+interface SelectedRefs {
+  ids: string[]
+  groupIds: string[]
+}
+
+/** `$row.x` / `$form.x` / `$selected.x` 是取值引用，不是模板语言；递归展开，未命中的引用保留原串以便排查。 */
+function resolveRefs<T>(
+  value: T,
+  row: Record<string, unknown>,
+  form?: Record<string, unknown>,
+  selected?: SelectedRefs,
+): T {
   if (typeof value === 'string') {
     if (value.startsWith('$row.')) {
       const v = pickPath(row, value.slice(5))
@@ -130,12 +146,17 @@ function resolveRefs<T>(value: T, row: Record<string, unknown>, form?: Record<st
       const v = pickPath(form, value.slice(6))
       return (v === undefined ? value : v) as T
     }
+    if (value.startsWith('$selected.') && selected) {
+      const key = value.slice('$selected.'.length)
+      const v = (selected as unknown as Record<string, unknown>)[key]
+      return (v === undefined ? value : v) as T
+    }
     return value
   }
-  if (Array.isArray(value)) return value.map((v) => resolveRefs(v, row, form)) as T
+  if (Array.isArray(value)) return value.map((v) => resolveRefs(v, row, form, selected)) as T
   if (value && typeof value === 'object') {
     const out: Record<string, unknown> = {}
-    for (const [k, v] of Object.entries(value as Record<string, unknown>)) out[k] = resolveRefs(v, row, form)
+    for (const [k, v] of Object.entries(value as Record<string, unknown>)) out[k] = resolveRefs(v, row, form, selected)
     return out as T
   }
   return value
@@ -158,6 +179,28 @@ function applyContext(path: string, context?: Record<string, unknown>): string {
   return path.replace(/\{([A-Za-z_][A-Za-z0-9_]*)\}/g, (whole, key: string) => {
     const v = context?.[key]
     return v === undefined || v === null ? whole : encodeURIComponent(String(v))
+  })
+}
+
+/**
+ * BUG-1385 G3：声明式筛选值按 `{key}` 进数据源路径，源站真筛选而不是只过滤已加载页。
+ * `extra` 留给下钻上下文（chatId / beforeId / messageId），两者都不猜插件字段。
+ */
+function applyFilterPath(
+  path: string,
+  values: Record<string, unknown>,
+  extra?: Record<string, unknown>,
+): string {
+  return path.replace(/\{([A-Za-z_][A-Za-z0-9_]*)\}/g, (whole, key: string) => {
+    if (extra && key in extra) {
+      const v = extra[key]
+      return v === undefined || v === null ? '' : encodeURIComponent(String(v))
+    }
+    if (key in values) {
+      const v = values[key]
+      return v === undefined || v === null || v === '' ? '' : encodeURIComponent(String(v))
+    }
+    return whole
   })
 }
 
@@ -258,12 +301,54 @@ export function TemplateRenderer({ pluginId, template, pageTitle, onAfterSave, c
    */
   const [query, setQuery] = useState('')
   const searchable = (template.layout === 'card' || template.layout === 'table')
-  const dataPath = template.dataSource?.path
+  /** BUG-1385 G3：源站筛选草稿与生效值分离，避免逐字符打源站。 */
+  const [filterDraft, setFilterDraft] = useState<Record<string, string>>({})
+  const [filterValues, setFilterValues] = useState<Record<string, string>>({})
+  // 未填写的筛选键必须显式落成空串：路径占位符 `{keyword}` 若保留字面量，
+  // 源站会按字面量过滤 ⇒ 首屏内容流永远 0 行（BUG-1385 G1/G3）。
+  const filterSignature = (template.filters ?? []).map((f) => f.key).join(',')
+  useEffect(() => {
+    const seed: Record<string, string> = {}
+    for (const f of template.filters ?? []) seed[f.key] = ''
+    setFilterDraft((prev) => ({ ...seed, ...prev }))
+    setFilterValues((prev) => ({ ...seed, ...prev }))
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [filterSignature])
+  const sourcePath = template.dataSource?.path
     ? applyContext(template.dataSource.path, context)
     : template.dataSource?.path
+  const dataPath = sourcePath ? applyFilterPath(sourcePath, filterValues) : sourcePath
   const pagination = template.dataSource?.pagination === true
+  /** BUG-1385 G4：勾选集合是页面状态；行 id / 组 id 的字段名由模板声明。 */
+  const [selectedRows, setSelectedRows] = useState<Record<string, Record<string, unknown>>>({})
+  const selected = useMemo<SelectedRefs>(() => {
+    const idKey = template.selection?.idKey ?? 'id'
+    const groupKey = template.selection?.groupKey ?? 'groupId'
+    const rows = Object.values(selectedRows)
+    return {
+      ids: rows.map((r) => String(r[idKey] ?? '')).filter(Boolean),
+      groupIds: [...new Set(rows.map((r) => String(r[groupKey] ?? '')).filter(Boolean))],
+    }
+  }, [selectedRows, template.selection])
+  const toggleSelected = useCallback((row: Record<string, unknown>) => {
+    const idKey = template.selection?.idKey ?? 'id'
+    const key = String(row[idKey] ?? '')
+    if (!key) return
+    setSelectedRows((prev) => {
+      const next = { ...prev }
+      if (next[key]) delete next[key]
+      else next[key] = row
+      return next
+    })
+  }, [template.selection])
   /** BUG-1143：ingest 流程是独立容器，点击不提交、不留「已提交」单行提示。 */
-  const [ingest, setIngest] = useState<{ action: PluginTemplateAction; row: Record<string, unknown>; label: string } | null>(null)
+  const [ingest, setIngest] = useState<{
+    action: PluginTemplateAction
+    row: Record<string, unknown>
+    label: string
+  } | null>(null)
+  /** BUG-1385 G4：入库容器打开时的勾选快照（独立 state，保持 setIngest 调用形态不变）。 */
+  const [ingestSelection, setIngestSelection] = useState<SelectedRefs>({ ids: [], groupIds: [] })
   /**
    * BUG-1140：card 布局改用无限滚动（无极翻页）——触底自动加载下一页并 append。
    * table 布局保留传统上一页/下一页（表格行定位需要稳定页码，用户只在线流卡片报此问题）。
@@ -277,6 +362,7 @@ export function TemplateRenderer({ pluginId, template, pageTitle, onAfterSave, c
   useEffect(() => {
     setPage(1)
     lastFullLoadPageRef.current = 0
+    setSelectedRows({})
   }, [dataPath])
 
   const load = useCallback(async (targetPage: number, append = false) => {
@@ -340,7 +426,13 @@ export function TemplateRenderer({ pluginId, template, pageTitle, onAfterSave, c
   }, [load, page, infiniteScroll])
 
   const runAction = useCallback(
-    async (a: PluginTemplateAction, key: string, label: string, row: Record<string, unknown> = {}) => {
+    async (
+      a: PluginTemplateAction,
+      key: string,
+      label: string,
+      row: Record<string, unknown> = {},
+      selectionRefs: SelectedRefs = selected,
+    ) => {
       setError(null)
       setErrorStatus(undefined)
       // BUG-1142：drill 是声明式下钻，不是 HTTP 动作；页 id 与参数都来自模板声明。
@@ -349,7 +441,7 @@ export function TemplateRenderer({ pluginId, template, pageTitle, onAfterSave, c
           setError(`${label}: drill intent needs a declared page and a host navigation target`)
           return
         }
-        onNavigate(a.drill.page, resolveRefs(a.drill.params ?? {}, row) as Record<string, unknown>)
+        onNavigate(a.drill.page, resolveRefs(a.drill.params ?? {}, row, undefined, selectionRefs) as Record<string, unknown>)
         return
       }
       // BUG-1143：ingest 必须先进入流程容器，绝不在这里 POST、绝不弹一行结果。
@@ -359,6 +451,7 @@ export function TemplateRenderer({ pluginId, template, pageTitle, onAfterSave, c
           return
         }
         setIngest({ action: a, row, label })
+        setIngestSelection(selectionRefs)
         return
       }
       setBusyKeys((prev) => new Set(prev).add(key))
@@ -367,10 +460,11 @@ export function TemplateRenderer({ pluginId, template, pageTitle, onAfterSave, c
       if (a.intent !== 'preview') setActionResult(`已提交：${label}`)
       else setActionResult(null)
       try {
+        const body = a.body ? resolveRefs(a.body, row, undefined, selectionRefs) : undefined
         const result = await pluginRequest<Record<string, unknown> | null>(pluginId, a.path, {
           method: a.method ?? 'POST',
-          body: a.body ? JSON.stringify(a.body) : undefined,
-          headers: a.body ? { 'content-type': 'application/json' } : undefined,
+          body: body ? JSON.stringify(body) : undefined,
+          headers: body ? { 'content-type': 'application/json' } : undefined,
         })
         // BUG-1106/1107：宿主只认声明式 intent，不认插件 id/业务端点名。
         if (a.intent === 'preview') {
@@ -413,7 +507,7 @@ export function TemplateRenderer({ pluginId, template, pageTitle, onAfterSave, c
         })
       }
     },
-    [onOpenViewer, onNavigate, pluginId, load, page],
+    [onOpenViewer, onNavigate, pluginId, load, page, selected],
   )
 
   const rows = useMemo(() => {
@@ -494,7 +588,7 @@ export function TemplateRenderer({ pluginId, template, pageTitle, onAfterSave, c
     return (
       <PageError
         testId="plugin-render-error"
-        message={`unsupported layout \`${String(template.layout)}\` (allowed: table / detail / form / dashboard / card)`}
+        message={`unsupported layout \`${String(template.layout)}\` (allowed: table / detail / form / dashboard / card / tree-stream / account)`}
       />
     )
   }
@@ -567,6 +661,33 @@ export function TemplateRenderer({ pluginId, template, pageTitle, onAfterSave, c
           </span>
         </div>
       ) : null}
+      {/* BUG-1385 G3：filters 是源站筛选（写入数据源路径），search 仍只过滤已加载行。 */}
+      {template.filters?.length ? (
+        <form
+          className="flex shrink-0 flex-wrap items-end gap-2"
+          data-testid="plugin-filter-bar"
+          onSubmit={(e) => {
+            e.preventDefault()
+            setFilterValues({ ...filterDraft })
+            setPage(1)
+          }}
+        >
+          {template.filters.map((f) => (
+            <label key={f.key} className="flex min-w-[10rem] flex-1 flex-col gap-1">
+              <span className="text-[11px] text-fg-soft">{f.label ?? f.key}</span>
+              <input
+                type="text"
+                value={filterDraft[f.key] ?? ''}
+                onChange={(e) => setFilterDraft((prev) => ({ ...prev, [f.key]: e.target.value }))}
+                placeholder={f.placeholder ?? ''}
+                data-testid={`plugin-filter-${f.key}`}
+                className={`${TOOLBAR_FIELD_HEIGHT} w-full rounded-md border border-border-subtle bg-surface-1 px-2.5 text-[12px] text-fg-strong outline-none placeholder:text-fg-soft focus:border-accent`}
+              />
+            </label>
+          ))}
+          <Button size="xs" variant="secondary" type="submit" data-testid="plugin-filter-apply">筛选</Button>
+        </form>
+      ) : null}
       {template.layout === 'table' ? (
         <TableLayout
           rows={filteredRows}
@@ -583,6 +704,10 @@ export function TemplateRenderer({ pluginId, template, pageTitle, onAfterSave, c
           actions={template.actions ?? []}
           busyKeys={busyKeys}
           onAction={runAction}
+          selection={template.selection}
+          selected={selected}
+          selectedRows={selectedRows}
+          onToggleSelected={toggleSelected}
           /* BUG-1245 C7：空态原因由宿主状态派生，插件零感知。 */
           emptyReason={needsConfig ? 'config' : 'empty'}
           /* BUG-1150：筛选态不追加下一页，否则过滤结果被新页覆盖、计数失真。 */
@@ -593,21 +718,55 @@ export function TemplateRenderer({ pluginId, template, pageTitle, onAfterSave, c
         <DetailLayout data={data} groups={template.groups ?? []} />
       ) : null}
       {template.layout === 'form' ? (
-        <FormLayout
-          pluginId={pluginId}
-          fields={template.fields ?? []}
-          data={data}
-          actions={template.actions ?? []}
-          submitPath={dataPath}
-          pageTitle={pageTitle}
-          onDone={() => {
-            void load(page)
-            onAfterSave?.()
-          }}
-        />
+        template.settings?.schema ? (
+          <SchemaForm
+            pluginId={pluginId}
+            schemaPath={template.settings.schema}
+            pageTitle={pageTitle}
+            onDone={() => {
+              void load(page)
+              onAfterSave?.()
+            }}
+          />
+        ) : (
+          <FormLayout
+            pluginId={pluginId}
+            fields={template.fields ?? []}
+            data={data}
+            actions={template.actions ?? []}
+            submitPath={dataPath}
+            pageTitle={pageTitle}
+            onDone={() => {
+              void load(page)
+              onAfterSave?.()
+            }}
+          />
+        )
       ) : null}
       {template.layout === 'dashboard' ? (
         <DashboardLayout data={data} tiles={template.tiles ?? []} actions={template.actions ?? []} busyKeys={busyKeys} onAction={runAction} />
+      ) : null}
+      {template.layout === 'tree-stream' ? (
+        template.treeStream ? (
+          <TreeStreamLayout
+            pluginId={pluginId}
+            config={template.treeStream}
+            filters={filterValues}
+            actions={template.actions ?? []}
+            selection={template.selection}
+            selectedRows={selectedRows}
+            onToggleSelected={toggleSelected}
+            busyKeys={busyKeys}
+            onAction={runAction}
+          />
+        ) : (
+          <PageError testId="plugin-render-error" message="tree-stream layout requires `treeStream` declaration" />
+        )
+      ) : null}
+      {template.layout === 'account' ? (
+        template.account ? <AccountLayout pluginId={pluginId} account={template.account} /> : (
+          <PageError testId="plugin-render-error" message="account layout requires `account` declaration" />
+        )
       ) : null}
       {/* BUG-1131：分页条是「列表类布局的共用控件」，不隶属 table。card 布局同样需要翻页，
           两组 testid 保持不变，1116/1118 验收只迁 DOM 选择器、不改契约。 */}
@@ -654,6 +813,7 @@ export function TemplateRenderer({ pluginId, template, pageTitle, onAfterSave, c
           flow={ingest.action.flow as PluginIngestFlow}
           row={ingest.row}
           label={ingest.label}
+          selected={ingestSelection}
           onClose={() => setIngest(null)}
         />
       ) : null}
@@ -663,6 +823,7 @@ export function TemplateRenderer({ pluginId, template, pageTitle, onAfterSave, c
 
 function isLayout(v: string): v is PluginTemplate['layout'] {
   return v === 'table' || v === 'detail' || v === 'form' || v === 'dashboard' || v === 'card'
+    || v === 'tree-stream' || v === 'account'
 }
 
 interface IngestTaskRow {
@@ -670,6 +831,8 @@ interface IngestTaskRow {
   status?: string
   progress?: number
   note?: string
+  error?: string
+  lastError?: string
 }
 
 /**
@@ -684,9 +847,10 @@ function IngestFlowDialog(props: {
   flow: PluginIngestFlow
   row: Record<string, unknown>
   label: string
+  selected?: SelectedRefs
   onClose: () => void
 }) {
-  const { pluginId, flow, row, label, onClose } = props
+  const { pluginId, flow, row, label, selected, onClose } = props
   const [detail, setDetail] = useState<unknown>(null)
   const [detailError, setDetailError] = useState<string | null>(null)
   const [form, setForm] = useState<Record<string, string>>(() => {
@@ -701,6 +865,26 @@ function IngestFlowDialog(props: {
   const [activeTaskId, setActiveTaskId] = useState<string | null>(null)
   const [tasks, setTasks] = useState<IngestTaskRow[]>([])
   const [taskError, setTaskError] = useState<string | null>(null)
+  /** BUG-1385 G4：动态选项（如「归入已有剧集」）由插件声明 optionsPath，宿主只拉取展示。 */
+  const [fieldOptions, setFieldOptions] = useState<Record<string, { value: string; label: string }[]>>({})
+
+  useEffect(() => {
+    let alive = true
+    for (const f of flow.fields) {
+      if (!f.optionsPath) continue
+      void pluginRequest<{ items?: { value: unknown; label?: unknown }[] }>(pluginId, resolvePathRefs(f.optionsPath, row))
+        .then((body) => {
+          if (!alive) return
+          const items = Array.isArray(body?.items) ? body.items : []
+          setFieldOptions((prev) => ({
+            ...prev,
+            [f.key]: items.map((it) => ({ value: String(it.value ?? ''), label: String(it.label ?? it.value ?? '') })),
+          }))
+        })
+        .catch(() => { /* 选项拉取失败不阻断表单；用户仍可手填 */ })
+    }
+    return () => { alive = false }
+  }, [flow.fields, pluginId, row])
 
   useEffect(() => {
     if (!flow.detailPath) return
@@ -768,7 +952,7 @@ function IngestFlowDialog(props: {
     try {
       const body = await pluginRequest<Record<string, unknown> | null>(pluginId, resolvePathRefs(flow.submitPath, row, form), {
         method: 'POST',
-        body: JSON.stringify(resolveRefs(flow.submitBody ?? {}, row, form)),
+        body: JSON.stringify(resolveRefs(flow.submitBody ?? {}, row, form, selected)),
         headers: { 'content-type': 'application/json' },
       })
       // BUG-1149：异步入库返回 taskId，精确跟踪它而非历史任务。
@@ -809,18 +993,33 @@ function IngestFlowDialog(props: {
               : '请确认入库范围'}
         </p>
         <div className="mt-4 flex flex-col gap-3">
-          {flow.fields.map((f) => (
-            <label key={f.key} className="flex items-center gap-3 text-xs text-fg-mid">
-              <span className="w-20 shrink-0">{f.label ?? f.key}</span>
-              <Input
-                type={f.type === 'number' ? 'number' : 'text'}
-                value={form[f.key] ?? ''}
-                disabled={submitting}
-                data-testid={`plugin-ingest-field-${f.key}`}
-                onChange={(e) => setForm((prev) => ({ ...prev, [f.key]: e.target.value }))}
-              />
-            </label>
-          ))}
+          {flow.fields.map((f) => {
+            const opts = f.options ?? fieldOptions[f.key]
+            return (
+              <label key={f.key} className="flex items-center gap-3 text-xs text-fg-mid">
+                <span className="w-24 shrink-0">{f.label ?? f.key}</span>
+                {opts && opts.length > 0 ? (
+                  <NativeSelect
+                    className="w-full"
+                    value={form[f.key] ?? ''}
+                    disabled={submitting}
+                    onChange={(val) => setForm((prev) => ({ ...prev, [f.key]: val }))}
+                    options={opts}
+                    ariaLabel={f.label ?? f.key}
+                    testId={`plugin-ingest-field-${f.key}-select`}
+                  />
+                ) : (
+                  <Input
+                    type={f.type === 'number' ? 'number' : 'text'}
+                    value={form[f.key] ?? ''}
+                    disabled={submitting}
+                    data-testid={`plugin-ingest-field-${f.key}`}
+                    onChange={(e) => setForm((prev) => ({ ...prev, [f.key]: e.target.value }))}
+                  />
+                )}
+              </label>
+            )
+          })}
         </div>
         <div className="mt-5 flex items-center justify-end gap-2">
           <Button size="xs" variant="secondary" data-testid="plugin-ingest-cancel" onClick={onClose}>取消</Button>
@@ -851,6 +1050,11 @@ function IngestFlowDialog(props: {
                 </Badge>
                 <span className="tabular-nums text-fg-soft">{typeof task.progress === 'number' ? `${task.progress}%` : ''}</span>
                 <span className="truncate text-fg-mid">{task.note ?? ''}</span>
+                {task.error || task.lastError ? (
+                  <span className="truncate text-danger" data-testid="plugin-ingest-task-error">
+                    {task.error ?? task.lastError}
+                  </span>
+                ) : null}
               </div>
             ))}
           </div>
@@ -910,6 +1114,10 @@ function CardLayout({
   actions,
   busyKeys,
   onAction,
+  selection,
+  selected,
+  selectedRows,
+  onToggleSelected,
   sentinel,
   emptyReason,
 }: {
@@ -917,7 +1125,11 @@ function CardLayout({
   columns: PluginTemplateColumn[]
   actions: PluginTemplateAction[]
   busyKeys: Set<string>
-  onAction: (a: PluginTemplateAction, key: string, label: string, row?: Record<string, unknown>) => void
+  onAction: (a: PluginTemplateAction, key: string, label: string, row?: Record<string, unknown>, selected?: SelectedRefs) => void
+  selection?: PluginTemplate['selection']
+  selected: SelectedRefs
+  selectedRows: Record<string, Record<string, unknown>>
+  onToggleSelected: (row: Record<string, unknown>) => void
   /** BUG-1141：无限滚动哨兵必须作为 grid 的最后一个子元素渲染。 */
   sentinel?: ReactNode
   /** BUG-1245 C7：空态原因由渲染层下推，零「取不到 = 没有」的误判。 */
@@ -926,6 +1138,7 @@ function CardLayout({
   const coverCol = columns.find((c) => c.type === 'image')
   const titleCol = columns.find((c) => c.type === 'title') ?? columns.find((c) => c.key === 'title')
   const metaCols = columns.filter((c) => c !== coverCol && c !== titleCol)
+  const idKey = selection?.idKey ?? 'id'
 
   if (rows.length === 0) {
     return (
@@ -958,6 +1171,18 @@ function CardLayout({
             className="flex min-w-0 flex-col overflow-hidden rounded-md border border-border-subtle bg-surface-2/40 transition-colors hover:border-accent/60"
             data-testid="plugin-card"
           >
+            {selection ? (
+              <label className="flex shrink-0 items-center gap-1.5 px-2 pt-2 text-[12px] text-fg-mid">
+                <input
+                  type="checkbox"
+                  className="h-4 w-4"
+                  data-testid="plugin-selection-checkbox"
+                  checked={Boolean(selectedRows[String(row[idKey] ?? '')])}
+                  onChange={() => onToggleSelected(row)}
+                />
+                <span>选择</span>
+              </label>
+            ) : null}
             {coverCol ? <PluginCoverImage src={String(row[coverCol.key] ?? '')} alt={title} /> : null}
             <div className="flex min-w-0 flex-1 flex-col gap-1 p-2">
               <div className="truncate text-xs font-medium text-fg-strong" title={title} data-testid="plugin-card-title">
@@ -999,7 +1224,7 @@ function CardLayout({
                         size="sm"
                         variant="secondary"
                         className="flex-1"
-                        onClick={() => onAction(resolveRowAction(a, row), key, `${a.label ?? a.id}${title ? ` · ${title}` : ''}`, row)}
+                        onClick={() => onAction(resolveRowAction(a, row), key, `${a.label ?? a.id}${title ? ` · ${title}` : ''}`, row, selected)}
                       >
                         {a.label ?? a.id}{busy ? '…' : ''}
                       </Button>
@@ -1335,5 +1560,755 @@ function DashboardLayout({
         </div>
       ) : null}
     </div>
+  )
+}
+
+/**
+ * BUG-1385 G1/G2：树流三栏布局（频道树 + 消息流 + 详情）。
+ *
+ * 宿主只消费声明端点与列/动作，不解释任何 TG 业务字段：
+ *   - tree：`config.tree.path`（可带 `{filter}` 占位）；节点字段名由 `idKey/labelKey/childrenKey` 声明。
+ *   - stream：`config.stream.path`（可带 `{filter}` 与树节点字段占位）；游标参数/响应键由
+ *     `cursorParam/nextKey` 声明，宿主不猜 `beforeId`。
+ *   - detail：`config.detail.path`（可带选中行字段占位）；分组由 `config.detail.groups` 声明。
+ *   - selection：勾选集合派生 `$selected.ids` / `$selected.groupIds`，按 `groupKey` 成组显示并可整组勾选。
+ */
+function TreeStreamLayout({
+  pluginId,
+  config,
+  filters,
+  actions,
+  selection,
+  selectedRows,
+  onToggleSelected,
+  busyKeys,
+  onAction,
+}: {
+  pluginId: string
+  config: PluginTreeStream
+  filters: Record<string, string>
+  actions: PluginTemplateAction[]
+  selection?: PluginTemplate['selection']
+  selectedRows: Record<string, Record<string, unknown>>
+  onToggleSelected: (row: Record<string, unknown>) => void
+  busyKeys: Set<string>
+  onAction: (a: PluginTemplateAction, key: string, label: string, row?: Record<string, unknown>, selected?: SelectedRefs) => void
+}) {
+  const treeIdKey = config.tree.idKey ?? 'id'
+  const treeLabelKey = config.tree.labelKey ?? 'label'
+  const treeChildrenKey = config.tree.childrenKey ?? 'children'
+  const streamIdKey = config.stream.idKey ?? 'id'
+  const groupKey = config.stream.groupKey ?? selection?.groupKey ?? 'groupId'
+
+  const [tree, setTree] = useState<Record<string, unknown>[]>([])
+  const [treeLoading, setTreeLoading] = useState(false)
+  const [treeError, setTreeError] = useState<string | null>(null)
+  const [node, setNode] = useState<Record<string, unknown> | null>(null)
+
+  const [streamRows, setStreamRows] = useState<Record<string, unknown>[]>([])
+  const [streamLoading, setStreamLoading] = useState(false)
+  const [streamError, setStreamError] = useState<string | null>(null)
+  const [cursor, setCursor] = useState<string | null>(null)
+  const [hasMore, setHasMore] = useState(false)
+  const [activeRow, setActiveRow] = useState<Record<string, unknown> | null>(null)
+
+  const [detail, setDetail] = useState<unknown>(null)
+  const [detailLoading, setDetailLoading] = useState(false)
+  const [detailError, setDetailError] = useState<string | null>(null)
+
+  const firstNodeOf = (nodes: Record<string, unknown>[]): Record<string, unknown> | null => {
+    for (const n of nodes) {
+      return n
+    }
+    return null
+  }
+
+  // 频道树：filters 变化时重拉（源站筛选），并尽量保留当前选中节点。
+  useEffect(() => {
+    let alive = true
+    setTreeLoading(true)
+    setTreeError(null)
+    void pluginRequest<unknown>(pluginId, applyFilterPath(config.tree.path, filters))
+      .then((body) => {
+        if (!alive) return
+        const items = Array.isArray(body) ? body : (body as { items?: unknown } | null)?.items
+        const list = Array.isArray(items) ? (items as Record<string, unknown>[]) : []
+        setTree(list)
+        setNode((prev) => {
+          if (prev) return prev
+          return firstNodeOf(list)
+        })
+      })
+      .catch((e: unknown) => {
+        if (alive) setTreeError(e instanceof Error ? e.message : String(e))
+      })
+      .finally(() => {
+        if (alive) setTreeLoading(false)
+      })
+    return () => { alive = false }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pluginId, config.tree.path, filters])
+
+  const streamBase = applyFilterPath(config.stream.path, filters, node ?? undefined)
+  const streamReady = node !== null || !/\{[A-Za-z_][A-Za-z0-9_]*\}/.test(streamBase)
+
+  const loadStream = useCallback(
+    async (append: boolean, nextCursor: string | null) => {
+      if (!streamReady) {
+        setStreamRows([])
+        setHasMore(false)
+        return
+      }
+      setStreamLoading(true)
+      setStreamError(null)
+      try {
+        let path = streamBase
+        if (config.stream.cursorParam && nextCursor) {
+          const sep = path.includes('?') ? '&' : '?'
+          path += `${sep}${encodeURIComponent(config.stream.cursorParam)}=${encodeURIComponent(nextCursor)}`
+        }
+        const body = await pluginRequest<unknown>(pluginId, path)
+        const items = Array.isArray(body) ? body : (body as { items?: unknown } | null)?.items
+        const rows = Array.isArray(items) ? (items as Record<string, unknown>[]) : []
+        setStreamRows((prev) => (append ? [...prev, ...rows] : rows))
+        const next = config.stream.nextKey && body && typeof body === 'object'
+          ? (body as Record<string, unknown>)[config.stream.nextKey]
+          : undefined
+        const nextStr = next === undefined || next === null || next === '' ? null : String(next)
+        setCursor(nextStr)
+        setHasMore(Boolean(nextStr))
+      } catch (e) {
+        setStreamError(e instanceof Error ? e.message : String(e))
+        if (!append) setStreamRows([])
+      } finally {
+        setStreamLoading(false)
+      }
+    },
+    [pluginId, streamBase, streamReady, config.stream.cursorParam, config.stream.nextKey],
+  )
+
+  useEffect(() => {
+    setActiveRow(null)
+    setDetail(null)
+    setCursor(null)
+    setHasMore(false)
+    if (!streamReady) {
+      setStreamRows([])
+      return
+    }
+    void loadStream(false, null)
+  }, [streamBase, streamReady, loadStream])
+
+  useEffect(() => {
+    if (!activeRow) {
+      setDetail(null)
+      return
+    }
+    let alive = true
+    setDetailLoading(true)
+    setDetailError(null)
+    const path = applyFilterPath(config.detail.path, filters, { ...(node ?? {}), ...activeRow })
+    void pluginRequest<unknown>(pluginId, path)
+      .then((body) => {
+        if (alive) setDetail(body)
+      })
+      .catch((e: unknown) => {
+        if (!alive) return
+        setDetail(null)
+        setDetailError(e instanceof Error ? e.message : String(e))
+      })
+      .finally(() => {
+        if (alive) setDetailLoading(false)
+      })
+    return () => { alive = false }
+  }, [pluginId, config.detail.path, filters, node, activeRow])
+
+  const selectedRefs = useMemo<SelectedRefs>(() => {
+    const rows = Object.values(selectedRows)
+    const idKey = selection?.idKey ?? 'id'
+    const gKey = selection?.groupKey ?? 'groupId'
+    return {
+      ids: rows.map((r) => String(r[idKey] ?? '')).filter(Boolean),
+      groupIds: [...new Set(rows.map((r) => String(r[gKey] ?? '')).filter(Boolean))],
+    }
+  }, [selectedRows, selection])
+
+  const grouped = useMemo(() => {
+    if (!selection && !config.stream.groupKey) return [{ key: '', rows: streamRows }]
+    const map = new Map<string, Record<string, unknown>[]>()
+    for (const r of streamRows) {
+      const g = String(r[groupKey] ?? '')
+      const k = g || `__row__${String(r[streamIdKey] ?? '')}`
+      const list = map.get(k) ?? []
+      list.push(r)
+      map.set(k, list)
+    }
+    return [...map.entries()].map(([key, rows]) => ({ key, rows }))
+  }, [streamRows, groupKey, selection, config.stream.groupKey, streamIdKey])
+
+  const renderTree = (nodes: Record<string, unknown>[], depth: number): ReactNode => (
+    <ul className={depth === 0 ? 'flex flex-col gap-0.5' : 'ml-3 flex flex-col gap-0.5'}>
+      {nodes.map((n, i) => {
+        const id = String(n[treeIdKey] ?? i)
+        const label = String(n[treeLabelKey] ?? n.title ?? n.label ?? n.name ?? id)
+        const children = Array.isArray(n[treeChildrenKey])
+          ? (n[treeChildrenKey] as Record<string, unknown>[])
+          : []
+        const active = node !== null && String(node[treeIdKey] ?? '') === id
+        return (
+          <li key={id}>
+            <button
+              type="button"
+              data-testid={`plugin-tree-node-${id}`}
+              onClick={() => {
+                setNode(n)
+                setActiveRow(null)
+              }}
+              className={`flex w-full items-center gap-1 rounded px-2 py-1.5 text-left text-xs ${
+                active ? 'bg-accent/15 text-fg-strong' : 'text-fg-mid hover:bg-surface-2'
+              }`}
+            >
+              <span className="truncate">{label}</span>
+              {typeof n.unread === 'number' && n.unread > 0 ? (
+                <span className="ml-auto shrink-0 text-[11px] text-accent">{String(n.unread)}</span>
+              ) : null}
+            </button>
+            {children.length > 0 ? renderTree(children, depth + 1) : null}
+          </li>
+        )
+      })}
+    </ul>
+  )
+
+  const streamCols = config.stream.columns ?? []
+  const detailGroups = config.detail.groups ?? []
+  const detailSrc = (detail ?? {}) as Record<string, unknown>
+
+  return (
+    <div
+      className="grid min-h-0 flex-1 grid-cols-[minmax(11rem,18%)_minmax(0,1fr)_minmax(13rem,26%)] gap-3"
+      data-testid="plugin-tree-stream"
+    >
+      <div className="flex min-h-0 flex-col overflow-hidden rounded-md border border-border-subtle" data-testid="plugin-tree-pane">
+        <div className="shrink-0 border-b border-border-subtle px-2 py-1.5 text-[12px] font-medium text-fg-strong">频道</div>
+        <div className="min-h-0 flex-1 overflow-auto p-1.5">
+          {treeLoading ? <div className="text-xs text-fg-soft" data-testid="plugin-tree-loading">加载中…</div> : null}
+          {treeError ? <div className="text-xs text-danger" data-testid="plugin-tree-error">{treeError}</div> : null}
+          {!treeLoading && !treeError && tree.length === 0 ? (
+            <div className="text-xs text-fg-soft" data-testid="plugin-tree-empty">暂无频道</div>
+          ) : null}
+          {tree.length > 0 ? renderTree(tree, 0) : null}
+        </div>
+      </div>
+
+      <div className="flex min-h-0 flex-col overflow-hidden rounded-md border border-border-subtle" data-testid="plugin-stream-pane">
+        <div className="flex shrink-0 items-center gap-2 border-b border-border-subtle px-2 py-1.5">
+          <span className="text-[12px] font-medium text-fg-strong">内容</span>
+          {selection ? (
+            <span className="text-[11px] text-fg-soft" data-testid="plugin-selection-count">
+              已选 {selectedRefs.ids.length} 条
+            </span>
+          ) : null}
+          <div className="ml-auto flex flex-wrap gap-1">
+            {actions.map((a) => {
+              const key = `bulk:${a.id}`
+              const busy = busyKeys.has(key)
+              return (
+                <Button
+                  key={a.id}
+                  data-testid={`plugin-action-${a.id}`}
+                  disabled={busy}
+                  aria-busy={busy}
+                  size="xs"
+                  variant="secondary"
+                  onClick={() => onAction(resolveRowAction(a, node ?? {}), key, a.label ?? a.id, node ?? {}, selectedRefs)}
+                >
+                  {a.label ?? a.id}{busy ? '…' : ''}
+                </Button>
+              )
+            })}
+          </div>
+        </div>
+        <div className="min-h-0 flex-1 overflow-auto p-1.5">
+          {!streamReady ? (
+            <div className="py-10 text-center text-xs text-fg-soft" data-testid="plugin-stream-hint">请选择左侧频道</div>
+          ) : null}
+          {streamError ? <div className="text-xs text-danger" data-testid="plugin-stream-error">{streamError}</div> : null}
+          {streamReady && streamLoading && streamRows.length === 0 ? (
+            <div className="text-xs text-fg-soft" data-testid="plugin-stream-loading">加载中…</div>
+          ) : null}
+          {streamReady && !streamLoading && !streamError && streamRows.length === 0 ? (
+            <div className="py-10 text-center text-xs text-fg-soft" data-testid="plugin-stream-empty">暂无消息</div>
+          ) : null}
+          {streamReady ? grouped.map((g) => {
+            const gRows = g.rows
+            const isGroup = g.key !== '' && !g.key.startsWith('__row__')
+            const allSelected = gRows.length > 0 && gRows.every((r) => Boolean(selectedRows[String(r[streamIdKey] ?? '')]))
+            return (
+              <div key={g.key || 'all'} className="mb-2" data-testid={isGroup ? `plugin-stream-group-${g.key}` : undefined}>
+                {isGroup ? (
+                  <div className="mb-1 flex items-center gap-1.5 rounded bg-surface-2 px-2 py-1 text-[11px] text-fg-mid">
+                    {selection ? (
+                      <input
+                        type="checkbox"
+                        className="h-4 w-4"
+                        data-testid="plugin-selection-group-checkbox"
+                        checked={allSelected}
+                        onChange={() => {
+                          const want = !allSelected
+                          for (const r of gRows) {
+                            const on = Boolean(selectedRows[String(r[streamIdKey] ?? '')])
+                            if (on !== want) onToggleSelected(r)
+                          }
+                        }}
+                      />
+                    ) : null}
+                    <span>相册组 {g.key.length > 6 ? g.key.slice(-6) : g.key}</span>
+                    <span className="text-fg-soft">· {gRows.length} 条</span>
+                  </div>
+                ) : null}
+                {gRows.map((row, i) => {
+                  const rid = String(row[streamIdKey] ?? i)
+                  const active = activeRow !== null && String(activeRow[streamIdKey] ?? '') === rid
+                  const title = String(row.title ?? row.caption ?? row.fileName ?? `#${i + 1}`)
+                  return (
+                    <div
+                      key={rid}
+                      data-testid="plugin-stream-row"
+                      onClick={() => setActiveRow(row)}
+                      className={`mb-1 flex cursor-pointer items-center gap-2 rounded px-2 py-1.5 text-xs ${
+                        active ? 'bg-accent/10' : 'hover:bg-surface-2'
+                      }`}
+                    >
+                      {selection ? (
+                        <input
+                          type="checkbox"
+                          className="h-4 w-4 shrink-0"
+                          data-testid="plugin-selection-checkbox"
+                          checked={Boolean(selectedRows[rid])}
+                          onClick={(e) => e.stopPropagation()}
+                          onChange={() => onToggleSelected(row)}
+                        />
+                      ) : null}
+                      <div className="min-w-0 flex-1">
+                        {streamCols.length > 0 ? (
+                          <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                            {streamCols.map((c) => (
+                              <span
+                                key={c.key}
+                                className={c.type === 'title' ? 'truncate text-fg-strong' : 'text-fg-soft'}
+                                data-testid={`plugin-stream-cell-${c.key}`}
+                                title={String(row[c.key] ?? '')}
+                              >
+                                {c.label ? `${c.label} ` : ''}{renderValue(c.type ?? 'text', row[c.key])}
+                              </span>
+                            ))}
+                          </div>
+                        ) : (
+                          <span className="truncate text-fg-strong" title={title}>{title}</span>
+                        )}
+                      </div>
+                      {(config.stream.actions ?? []).map((a) => {
+                        const key = `${rid}:${a.id}`
+                        const busy = busyKeys.has(key)
+                        return (
+                          <Button
+                            key={a.id}
+                            data-testid={`plugin-action-${a.id}`}
+                            disabled={busy}
+                            aria-busy={busy}
+                            size="xs"
+                            variant="secondary"
+                            onClick={(e) => {
+                              e.stopPropagation()
+                              onAction(resolveRowAction(a, row), key, `${a.label ?? a.id} · ${title}`, row, selectedRefs)
+                            }}
+                          >
+                            {a.label ?? a.id}{busy ? '…' : ''}
+                          </Button>
+                        )
+                      })}
+                    </div>
+                  )
+                })}
+              </div>
+            )
+          }) : null}
+          {streamReady && hasMore && cursor ? (
+            <div className="flex justify-center py-2">
+              <Button
+                size="xs"
+                variant="secondary"
+                data-testid="plugin-stream-more"
+                disabled={streamLoading}
+                onClick={() => void loadStream(true, cursor)}
+              >
+                {streamLoading ? '加载中…' : '加载更多'}
+              </Button>
+            </div>
+          ) : null}
+        </div>
+      </div>
+
+      <div className="flex min-h-0 flex-col overflow-hidden rounded-md border border-border-subtle" data-testid="plugin-detail-pane">
+        <div className="shrink-0 border-b border-border-subtle px-2 py-1.5 text-[12px] font-medium text-fg-strong">详情</div>
+        <div className="min-h-0 flex-1 overflow-auto p-2">
+          {!activeRow ? <div className="text-xs text-fg-soft" data-testid="plugin-detail-hint">请选择一条消息</div> : null}
+          {detailLoading ? <div className="text-xs text-fg-soft" data-testid="plugin-detail-loading">加载中…</div> : null}
+          {detailError ? <div className="text-xs text-danger" data-testid="plugin-detail-error">{detailError}</div> : null}
+          {activeRow && detail && !detailLoading ? (
+            detailGroups.length > 0 ? (
+              <div className="flex flex-col gap-2" data-testid="plugin-detail">
+                {detailGroups.map((g, gi) => (
+                  <SectionCard key={g.title ?? gi} title={g.title ?? ''}>
+                    <dl className="grid grid-cols-[minmax(4rem,auto)_1fr] gap-x-2 gap-y-1 text-xs">
+                      {(g.items ?? []).map((it) => (
+                        <div key={it.key} className="contents" data-testid={`plugin-detail-field-${it.key}`}>
+                          <dt className="text-fg-soft">{it.label ?? it.key}</dt>
+                          <dd className="min-w-0">{renderValue(it.type ?? 'text', detailSrc[it.key])}</dd>
+                        </div>
+                      ))}
+                    </dl>
+                  </SectionCard>
+                ))}
+              </div>
+            ) : (
+              <dl className="grid grid-cols-[minmax(4rem,auto)_1fr] gap-x-2 gap-y-1 text-xs" data-testid="plugin-detail">
+                {Object.keys(detailSrc).map((k) => (
+                  <div key={k} className="contents">
+                    <dt className="text-fg-soft">{k}</dt>
+                    <dd className="min-w-0 break-words">{renderValue('text', detailSrc[k])}</dd>
+                  </div>
+                ))}
+              </dl>
+            )
+          ) : null}
+        </div>
+      </div>
+    </div>
+  )
+}
+
+/**
+ * BUG-1385 G6：声明式 phone-code 账号布局。
+ *
+ * 宿主只认三步端点（session / start / code）与键名，不认 Telegram：
+ * 先读会话，未登录时填手机号发码，再提交验证码，成功后重读会话。
+ * 2FA 密码阶段由插件在 code 响应里告知（`message`），宿主照常把输入框值提交。
+ */
+function AccountLayout({ pluginId, account }: { pluginId: string; account: PluginTemplateAccount }) {
+  const phoneKey = account.phoneKey ?? 'phone'
+  const codeKey = account.codeKey ?? 'code'
+  const [session, setSession] = useState<Record<string, unknown> | null>(null)
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState<string | null>(null)
+  const [message, setMessage] = useState<string | null>(null)
+  const [phone, setPhone] = useState('')
+  const [code, setCode] = useState('')
+  const [step, setStep] = useState<'phone' | 'code'>('phone')
+  const [busy, setBusy] = useState(false)
+
+  const refresh = useCallback(async () => {
+    setLoading(true)
+    setError(null)
+    try {
+      const body = await pluginRequest<Record<string, unknown>>(pluginId, account.session.path)
+      setSession(body && typeof body === 'object' ? body : {})
+      if (typeof body?.phone === 'string' && body.phone) setPhone(body.phone)
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e))
+    } finally {
+      setLoading(false)
+    }
+  }, [pluginId, account.session.path])
+
+  useEffect(() => {
+    void refresh()
+  }, [refresh])
+
+  const authorized = Boolean(session?.authorized)
+
+  const start = async () => {
+    if (!phone.trim()) {
+      setError('请输入手机号（E.164，如 +8613912345678）')
+      return
+    }
+    setBusy(true)
+    setError(null)
+    setMessage(null)
+    try {
+      const body = await pluginRequest<Record<string, unknown>>(pluginId, account.start.path, {
+        method: 'POST',
+        body: JSON.stringify({ [phoneKey]: phone.trim() }),
+        headers: { 'content-type': 'application/json' },
+      })
+      setStep('code')
+      setMessage(typeof body?.message === 'string' ? body.message : '验证码已发送，请查看 Telegram')
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const submitCode = async () => {
+    if (!code.trim()) {
+      setError('请输入验证码或两步验证密码')
+      return
+    }
+    setBusy(true)
+    setError(null)
+    setMessage(null)
+    try {
+      const body = await pluginRequest<Record<string, unknown>>(pluginId, account.code.path, {
+        method: 'POST',
+        body: JSON.stringify({ [phoneKey]: phone.trim(), [codeKey]: code.trim() }),
+        headers: { 'content-type': 'application/json' },
+      })
+      const nextPhase = typeof body?.phase === 'string' ? body.phase : ''
+      if (nextPhase === 'PasswordRequired') {
+        setMessage('账号开启两步验证：请输入密码后再提交')
+        setCode('')
+      } else {
+        setMessage('登录成功')
+        setCode('')
+        setStep('phone')
+        await refresh()
+      }
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-auto" data-testid="plugin-account">
+      {error ? <PageError testId="plugin-account-error" message={error} /> : null}
+      {loading && !session ? (
+        <div className="text-xs text-fg-soft" data-testid="plugin-account-loading">读取会话中…</div>
+      ) : null}
+      {session ? (
+        <SectionCard title="Telegram 账号">
+          <div className="flex flex-col gap-3">
+            <div className="text-xs text-fg-mid" data-testid="plugin-account-status">
+              {authorized
+                ? `已登录${session.userId ? ` · 用户 ${String(session.userId)}` : ''}${session.phone ? ` · ${String(session.phone)}` : ''}`
+                : `未登录${typeof session.reason === 'string' && session.reason ? ` · ${session.reason}` : ''}`}
+            </div>
+            {!authorized ? (
+              <>
+                <label className="flex flex-col gap-1 text-xs text-fg-mid">
+                  <span>手机号</span>
+                  <Input
+                    type="text"
+                    value={phone}
+                    disabled={busy || step === 'code'}
+                    data-testid="plugin-account-phone"
+                    placeholder="+8613912345678"
+                    onChange={(e) => setPhone(e.target.value)}
+                  />
+                </label>
+                {step === 'phone' ? (
+                  <div className="flex justify-end">
+                    <Button size="xs" data-testid="plugin-account-start" disabled={busy} onClick={() => void start()}>
+                      {busy ? '发送中…' : '发送验证码'}
+                    </Button>
+                  </div>
+                ) : (
+                  <>
+                    <label className="flex flex-col gap-1 text-xs text-fg-mid">
+                      <span>验证码 / 两步验证密码</span>
+                      <Input
+                        type="text"
+                        value={code}
+                        disabled={busy}
+                        data-testid="plugin-account-code"
+                        onChange={(e) => setCode(e.target.value)}
+                      />
+                    </label>
+                    <div className="flex justify-end gap-2">
+                      <Button
+                        size="xs"
+                        variant="secondary"
+                        data-testid="plugin-account-back"
+                        disabled={busy}
+                        onClick={() => {
+                          setStep('phone')
+                          setCode('')
+                          setMessage(null)
+                        }}
+                      >
+                        返回
+                      </Button>
+                      <Button size="xs" data-testid="plugin-account-submit" disabled={busy} onClick={() => void submitCode()}>
+                        {busy ? '提交中…' : '提交'}
+                      </Button>
+                    </div>
+                  </>
+                )}
+                {message ? (
+                  <div className="text-xs text-fg-mid" role="status" data-testid="plugin-account-message">{message}</div>
+                ) : null}
+              </>
+            ) : null}
+          </div>
+        </SectionCard>
+      ) : null}
+    </div>
+  )
+}
+
+interface JsonSchemaProperty {
+  type?: string
+  title?: string
+  description?: string
+  enum?: unknown[]
+  default?: unknown
+  format?: string
+}
+
+/**
+ * BUG-1385 G7：通用 JSON Schema 配置表单。
+ * schema 来自插件声明路径（`settings.schema`），值走宿主持久化端点 `/api/plugins/:id/config`。
+ * 宿主只按 schema 渲染 string/number/boolean/enum，不解释 APP_ID 等具体键名。
+ */
+function SchemaForm({
+  pluginId,
+  schemaPath,
+  pageTitle,
+  onDone,
+}: {
+  pluginId: string
+  schemaPath: string
+  pageTitle?: string
+  onDone: () => void | Promise<void>
+}) {
+  const [schema, setSchema] = useState<{ properties?: Record<string, JsonSchemaProperty>; required?: string[] } | null>(null)
+  const [values, setValues] = useState<Record<string, unknown>>({})
+  const [loading, setLoading] = useState(true)
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+
+  useEffect(() => {
+    let alive = true
+    setLoading(true)
+    setError(null)
+    Promise.all([
+      pluginRequest<{ properties?: Record<string, JsonSchemaProperty>; required?: string[] }>(pluginId, schemaPath),
+      fetchPluginConfig(pluginId),
+    ])
+      .then(([sch, cfg]) => {
+        if (!alive) return
+        setSchema(sch && typeof sch === 'object' ? sch : {})
+        const init: Record<string, unknown> = {}
+        for (const [k, p] of Object.entries(sch?.properties ?? {})) {
+          if (cfg && k in cfg) init[k] = cfg[k]
+          else if (p.default !== undefined) init[k] = p.default
+          else if (p.type === 'boolean') init[k] = false
+          else init[k] = ''
+        }
+        setValues(init)
+      })
+      .catch((e: unknown) => {
+        if (alive) setError(e instanceof Error ? e.message : String(e))
+      })
+      .finally(() => {
+        if (alive) setLoading(false)
+      })
+    return () => { alive = false }
+  }, [pluginId, schemaPath])
+
+  const submit = async () => {
+    setSaving(true)
+    setError(null)
+    try {
+      const payload: Record<string, unknown> = {}
+      for (const [k, p] of Object.entries(schema?.properties ?? {})) {
+        const v = values[k]
+        if (p.type === 'number' || p.type === 'integer') {
+          if (v !== '' && v !== undefined && v !== null) payload[k] = Number(v)
+        } else if (p.type === 'boolean') {
+          payload[k] = Boolean(v)
+        } else {
+          payload[k] = v === undefined || v === null ? '' : String(v)
+        }
+      }
+      await savePluginConfig(pluginId, payload)
+      await onDone()
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e))
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const props = Object.entries(schema?.properties ?? {})
+  return (
+    <form
+      className="flex min-h-0 flex-1 flex-col gap-3 overflow-auto"
+      data-testid="plugin-schema-form"
+      onSubmit={(e) => {
+        e.preventDefault()
+        void submit()
+      }}
+    >
+      {error ? <PageError testId="plugin-error" message={error} /> : null}
+      {loading ? <div className="text-xs text-fg-soft" data-testid="plugin-schema-loading">加载配置…</div> : null}
+      {!loading && props.length === 0 ? (
+        <div className="text-xs text-fg-soft" data-testid="plugin-schema-empty">该插件未声明配置项</div>
+      ) : null}
+      {!loading && props.length > 0 ? (
+        <SectionCard title={pageTitle ?? ''}>
+          <div className="flex flex-col gap-2">
+            {props.map(([k, p]) => {
+              const v = values[k]
+              return (
+                <label key={k} className="flex flex-col gap-1" data-testid={`plugin-schema-field-${k}`}>
+                  <span className="text-xs text-fg-soft">{p.title ?? k}</span>
+                  {Array.isArray(p.enum) && p.enum.length > 0 ? (
+                    <NativeSelect
+                      className="w-full"
+                      value={String(v ?? '')}
+                      onChange={(val) => setValues((s) => ({ ...s, [k]: val }))}
+                      options={p.enum.map((o) => ({ value: String(o), label: String(o) }))}
+                      ariaLabel={p.title ?? k}
+                      testId={`plugin-schema-field-${k}-select`}
+                    />
+                  ) : p.type === 'boolean' ? (
+                    <input
+                      type="checkbox"
+                      className="h-4 w-4"
+                      checked={Boolean(v)}
+                      onChange={(e) => setValues((s) => ({ ...s, [k]: e.target.checked }))}
+                    />
+                  ) : p.type === 'number' || p.type === 'integer' ? (
+                    <Input
+                      type="number"
+                      value={String(v ?? '')}
+                      onChange={(e) => setValues((s) => ({ ...s, [k]: e.target.value }))}
+                      aria-label={p.title ?? k}
+                    />
+                  ) : (
+                    <Input
+                      type={p.format === 'password' ? 'password' : 'text'}
+                      value={String(v ?? '')}
+                      onChange={(e) => setValues((s) => ({ ...s, [k]: e.target.value }))}
+                      aria-label={p.title ?? k}
+                    />
+                  )}
+                  {p.description ? <span className="text-[11px] text-fg-soft">{p.description}</span> : null}
+                </label>
+              )
+            })}
+          </div>
+        </SectionCard>
+      ) : null}
+      <div className="flex justify-end">
+        <Button data-testid="plugin-schema-submit" disabled={saving || loading} size="sm" type="submit">
+          {saving ? '保存中…' : '保存'}
+        </Button>
+      </div>
+    </form>
   )
 }

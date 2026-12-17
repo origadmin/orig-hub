@@ -339,6 +339,8 @@ PluginRegistry::capabilities(cap: &str) -> Vec<CapabilityContribution>
 | 消息列出 | 消息游标由调用方传入并跨进程复现；消息行保留 `caption`、`fileName`、`hasMedia` 等上游事实，不让 `title = caption || fileName` 把详情与入库提示所需字段吞掉 |
 | 入库流程 | `flow.fields` 与 `submitBody` 覆盖 `seriesId`、`numberingMode`、`seasonNo`、`landingRows`，POST 把这些字段原样转到 `/api/tg/cache/tasks`；任务表给出失败原因而不只给进度 |
 
-验收命令：`python scripts/verify_bug1385_tg_ref_core_flows.py`（修复前红灯 `1/8`，修复后必须 `8/8`）+ `node scripts/verify_bug1142_1143_plugin_flows.cjs`（旧 11 项不回归）。两判据的反向证伪均要求 `exit 1`。
+验收命令：`python scripts/verify_bug1385_tg_ref_core_flows.py`（修复前红灯 `1/8`，修复后 `8/8`）+ `node scripts/verify_bug1142_1143_plugin_flows.cjs`（旧 11 项不回归）。两判据的反向证伪均要求 `exit 1`。
 
-2026-12-17 20:01 用户补充「对比TG插件,功能,流程,完全不对. 所以提出NG」：核心三项只是下限，真正验收对象是内置 TG 工作台的 G1–G10 全量能力与流程。对照基线见 `docs/design/decisions/tg-plugin-reference-migration-plan-2026-11-19.md` §8；不得用「插件形态差异」豁免缺项。新增 `python scripts/verify_bug1385_tg_ref_parity.py`：当前 `FAIL 1/10`（仅 G9 通过）、`--self-test 10/10`；修复后必须 `10/10`，且与核心流程判据、旧 11 项同时绿。
+2026-12-17 20:01 用户补充「对比TG插件,功能,流程,完全不对. 所以提出NG」：核心三项只是下限，真正验收对象是内置 TG 工作台的 G1–G10 全量能力与流程。对照基线见 `docs/design/decisions/tg-plugin-reference-migration-plan-2026-11-19.md` §8；不得用「插件形态差异」豁免缺项。新增 `python scripts/verify_bug1385_tg_ref_parity.py`：修复前 `FAIL 1/10`（仅 G9 通过）、`--self-test 10/10`；修复后实测 `OK 10/10`，且与核心流程判据 `OK 8/8`、旧 11 项同时绿。
+
+宿主侧通用能力落点（零 `tg-ref` 分支）：`UI_LAYOUTS` 增加 `tree-stream` / `account`，`TemplateRenderer` 实现三栏树流（频道树/内容流/详情）、账号 phone-code 流程、`settings.schema` 表单、selection 与 `$selected.*`、源站 filters；daemon 新增 `GET/PUT /api/plugins/:id/config`、子进程注入 `ORIG_PLUGIN_DIR`、插件代理透传 `Range` 并流式回传。判据 `python scripts/verify_bug1385_host_plugin_capabilities.py`：修复后 `OK 7/7`、`--self-test 7/7`。真栈：`verify_bug1132_tg_ref_coexist.cjs --phase installed` `7/7`（tree-stream 选频道后内容流真实加载）。

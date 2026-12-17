@@ -3713,6 +3713,79 @@ struct PluginUiQuery {
     page: Option<String>,
 }
 
+/// BUG-1385 G7：插件配置是**通用宿主能力**，不按插件 id 分叉。
+/// 配置文件落在 `<plugins_root>/<id>/config.json`，与插件自己的目录同生共死。
+async fn plugin_config_path(id: &str) -> Result<PathBuf, (StatusCode, String)> {
+    let root = AppState::plugins_root();
+    let reg = crate::plugins::PluginRegistry::open(&root);
+    if let Some(err) = reg.load_error() {
+        return Err((StatusCode::INTERNAL_SERVER_ERROR, err.to_string()));
+    }
+    if reg.find(id).is_none() {
+        return Err((StatusCode::NOT_FOUND, format!("plugin not registered: {id}")));
+    }
+    Ok(root.join(id).join("config.json"))
+}
+
+/// GET /api/plugins/:id/config — 读插件配置；未配置返回 `{}`，坏文件直出原因（不伪装空配置）。
+async fn get_plugin_config(
+    axum::extract::Path(id): axum::extract::Path<String>,
+) -> Result<axum::Json<serde_json::Value>, (StatusCode, String)> {
+    let path = plugin_config_path(&id).await?;
+    if !path.is_file() {
+        return Ok(axum::Json(serde_json::json!({})));
+    }
+    let text = std::fs::read_to_string(&path).map_err(|e| {
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            format!("read plugin config {}: {e}", path.display()),
+        )
+    })?;
+    let value: serde_json::Value = serde_json::from_str(&text).map_err(|e| {
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            format!("parse plugin config {}: {e}", path.display()),
+        )
+    })?;
+    if !value.is_object() {
+        return Err((
+            StatusCode::UNPROCESSABLE_ENTITY,
+            format!("plugin config {} must be a JSON object", path.display()),
+        ));
+    }
+    Ok(axum::Json(value))
+}
+
+/// PUT /api/plugins/:id/config — 写插件配置。原子替换，避免半截 JSON 被下次读取撞见。
+async fn put_plugin_config(
+    axum::extract::Path(id): axum::extract::Path<String>,
+    axum::Json(body): axum::Json<serde_json::Value>,
+) -> Result<axum::Json<serde_json::Value>, (StatusCode, String)> {
+    if !body.is_object() {
+        return Err((StatusCode::UNPROCESSABLE_ENTITY, "plugin config must be a JSON object".to_string()));
+    }
+    let raw = serde_json::to_vec_pretty(&body).map_err(|e| {
+        (StatusCode::INTERNAL_SERVER_ERROR, format!("serialize plugin config: {e}"))
+    })?;
+    if raw.len() > 1024 * 1024 {
+        return Err((StatusCode::PAYLOAD_TOO_LARGE, "plugin config exceeds 1 MiB".to_string()));
+    }
+    let path = plugin_config_path(&id).await?;
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| {
+            (StatusCode::INTERNAL_SERVER_ERROR, format!("create plugin config dir: {e}"))
+        })?;
+    }
+    let tmp = path.with_file_name("config.json.tmp");
+    std::fs::write(&tmp, &raw).map_err(|e| {
+        (StatusCode::INTERNAL_SERVER_ERROR, format!("write plugin config tmp: {e}"))
+    })?;
+    std::fs::rename(&tmp, &path).map_err(|e| {
+        (StatusCode::INTERNAL_SERVER_ERROR, format!("commit plugin config: {e}"))
+    })?;
+    Ok(axum::Json(body))
+}
+
 /// 插件代理的请求体上限（BUG-855）。
 ///
 /// 插件页的数据请求只该传筛选条件 / 表单字段，不该传文件字节；给个明确上限
@@ -3797,6 +3870,13 @@ async fn any_plugin_data(
         .get(axum::http::header::CONTENT_TYPE)
         .and_then(|v| v.to_str().ok())
         .map(|s| s.to_string());
+    // BUG-1385 G8：媒体预览需要 Range 透传；有 Range 的请求是流式媒体，
+    // 不设整请求总超时（否则长片播放到 30s 会被代理掐断），仍受插件服务自身超时约束。
+    let range = req
+        .headers()
+        .get(axum::http::header::RANGE)
+        .and_then(|v| v.to_str().ok())
+        .map(|s| s.to_string());
     let body = axum::body::to_bytes(req.into_body(), PLUGIN_PROXY_MAX_BODY)
         .await
         .map_err(|e| {
@@ -3806,7 +3886,13 @@ async fn any_plugin_data(
             )
         })?;
 
-    let mut rb = plugin_proxy_client().request(method, &target).timeout(timeout);
+    let mut rb = plugin_proxy_client().request(method, &target);
+    if range.is_none() {
+        rb = rb.timeout(timeout);
+    }
+    if let Some(r) = range {
+        rb = rb.header(reqwest::header::RANGE, r);
+    }
     if let Some(ct) = ctype {
         rb = rb.header(reqwest::header::CONTENT_TYPE, ct);
     }
@@ -3836,17 +3922,27 @@ async fn any_plugin_data(
         .get(reqwest::header::CONTENT_TYPE)
         .and_then(|v| v.to_str().ok())
         .map(|s| s.to_string());
-    let bytes = resp.bytes().await.map_err(|e| {
-        (
-            StatusCode::BAD_GATEWAY,
-            format!("read plugin service response from {base}: {e}"),
-        )
-    })?;
+    // BUG-1385 G8：转发 Range 相关响应头，并流式回传响应体（不把整段视频读进内存）。
+    let pass_headers = [
+        reqwest::header::CONTENT_RANGE,
+        reqwest::header::ACCEPT_RANGES,
+        reqwest::header::CONTENT_LENGTH,
+        reqwest::header::CACHE_CONTROL,
+        reqwest::header::CONTENT_DISPOSITION,
+    ];
     let mut out = Response::builder().status(status);
     if let Some(ct) = resp_ctype {
         out = out.header(axum::http::header::CONTENT_TYPE, ct);
     }
-    out.body(axum::body::Body::from(bytes)).map_err(|e| {
+    for h in pass_headers {
+        if let Some(v) = resp.headers().get(&h).and_then(|v| v.to_str().ok()) {
+            out = out.header(h.as_str(), v);
+        }
+    }
+    let stream = resp.bytes_stream().map(|chunk| {
+        chunk.map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e.to_string()))
+    });
+    out.body(axum::body::Body::from_stream(stream)).map_err(|e| {
         (
             StatusCode::INTERNAL_SERVER_ERROR,
             format!("build plugin proxy response: {e}"),
@@ -4613,6 +4709,8 @@ pub fn router(state: Arc<AppState>) -> axum::Router {
         .route("/api/plugins/:id/enabled", axum::routing::put(put_plugin_enabled))
         // BUG-848 §3.3：插件声明式页面模板（宿主 TemplateRenderer 消费）。
         .route("/api/plugins/:id/ui", axum::routing::get(get_plugin_ui))
+        // BUG-1385 G7：通用插件配置读写（config.schema 的持久化落点）。
+        .route("/api/plugins/:id/config", axum::routing::get(get_plugin_config).put(put_plugin_config))
         // BUG-855：插件页的数据请求转发到插件自带服务（目标由 plugin.toml [service] 声明）。
         .route(
             "/api/plugin/:id/*rest",

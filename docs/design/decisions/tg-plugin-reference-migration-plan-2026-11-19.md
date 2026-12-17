@@ -196,8 +196,8 @@ A′（只共用凭证表单）与「C 另案重构」均已作废。BUG-1095 �
 用户原话：「对比TG插件,功能,流程,完全不对. 所以提出NG」。这条澄清把 BUG-1385 的验收口径钉死在**与内置 TG 插件做功能/流程对照**，不是「tg-ref 页面能打开」「有下钻和流程容器」「核心三项能跑」就算通过。
 
 - **对照基线**：仍以本文 G1–G10 与能力目录为准；此前 §5.1 已裁定「后续任何『插件版没有』都判 NG，不解释成『插件形态差异』」，本轮不新增豁免。
-- **当前实测**：`scripts/verify_bug1385_tg_ref_core_flows.py` 为 `FAIL 1/8`（M1–M7 红）；`scripts/verify_bug1385_tg_ref_parity.py` 为 `FAIL 1/10`（G1–G8、G10 红，仅 G9 `.ohplug` 包存在）。两套判据 `--self-test` 分别 `8/8`、`10/10`，不是恒绿空转。
-- **处置顺序**：G9 已满足；按 G1 → G2 → G3/G4 → G5 → G6/G7 → G8 补齐宿主能力与 tg-ref 数据适配，G10 在 G1–G9 全绿后才转绿。任何「删掉参考插件入口」「把标签改成只读样例」都不属于修复；功能/流程不对等就是 NG。
+- **当前实测（修复后，2026-12-17）**：`scripts/verify_bug1385_tg_ref_core_flows.py` 为 `OK 8/8`；`scripts/verify_bug1385_tg_ref_parity.py` 为 `OK 10/10`；`scripts/verify_bug1385_host_plugin_capabilities.py` 为 `OK 7/7`。三套判据 `--self-test` 分别 `8/8`、`10/10`、`7/7`，不是恒绿空转；S5 反向突变两处（宿主布局白名单、插件 filters 端点）均命中目标断言并逐字节还原复绿。真栈：`verify_bug1132_tg_ref_coexist.cjs --phase installed` `7/7`（tree-stream 选频道后内容流 60 行），CDP 冒烟 5/5（勾选计数、批量入库流程、配置 schema、账号页）。
+- **处置结果**：宿主通用能力（tree-stream/account 布局、selection、filters、配置读写端点、`ORIG_PLUGIN_DIR`、代理 Range 流式）与 tg-ref 全量流程适配已落地；任何「删掉参考插件入口」「把标签改成只读样例」都不属于修复；功能/流程不对等就是 NG。用户复验确认前，CONFIRM 的 P1 仍保留用户 NG 原话。
 
 ## 讨论节点台账
 

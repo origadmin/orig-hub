@@ -1064,13 +1064,21 @@ export function installPluginFromUrl(
 export interface PluginTemplate {
   id: string
   title?: string
-  layout: 'table' | 'detail' | 'form' | 'dashboard' | 'card'
+  layout: 'table' | 'detail' | 'form' | 'dashboard' | 'card' | 'tree-stream' | 'account'
   dataSource?: { path: string; pagination?: boolean }
   /**
    * BUG-1150：列表查询筛选声明（对已加载行本地过滤，零源站依赖）。
    * 不声明时对 card/table 布局默认启用；声明可自定义占位文案与参与匹配的字段。
    */
   search?: { placeholder?: string; fields?: string[] }
+  /** BUG-1385 G4：组内多选绑定。宿主只认声明，不认插件业务字段。 */
+  selection?: { idKey?: string; groupKey?: string; ids: string; groupIds: string }
+  /** BUG-1385 G3：源站筛选声明；值按 `{key}` 替换进 dataSource.path。 */
+  filters?: { key: string; label?: string; placeholder?: string }[]
+  /** BUG-1385 G1：频道树 + 消息流 + 详情三栏；端点与栅格全部由插件声明。 */
+  treeStream?: PluginTreeStream
+  /** BUG-1385 G6：账号两步流程的声明式端点。 */
+  account?: PluginTemplateAccount
   columns?: PluginTemplateColumn[]
   actions?: PluginTemplateAction[]
   fields?: PluginTemplateField[]
@@ -1115,11 +1123,48 @@ export interface PluginIngestFlow {
   pollMs?: number
 }
 
+/** BUG-1385 G1/G2：树流三栏声明。宿主只映射面板，不解释 TG 业务字段。 */
+export interface PluginTreeStream {
+  tree: {
+    path: string
+    columns?: PluginTemplateColumn[]
+    idKey?: string
+    labelKey?: string
+    childrenKey?: string
+  }
+  stream: {
+    path: string
+    columns?: PluginTemplateColumn[]
+    actions?: PluginTemplateAction[]
+    idKey?: string
+    groupKey?: string
+    /** BUG-1385 G1：翻页游标参数名（如 `beforeId`）；响应以 `nextKey` 字段回传下一页游标。 */
+    cursorParam?: string
+    nextKey?: string
+  }
+  detail: {
+    path: string
+    groups?: PluginTemplateGroup[]
+  }
+}
+
+/** BUG-1385 G6：phone-code 账号流程；三步都走插件命名空间内的声明路径。 */
+export interface PluginTemplateAccount {
+  session: { path: string }
+  start: { path: string }
+  code: { path: string }
+  phoneKey?: string
+  codeKey?: string
+  sessionKey?: string
+}
+
 export interface PluginTemplateField {
   key: string
   label?: string
   type?: string
   options?: { value: string; label: string }[]
+  /** BUG-1385 G4：动态选项来源（插件命名空间路径，返回 `{items:[{value,label}]}`）。 */
+  optionsPath?: string
   required?: boolean
   /** 详情响应中的点分取值路径（`episodes.-1.ep` = 数组末项），只用于 ingest 流程。 */
   from?: string
@@ -1175,6 +1220,24 @@ export function pluginRequest<T>(
     return Promise.reject(new Error(`path outside ${prefix}: ${path}`))
   }
   return request<T>(path, init)
+}
+
+/**
+ * BUG-1385 G7：通用插件配置读写（宿主端点 `/api/plugins/:id/config`）。
+ * 与模板命名空间 `/api/plugin/<id>/` 分离：配置是宿主持久化事实，不是插件代理请求。
+ */
+export function fetchPluginConfig(id: string): Promise<Record<string, unknown>> {
+  return request<Record<string, unknown>>(`/api/plugins/${pathSegment(id)}/config`)
+}
+
+export function savePluginConfig(
+  id: string,
+  config: Record<string, unknown>,
+): Promise<Record<string, unknown>> {
+  return request<Record<string, unknown>>(`/api/plugins/${pathSegment(id)}/config`, {
+    method: 'PUT',
+    body: JSON.stringify(config),
+  })
 }
 
 /**

@@ -124,20 +124,53 @@ async function run() {
           const t = c.querySelector('[data-testid^="plugin-card-title"]')
           return (t?.textContent || '').trim()
         }).filter(Boolean)
+        // BUG-1385：主页面改为 tree-stream（频道树 + 内容流 + 详情）；真实数据判据兼容两种布局。
+        const streamRows = Array.from(document.querySelectorAll('[data-testid="plugin-stream-row"]'))
+        const treeNodes = Array.from(document.querySelectorAll('[data-testid^="plugin-tree-node-"]'))
+        const rowTitles = streamRows.map((r) => (r.textContent || '').trim()).filter(Boolean)
+        const nodeTitles = treeNodes.map((n) => (n.textContent || '').trim()).filter(Boolean)
         return {
-          count: all.length,
-          nonEmpty: titles.length,
-          first: titles[0] || '',
+          count: all.length + streamRows.length + treeNodes.length,
+          nonEmpty: titles.length + rowTitles.length + nodeTitles.length,
+          first: titles[0] || rowTitles[0] || nodeTitles[0] || '',
           pageCard: !!document.querySelector('[data-testid="plugin-page-card"]'),
-          pagination: !!document.querySelector('[data-testid="plugin-pagination"]'),
+          pageTreeStream: !!document.querySelector('[data-testid="plugin-page-tree-stream"]'),
+          pagination: !!document.querySelector('[data-testid="plugin-pagination"]')
+            || !!document.querySelector('[data-testid="plugin-stream-more"]')
+            || streamRows.length > 0,
           error: (document.querySelector('[data-testid="plugin-error"]')?.textContent || '').trim(),
         }
       })
-      check('P2 打开的是 card 布局页', cards.pageCard)
-      check('P3 card 数 > 0（真实数据非空壳）', cards.count > 0, `cards=${cards.count}`)
+      check('P2 打开的是声明式布局页（card/tree-stream）', cards.pageCard || cards.pageTreeStream)
+      check('P3 渲染项数 > 0（真实数据非空壳）', cards.count > 0, `items=${cards.count}`)
       check('P3b 有非空标题（频道数据真的渲染）', cards.nonEmpty > 0, `first="${cards.first}"`)
-      check('P3c 分页条存在', cards.pagination)
-      check('P3d 无错误态', !cards.error, cards.error || '')
+      // BUG-1385：tree-stream 首屏是频道树，必须点开一个频道后内容流真的加载（G1/G2）。
+      if (cards.pageTreeStream) {
+        await page.evaluate(() => {
+          const n = document.querySelector('[data-testid^="plugin-tree-node-"]')
+          if (n) n.click()
+        })
+        await sleep(1600)
+      }
+      const stream = await page.evaluate(() => {
+        const rows = Array.from(document.querySelectorAll('[data-testid="plugin-stream-row"]'))
+        const groups = Array.from(document.querySelectorAll('[data-testid^="plugin-stream-group-"]'))
+        return {
+          rows: rows.length,
+          groups: groups.length,
+          more: !!document.querySelector('[data-testid="plugin-stream-more"]'),
+          detail: !!document.querySelector('[data-testid="plugin-detail-pane"]'),
+          error: (document.querySelector('[data-testid="plugin-error"]')?.textContent || '').trim(),
+        }
+      })
+      if (cards.pageTreeStream) {
+        check('P3c 选频道后内容流真的加载（行或分组 > 0）', stream.rows + stream.groups > 0,
+          `rows=${stream.rows} groups=${stream.groups}`)
+        check('P3d 详情栏存在且无错误态', stream.detail && !stream.error, stream.error || '')
+      } else {
+        check('P3c 分页条存在', cards.pagination)
+        check('P3d 无错误态', !cards.error, cards.error || '')
+      }
       await page.screenshot(path.join(SHOTS, 'bug1132_tg_ref_installed.png'))
       console.log('  shot: verify_shots/bug1132_tg_ref_installed.png')
     } else {

@@ -590,8 +590,11 @@ fn sanitize(name: &str) -> PathBuf {
 
 // ---- 声明式前端模板（BUG-848 §3.3）----
 
-/// 模板允许的内置布局（§3.3「四个内置布局渲染器」+ 2026-11-20 第1点新增视频展览卡片）。
-pub const UI_LAYOUTS: [&str; 5] = ["table", "detail", "form", "dashboard", "card"];
+/// 模板允许的内置布局（§3.3 四布局 + 卡片 + BUG-1385 的树流/账号通用布局）。
+/// 新增 layout 必须同时在 `TemplateRenderer::isLayout` 有真实映射，不允许只放宽白名单。
+pub const UI_LAYOUTS: [&str; 7] = [
+    "table", "detail", "form", "dashboard", "card", "tree-stream", "account",
+];
 
 /// 组件白名单（§3.3 末条）：超出白名单的展示需求走 `markdown` / `code` 兜底，
 /// **不接受可执行 JS** —— 这里只校验类型名，宿主按类型映射到既有组件，

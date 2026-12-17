@@ -1418,6 +1418,8 @@ impl AppState {
         cmd.current_dir(&plugin_dir);
         cmd.env("ORIG_PLUGIN_DATA_DIR", &data_dir);
         cmd.env("ORIG_PLUGIN_ID", id);
+        // BUG-1385 G7：插件可读自己的通用配置（config.json），宿主零逐插件分支。
+        cmd.env("ORIG_PLUGIN_DIR", &plugin_dir);
         if let Some(port) = Self::service_port(base_url) {
             cmd.env("ORIG_PLUGIN_PORT", port.to_string());
         }
