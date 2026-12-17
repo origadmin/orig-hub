@@ -328,3 +328,15 @@ PluginRegistry::capabilities(cap: &str) -> Vec<CapabilityContribution>
 3. 附加页必须由插件 manifest 声明；新增同类页面时宿主 `git diff = 0`。
 4. 禁止在宿主导入/挂载内置 `TgPanel` 伪造「完全一样」（2026-11-23 M6 裁定）；判据是功能相似与独立契约。
 5. 反向证伪：删掉 `[[ui_page]]` 或把 drill 退回 notify 时，静态断言必须 FAIL。
+
+### 13.3 核心流程可用性（BUG-1385，2026-12-17 用户 NG 复报）
+
+用户裁定「消息监听、列出、入库流程全都有问题，完全是一个不能用的东西」，因此 §13.2 的页面/下钻判据只是入场券，不代表参考插件可用。tg-ref 必须把内置 TG 的三条核心链搬进自己的声明式契约：
+
+| 链 | 必须落到插件契约的判据 |
+|---|---|
+| 消息监听 | manifest 声明 `monitor`/`ingest` 能力；插件 service 提供频道增删、暂停/恢复、已读、回填、同步、文字筛选与搜索端点，不借内置 TG 面板完成这些动作 |
+| 消息列出 | 消息游标由调用方传入并跨进程复现；消息行保留 `caption`、`fileName`、`hasMedia` 等上游事实，不让 `title = caption || fileName` 把详情与入库提示所需字段吞掉 |
+| 入库流程 | `flow.fields` 与 `submitBody` 覆盖 `seriesId`、`numberingMode`、`seasonNo`、`landingRows`，POST 把这些字段原样转到 `/api/tg/cache/tasks`；任务表给出失败原因而不只给进度 |
+
+验收命令：`python scripts/verify_bug1385_tg_ref_core_flows.py`（修复前红灯 `1/8`，修复后必须 `8/8`）+ `node scripts/verify_bug1142_1143_plugin_flows.cjs`（旧 11 项不回归）。两判据的反向证伪均要求 `exit 1`。
