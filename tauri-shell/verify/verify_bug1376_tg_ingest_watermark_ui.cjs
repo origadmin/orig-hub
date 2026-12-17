@@ -1,7 +1,9 @@
 #!/usr/bin/env node
 'use strict'
 /**
- * BUG-1376：一个内容单元一颗主入库动作 + 普通频道详情水印探测入口。
+ * BUG-1376：一个内容单元一颗主入库动作 + 频道/深链内容详情水印探测入口。
+ * 二次复报（2026-12-17）：真实 chatId 可为负（如 -1001102281440），S10 + R2–R5
+ * 用负 chatId 夹具覆盖「视频/链接详情展开后仍没有探测」的承载缺口。
  * 静态判据 + 纯函数夹具 + 真 DOM；--teeth 验牙。
  * Run: node tauri-shell/verify/verify_bug1376_tg_ingest_watermark_ui.cjs [--teeth]
  */
@@ -54,7 +56,12 @@ function predicates(panel, media, probe, hitUnit) {
     /* BUG-1376 复报：探测承载面必须下沉到唯一详情模板，不能按入口分支各自挂。 */
     detailSelfProbe: /import \{ TgWatermarkProbe \}/.test(media) &&
       /view\.type === 'video'/.test(media) &&
+      /view\.channelId\s*!==\s*0/.test(media) &&
+      !/view\.channelId\s*>\s*0/.test(media) &&
       /<TgWatermarkProbe channelId=\{view\.channelId\} messageId=\{view\.messageId\} \/>/.test(media),
+    /* BUG-1376 二次复报：真实频道/群 chatId 可为负（如 -100…），>0 守卫会把视频判成不可探测。 */
+    signedChannelId: /view\.channelId\s*!==\s*0/.test(media) &&
+      !/view\.channelId\s*>\s*0/.test(media),
     noBranchProbeProp: !/watermarkProbe=/.test(panel) && !/watermarkProbe/.test(hitUnit),
     albumProbe: /data-testid="tg-album-watermark-probes"/.test(panel) &&
       /it\.type === 'video'/.test(panel) &&
@@ -77,6 +84,7 @@ function staticChecks() {
   check('S7 详情模板自带视频水印探测（收藏深链/命中详情同源）', p.detailSelfProbe, JSON.stringify(p))
   check('S8 各入口不再各自传探测节点', p.noBranchProbeProp)
   check('S9 相册视频成员有探测承载面', p.albumProbe)
+  check('S10 负 chatId 的视频详情仍可探测', p.signedChannelId, JSON.stringify(p))
 
   const select = loadSelection()
   check('P1 单条单元只出缓存入库', JSON.stringify(select({ hasSingle: true, groupSize: 0 })) ===
@@ -103,6 +111,8 @@ function staticChecks() {
     const oldMedia = media
       .replace(/import \{ TgWatermarkProbe \} from '\.\/TgWatermarkProbe'\n/, '')
       .replace(/\{watermarkProbe \|\| !canProbe \? null : \(\s*<TgWatermarkProbe[\s\S]*?\)\}/, '')
+      /* BUG-1376 二次复报：旧实现还带 >0 守卫，反向夹具必须一起装回，S10 才会变红。 */
+      .replace('view.channelId !== 0', 'view.channelId > 0')
     const q = predicates(
       oldPanel,
       oldMedia,
@@ -111,11 +121,12 @@ function staticChecks() {
     )
     check('T2 装回旧实现后动作与入口判据必红',
       !q.sharedSelector && !q.singleExclusive && !q.fixedExclusive && !q.channelProbe &&
-      !q.probeContract && !q.detailSelfProbe && !q.albumProbe,
+      !q.probeContract && !q.detailSelfProbe && !q.albumProbe && !q.signedChannelId,
       JSON.stringify(q))
     check('T3 未突变源码静态判据复绿',
       p.sharedSelector && p.singleExclusive && p.fixedExclusive && p.detailProbeSlot &&
-      p.channelProbe && p.probeContract && p.detailSelfProbe && p.noBranchProbeProp && p.albumProbe)
+      p.channelProbe && p.probeContract && p.detailSelfProbe && p.noBranchProbeProp &&
+      p.albumProbe && p.signedChannelId)
   }
   return p
 }
@@ -127,14 +138,14 @@ function installStub(page) {
     const json = (body, status = 200) => new Response(JSON.stringify(body), {
       status, headers: { 'content-type': 'application/json' },
     })
-    const channel = { id: 424242, channelId: 424242, title: 'BUG1376 普通频道', addedAt: 0, newCount: 1 }
+    const channel = { id: -1001102281440, channelId: -1001102281440, title: 'BUG1376 普通频道', addedAt: 0, newCount: 1 }
     const video = {
-      channelId: 424242, messageId: 9101, caption: 'BUG1376 普通视频', type: 'video',
+      channelId: -1001102281440, messageId: 9101, caption: 'BUG1376 普通视频', type: 'video',
       hasMedia: true, date: 1765000000, createdAt: 1765000000, downloaded: false,
       mimeType: 'video/mp4', size: 4096,
     }
     const saved = {
-      channelId: 424242, messageId: 9201,
+      channelId: -1001102281440, messageId: 9201,
       caption: 'BUG1376 收藏标题 https://t.me/bug1376/77', type: 'video',
       hasMedia: true, date: 1765000001, createdAt: 1765000001, downloaded: false,
       mimeType: 'video/mp4', size: 8192,
@@ -149,7 +160,7 @@ function installStub(page) {
         return json({ items: [video, saved], hasMore: false })
       if (method === 'GET' && /\/api\/tg\/link\?/.test(url) && url.includes('bug1376')) return json({
         preview: {
-          chatId: 777001, messageId: 77, title: 'BUG1376 深链频道', username: 'bug1376',
+          chatId: -1001102281441, messageId: 77, title: 'BUG1376 深链频道', username: 'bug1376',
           hasThumb: false, url: 'https://t.me/bug1376/77',
           item: {
             id: 77, caption: 'BUG1376 深链视频', type: 'video', hasMedia: true,
@@ -157,7 +168,7 @@ function installStub(page) {
           },
         },
       })
-      if (method === 'GET' && /\/api\/tg\/downloaded\/(424242|777001)(?:\?|$)/.test(url)) return json({ downloaded: {} })
+      if (method === 'GET' && /\/api\/tg\/downloaded\/(-?\d+)(?:\?|$)/.test(url)) return json({ downloaded: {} })
       if (method === 'POST' && /\/api\/tg\/monitor\/probe(?:\?|$)/.test(url)) return json({
         status: 'ok', cached: false, cancelled: false, frames: [], format: null,
         watermark: {

@@ -453,14 +453,15 @@ flowchart LR
 
 ## 9.15 水印探测入口覆盖全部内容详情（BUG-1376 复报，2026-12-17）
 
-用户复报：「频道->收藏->内容,看了下没有水印检测。」首轮 BUG-1376 只把探测入口挂在普通频道单条视频分支，收藏深链走 `LinkEmbeds` 替换分支、筛选/查询命中走 `HitDetailPane`、相册走 `AlbumBubble`，三处都没有承载面；这不是新算法需求，而是同一能力被按入口分支切断。
+用户复报：「频道->收藏->内容,看了下没有水印检测。」首轮 BUG-1376 只把探测入口挂在普通频道单条视频分支，收藏深链走 `LinkEmbeds` 替换分支、筛选/查询命中走 `HitDetailPane`、相册走 `AlbumBubble`，三处都没有承载面；这不是新算法需求，而是同一能力被按入口分支切断。用户随后补充「频道->内容,视频,链接都有. 链接也是指向视频.」，真栈复核发现另一道守卫缺口：真实频道/群 chatId 可为负（实测 `-1001102281440`），而 `view.channelId > 0` 把这类视频详情判成不可探测，展开后依旧没有入口。
 
 | 契约 | 规定 |
 |---|---|
 | 唯一承载 | `TgCardDetail` 对 `view.type === 'video'` 自动渲染 `TgWatermarkProbe`；`TgWatermarkProbe` 仍复用 `probeTgHit`（`/api/tg/monitor/probe`）与 `deriveWatermarkVerdictFromStates()`，不改后端名单与 `media_item.watermark_verdict` 写路径 |
 | 覆盖面 | 普通频道单条、收藏/深链替换卡、筛选/查询命中详情全部由同一模板继承；相册视频成员在展开详情内逐个给出探测入口，用 `#messageId` 标签区分 |
+| chatId 判据 | 承载条件固定为 `view.channelId !== 0 && view.messageId > 0`；禁止用 `> 0` 排除 Telegram 频道/群的负数 chatId，零值仍代表「无会话 id」，不得探测 |
 | 不变量 | 探测入口不进 `TgCardRow` 动作白名单，不增加第二颗入库按钮；判定固定 0=未确认 / 1=官方水印 / 2=污染水印；OCR 无文字只写 `tg.probeNoText`，不得写成「无水印」 |
-| 判据 | `verify_bug1376_tg_ingest_watermark_ui.cjs` 扩至 S7–S9（模板自带探测 / 分支零节点 / 相册承载）+ R4–R5（真栈收藏深链出现入口、点击后 POST `/api/tg/monitor/probe` 且 verdict=2）；旧形态 teeth 必 FAIL + exit 1 |
+| 判据 | `verify_bug1376_tg_ingest_watermark_ui.cjs` 扩至 S7–S10（模板自带探测 / 分支零节点 / 相册承载 / 负数 chatId 守卫）+ R1–R5（真栈负数 chatId 夹具：单条一颗入库按钮、普通视频与收藏深链视频均出现入口、点击后 POST `/api/tg/monitor/probe` 且 verdict=2）；装回 `view.channelId > 0` 旧守卫必须 FAIL + exit 1；常态 13/13、teeth 16/16、live 18/18 |
 
 ## 讨论节点台账
 
@@ -498,3 +499,4 @@ flowchart LR
 | `M37` | 2026-12-16 用户「重新扫描订阅 这个按钮功能是不是冲突?或者和别的重复? 是不是直接用收藏换掉? 当前收藏看上去不是很契合布局.」+ 拍板 A | 顶部刷新补订阅频道列表重扫（rev 信号），删节头「重新扫描订阅」按钮，收藏从节头下方上移到节头右侧原按钮位；覆盖 M36 的位置裁定，收藏语义不变；左栏 2 节 / `tgMode` / session 真源不变 | 决策档 `tg-rescan-refresh-consolidation-2026-12-16.md` §7；本文件 §9.14；`TgPanel.tsx` / `MainLayout.tsx` / `useStore.ts`；`verify_bug1364_subscription_groups.cjs`；git-bug BUG-1364 `c5fb8ea` |
 | `M38` | 2026-12-17 用户「收藏作为按钮不够明显.」+ 拍板 A（加图标边框） | 收藏入口不改语义与位置，只提升视觉权重：共享 `Button` 的 `size="sm"` + `TONE_VARIANT.subtle`（h-8、有底有框）+ `Bookmark` 前缀图标，保留可见文字与 `channel:<user_id>` 点击路径 | 本文件 §9.14；`docs/standards/ui-entries.md`；`TgPanel.tsx`；`verify_bug1364_subscription_groups.cjs`（M38/S10 + M38/L5 + 4 组 M38 牙齿 + 5/5 self-test）；git-bug BUG-1364 `c5fb8ea` |
 | `M39` | 2026-12-17 用户「次工具栏,第一行和2,3行占用高度标准不一致,文档规则,和样式审核都有问题.」+ 拍板 B（紧凑但扩命中区） | 三行视觉行高保持原 token，不统一加高；行内交互按钮用 `.tg-compact-hit` 透明伪元素把命中区扩到 ≥36px，标准登记例外 | 本文件 §9.13；`docs/standards/toolbar-content-standard.md` §3 L6；`docs/standards/style.md` §3；`tg-clean-source-preference-design-2026-12-11.md` §6.1；`TgFilterPanel.tsx`；`styles.css`；`verify_bug1360_toolbar_density.cjs`；git-bug BUG-1360 `f0529bf` |
+| `M40` | 2026-12-17 用户补充「频道->内容,视频,链接都有. 链接也是指向视频.」 | 修正 BUG-1376 首轮的 `view.channelId > 0` 误判：真实 Telegram 频道/群 chatId 可为负；探测承载守卫固定 `view.channelId !== 0 && view.messageId > 0`，普通视频与指向视频的链接详情同源恢复探测入口 | 本文件 §9.15；`docs/rules/tg-card-standard.md` §4；`tg-ingest-watermark-ui-unification-2026-12-15.md` §5.2；`TgMediaCard.tsx`；`verify_bug1376_tg_ingest_watermark_ui.cjs`（S10 + 负 chatId 牙齿/真栈）；git-bug BUG-1376 `0af60ab` |

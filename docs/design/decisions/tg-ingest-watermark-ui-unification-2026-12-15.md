@@ -87,6 +87,14 @@ ref: git-bug BUG-1376；docs/rules/tg-card-standard.md；docs/design/specs/featu
 
 验收扩展：`verify_bug1376_tg_ingest_watermark_ui.cjs` 增加 S7–S9 静态与 R4–R5 真栈；装回「深链无探测 / 模板不自带探测」旧形态必须 FAIL + exit 1。
 
+## 5.2 2026-12-17 负 chatId 复报修正（BUG-1376 / M40）
+
+用户补充「频道->内容,视频,链接都有. 链接也是指向视频.」后，真栈审计普通频道展开详情：视频缩略图 URL 带 `channelId=-1001102281440`，详情已展开但没有 `tg-channel-watermark-probe`。根因不是入口分支，而是 5.1 落点内的承载守卫 `view.channelId > 0`；Telegram 频道/群 id 可为负，正数守卫把真实频道视频误判成无会话 id。
+
+判据 W1″：承载条件固定为 `view.channelId !== 0 && view.messageId > 0`，只排除零值，不按符号过滤；普通视频、指向视频的链接替换卡、收藏深链、筛选/查询命中与相册视频成员全部复用同一模板，入口不按来源分叉。
+
+验收扩展：`verify_bug1376_tg_ingest_watermark_ui.cjs` 增加 S10、负 chatId 夹具与 T2 旧守卫反向；旧实现 11/13 红、装回 `view.channelId > 0` 的牙齿 T2 必红且 exit 1。修复后静态 13/13、teeth 16/16、live 18/18；S5 指纹 `1174930efd0196ec751e717197c16834931917363a5ca0777a6ee78f02d26779` → 突变 `8b4f6c3cea20b0e7dce18e0fed22d42c3b81501744c833f1d328132af3027a47` → 原位恢复同指纹并复绿。
+
 ## 6. 验收判据
 
 - S1 源码中不存在 `fixedIngest` 同时渲染两颗入库按钮的分支，`LinkEmbeds` 同口径。
