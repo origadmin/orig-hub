@@ -350,3 +350,21 @@ PluginRegistry::capabilities(cap: &str) -> Vec<CapabilityContribution>
 **BUG-1386 C4（同轮复报）—— 未解析占位符不得发请求**：用户再报「该插件尚未完成必要配置」，精确定位为从侧栏直接打开「频道内容」tab（无下钻上下文），`messages.json` 的 `{chatId}` 未替换 → 请求 `messages?chatId={chatId}` → 422 → 宿主把任意 422 误读成 needsConfig。修复在宿主通用 `TemplateRenderer.load()`：`pluginRequest` 前检测未解析 `{...}` 占位符则短路，清 `errorStatus`、不发请求、提示「请先从「浏览」页选择频道」；零 `pluginId` 业务分支。`needsConfig = configAvailable && onOpenConfig && errorStatus === 422` 判据保留（BUG-1097/1098/1099 契约不回归）。判据 `tauri-shell/verify/verify_bug1386_placeholder_cta.cjs`：静态 S1–S3 + 真栈 R0–R3，`--self-test 3/3`；旧实现 `2/7`、修复后 `7/7`；S5 移除守卫 → 真栈红（真实 422 请求重现）→ 逐字节还原复绿。
 
 **BUG-1386 续（用户对 C4 交互裁定 NG）—— 下钻页不暴露裸 tab**：用户原话「如果不能直接进入,为什么放TAB? 不能前面入口直接进去吗?」。C4 的占位符守卫只把误报改成提示，未消除矛盾；裁定为 `messages` / `message` 这类依赖 `{chatId}` / `{messageId}` 的页只从频道行 / 消息行下钻进入，不作为 tab 暴露；`account` 无上下文，保留 tab。契约扩展 `[[ui_page]]` 的 `tab = false`（缺省 `true`，旧插件包行为不变）：daemon `pages` 响应下发 `tab`，宿主 `PluginPage` 仅用它过滤 tab 条，`?page=<id>` 与 `intent:'drill'` 一律不受影响；零 `pluginId` 分支。tg-ref 的 `open-messages`（频道树顶部）与 `detail`（消息行）是进入这两个页的唯一入口，两者在修复前已可用。判据 `tauri-shell/verify/verify_bug1386_drill_page_tabs.cjs`：旧实现 `7/13`（S1–S5 + R1 红）、`--self-test 4/4`，修复后须 `13/13`；C4 的占位符守卫仍保留为宿主通用防御，但其真栈判据随本次交互裁定改为「从下钻入口进入」，不再点裸 tab。
+
+**BUG-1385 P1 再报（2026-12-18，用户量化 NG）—— 判据覆盖不足，功能相似度约 1/3**：用户原话「大致有1/3的功能相似度了. 但还是差别很大。」此前 `verify_bug1385_tg_ref_parity.py` 的 G1–G10 `OK 10/10` 与用户体感冲突，根因是判据只验「能力域存在」（字段/端点/布局名），不验「内置 TG 的每条操作链在插件里可操作」。实证基线：`tauri-shell/src/components/TgPanel.tsx` 共 146 个 `data-testid`，其中监控 25、筛选 75（缓存入库弹窗 49）、批量 9；tg-ref 的 5 个 UI JSON 合计仅覆盖频道树 + 消息流 + 预览/详情/入库主链 + 账号 + 凭证状态，未覆盖下列功能域。判据缺陷本身按 verifier-first 处理：新增细粒度判据必须先让旧实现红，禁止再用「G1–G10 全绿」作为对等证据。
+
+| 功能域（内置 TG 证据） | tg-ref 现状（2026-12-18） |
+|---|---|
+| 监控列表 / 暂停 / 未读徽标 / 统计重置（`tg-monitor-list` 等 25 项） | service 有 `/channels/:id/read`、`/pause`，声明式 UI 无任何监控写面 |
+| 回溯补库：目标日期 / 天数 / 进度 / 取消 / 上次回溯痕迹（`tg-monitor-backfill-*` 17 项） | service 与 UI 均无 |
+| 订阅分组：全部订阅 / 未分组 / 自定义 folder / pin 排序 / 添加移除（`tg-group-*`） | 只有 `/tree` 平铺频道，无分组、无收藏独立行 |
+| 筛选规则：新建 / 编辑 / 删除 / 搜索范围 / 已读态 / 标签 chip（`tg-filter-*` 75 项） | service 有 `/filters` CRUD 与 `/search`，UI 只有一个 `keyword` 文本框 |
+| 缓存入库弹窗：剧集 / 季集 / 编号 / token 规则 / 重命名 / 水印标记 / 预览帧 / forecast（`tg-filter-cache-*` 49 项） | 只有 seriesId / titleHint / numbering / season / landingRows 基础字段 |
+| 批量排序 / 组选择 / 上移下移（`tg-batch-*` 9 项） | 只有 selection + 批量入库，无排序 |
+| 相册网格：进度 / 排队 / 已入库标记（`album-grid` 等） | 只有 groupText 文本，无网格与逐组状态 |
+| 历史 / 回听（`tg-history-*` 6 项） | 无 |
+| 深链展开 / 无媒体提示（`tg-link-embed`、`tg-link-no-media`） | 无 |
+| 定位高亮 / 跨频道查找（`tg-locating`、`tg-located-pin`） | 无 |
+| 连接错误语义与重试（`tg-panel-broken`、`tg-retry-*`） | 只有宿主通用错误态，无 TG 语义归因 |
+
+修复顺序按「挡住日常动线」优先：监控与筛选写面（service 已有端点，宿主需扩展声明式能力）→ 缓存入库弹窗对齐 → 分组/收藏 → 回溯与批量排序 → 相册/历史/深链/定位。每一域都必须先有独立判据且旧实现红，再改实现；不把「字段存在」当「链可用」。
