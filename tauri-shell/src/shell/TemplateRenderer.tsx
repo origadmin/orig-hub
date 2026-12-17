@@ -375,6 +375,18 @@ export function TemplateRenderer({ pluginId, template, pageTitle, onAfterSave, c
     loadingRef.current = true
     setError(null)
     setErrorStatus(undefined)
+    // BUG-1386 C4：未解析的上下文占位符（如 {chatId}）不能原样发给插件。
+    // 缺上下文是宿主状态——原样发会被源站按字面量判 422，宿主又把任意 422
+    // 误读成「该插件尚未完成必要配置」。此处短路，零 pluginId 业务分支。
+    const unresolved = path.match(/\{[A-Za-z_][A-Za-z0-9_]*\}/g)
+    if (unresolved && unresolved.length > 0) {
+      setLoading(false)
+      loadingRef.current = false
+      setData(null)
+      setError(`请先从「浏览」页选择频道（缺少上下文 ${unresolved.join('、')}）`)
+      setErrorStatus(undefined)
+      return
+    }
     try {
       const body = await pluginRequest<unknown>(pluginId, path)
       if (append) {
