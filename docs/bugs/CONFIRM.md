@@ -1229,6 +1229,8 @@ BUG-1385 P2=
 
 2026-12-18 量化 NG 的实证差距（判据缺陷已登记，原 G1–G10 `10/10` 不再作为对等证据）：内置 TG `TgPanel.tsx` 146 个 `data-testid`（监控 25 / 筛选 75 / 缓存入库弹窗 49 / 批量 9），tg-ref 声明式 UI 只覆盖频道树 + 消息流 + 预览/详情/入库主链 + 账号 + 凭证状态。缺项按动线优先级：监控写面（service 已有 `/channels/:id/read`、`/pause`）→ 筛选规则写面（service 已有 `/filters` CRUD、`/search`）→ 缓存入库弹窗字段（token/重命名/水印标记/forecast）→ 订阅分组与收藏 → 回溯补库与批量排序 → 相册网格/历史/深链/定位。逐域判据先红后绿，细节见 `feature-plugins.md` §13.3「BUG-1385 P1 再报（2026-12-18）」与 git-bug `a78e99f` 评论。
 
+2026-12-18 第二批写面落地（D1/D2/D3）：监控标记已读/暂停、筛选规则 CRUD、跨频道搜索三域从「只有 service 端点」变为声明式 UI 可操作。宿主新增通用 `resolveActionPath(path,row)`（action path 的 `{key}` / `$row.key` 行值替换）+ `PATCH` method + 显式 `notify` 分支，零插件分支。判据 `verify_bug1385_tg_ref_write_surfaces.py` 旧实现 `5/10` → `10/10`（self 3/3）、`.cjs` 真栈 `7/7`，S5 摘除行值替换 → `9/10` 红+还原指纹一致；`parity_deep.py` D1–D3 转绿（`0/11`→`3/11`）。剩余 D4–D11（回溯/分组/入库弹窗字段/批量排序/相册/历史/深链/定位）继续逐域推进。
+
 ## 六十、2026-12-17 tg-ref 配置与内置 TG 凭证不同源（BUG-1386，方案 A 修复）
 
 用户报「该插件尚未完成必要配置，请填写后重试」，并质疑「应该延用TG插件的配置吧？为什么显示会不一样？tg二进制插件应该是两个插件前端公用的吧？」取证确认用户理解成立：tg-ref 共用内置 TG session（account 页已登录 uid=523058983），但 BUG-1385 修复时为 G7 造了插件私有 APP_ID/APP_HASH 配置页，与内置 TG 凭证真源（`/api/config.tgCredentialSource`）不同源，导致配置页要求重填、账号页已登录的显示冲突。按用户裁定的方案 A 修复：配置页改只读 detail 展示内置 TG 凭证掩码与已配置态，移除私有 `config.schema` 与写入端点；`needsConfig` 通用 422 兜底保持不动（非权限判定）。git-bug `bf1e890`。

@@ -1103,7 +1103,7 @@ export interface PluginTemplateAction {
    * `drill` = 声明式下钻到插件的另一页（BUG-1142）；`ingest` = 标准入库流程容器（BUG-1143）。
    */
   intent?: 'preview' | 'notify' | 'drill' | 'ingest' | 'probe'
-  method?: 'GET' | 'POST' | 'PUT' | 'DELETE'
+  method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'
   path: string
   body?: Record<string, unknown>
   /** `intent=ingest` 的流程声明；缺失即结构错误，宿主不猜、不回退成 toast。 */

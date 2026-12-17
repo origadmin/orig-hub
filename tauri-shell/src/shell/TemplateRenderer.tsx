@@ -174,6 +174,19 @@ function resolvePathRefs(path: string, row: Record<string, unknown>, form?: Reco
   })
 }
 
+/**
+ * BUG-1385 续（写面 D1/D2）：action path 的通用行值替换。
+ * 同时支持 `$row.key`（已有形态）与 `{key}`（与 dataSource 一致的花括号形态），
+ * 只作用于 action path，不改 ingest/detail/tasks 既有路径语义；零插件业务分支。
+ */
+function resolveActionPath(path: string, row: Record<string, unknown>): string {
+  const withRow = resolvePathRefs(path, row)
+  return withRow.replace(/\{([A-Za-z_][A-Za-z0-9_]*)\}/g, (whole, key: string) => {
+    const v = row[key]
+    return v === undefined || v === null ? whole : encodeURIComponent(String(v))
+  })
+}
+
 /** 下钻页的 dataSource 可用 `{key}` 引用上下文（如 `{chatId}`）；未给出的占位保持原样。 */
 function applyContext(path: string, context?: Record<string, unknown>): string {
   return path.replace(/\{([A-Za-z_][A-Za-z0-9_]*)\}/g, (whole, key: string) => {
@@ -479,7 +492,7 @@ export function TemplateRenderer({ pluginId, template, pageTitle, onAfterSave, c
         setProbeResult(null)
         try {
           const body = a.body ? resolveRefs(a.body, row, undefined, selectionRefs) : undefined
-          const result = await pluginRequest<Record<string, unknown> | null>(pluginId, a.path, {
+          const result = await pluginRequest<Record<string, unknown> | null>(pluginId, resolveActionPath(a.path, row), {
             method: a.method ?? 'POST',
             body: body ? JSON.stringify(body) : undefined,
             headers: body ? { 'content-type': 'application/json' } : undefined,
@@ -505,13 +518,18 @@ export function TemplateRenderer({ pluginId, template, pageTitle, onAfterSave, c
         return
       }
       setBusyKeys((prev) => new Set(prev).add(key))
+      // BUG-1385 续（D1/D2 写面）：notify 是显式声明的通用写动作（标记已读 / 暂停 / 删除筛选等）。
+      // 宿主只按 intent 承接，展示响应 message 后由下方 load 刷新，零插件业务分支。
+      if (a.intent === 'notify') setActionResult(`已提交：${label}`)
       // BUG-1121 / 九点反馈第7点：preview（点击→播放）是单步动作，播放器立即打开，
       // 不再显示"已提交：X"这种无语义中间态；有结果的动作（ingest）才给提交反馈。
-      if (a.intent !== 'preview') setActionResult(`已提交：${label}`)
+      else if (a.intent !== 'preview') setActionResult(`已提交：${label}`)
       else setActionResult(null)
       try {
         const body = a.body ? resolveRefs(a.body, row, undefined, selectionRefs) : undefined
-        const result = await pluginRequest<Record<string, unknown> | null>(pluginId, a.path, {
+        // BUG-1385 续（D1/D2 写面）：action path 里的 `{key}` / `$row.key` 由宿主按当前行替换，
+        // 让「标记已读 / 暂停 / 删除筛选」这类带 id 的写动作可在声明式 UI 里点到；零插件分支。
+        const result = await pluginRequest<Record<string, unknown> | null>(pluginId, resolveActionPath(a.path, row), {
           method: a.method ?? 'POST',
           body: body ? JSON.stringify(body) : undefined,
           headers: body ? { 'content-type': 'application/json' } : undefined,
