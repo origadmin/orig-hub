@@ -1231,6 +1231,8 @@ BUG-1385 P2=
 
 2026-12-18 第二批写面落地（D1/D2/D3）：监控标记已读/暂停、筛选规则 CRUD、跨频道搜索三域从「只有 service 端点」变为声明式 UI 可操作。宿主新增通用 `resolveActionPath(path,row)`（action path 的 `{key}` / `$row.key` 行值替换）+ `PATCH` method + 显式 `notify` 分支，零插件分支。判据 `verify_bug1385_tg_ref_write_surfaces.py` 旧实现 `5/10` → `10/10`（self 3/3）、`.cjs` 真栈 `7/7`，S5 摘除行值替换 → `9/10` 红+还原指纹一致；`parity_deep.py` D1–D3 转绿（`0/11`→`3/11`）。剩余 D4–D11（回溯/分组/入库弹窗字段/批量排序/相册/历史/深链/定位）继续逐域推进。
 
+2026-12-18 05:09 D1–D3 已出 bin 交付：用户「同意出 bin」后 `probe` 无占用 → `hub.py release stop` → `bash scripts/deliver.sh`（`check-delivery PASS`）→ 从新 bin 正规拉起 release。新 `bin/orig-hub.exe` sha256 `58e2616c2c83a51e555440a519526237c267a497e0fe9fb93acc1f20a38d3fb4`；sidecar `orig-daemon.exe` = `d6a539353e1ade61409f7fcaef69f8070be268697de479f91dc39acd9fc6340f`、`orig-tg.exe` = `cfd24211ed9fa8215bbeb532506898a0150b1cf0f94b657e60bebff0de9d5e2a`（源码未变、哈希与交付前一致）。交壳前端产物 `main-J8APfQ21.js` 明文命中 PATCH / 花括号占位正则 / encodeURIComponent / `plugin-action-` / `plugin-page-tab-`。release daemon 19786 / tg 19787 均 200（TG 首次未起系 dev 栈共数据根占用 + daemon 句柄滞留，停 dev + 完整 release stop/run 后恢复）。
+
 ## 六十、2026-12-17 tg-ref 配置与内置 TG 凭证不同源（BUG-1386，方案 A 修复）
 
 用户报「该插件尚未完成必要配置，请填写后重试」，并质疑「应该延用TG插件的配置吧？为什么显示会不一样？tg二进制插件应该是两个插件前端公用的吧？」取证确认用户理解成立：tg-ref 共用内置 TG session（account 页已登录 uid=523058983），但 BUG-1385 修复时为 G7 造了插件私有 APP_ID/APP_HASH 配置页，与内置 TG 凭证真源（`/api/config.tgCredentialSource`）不同源，导致配置页要求重填、账号页已登录的显示冲突。按用户裁定的方案 A 修复：配置页改只读 detail 展示内置 TG 凭证掩码与已配置态，移除私有 `config.schema` 与写入端点；`needsConfig` 通用 422 兜底保持不动（非权限判定）。git-bug `bf1e890`。
