@@ -101,11 +101,11 @@ export function PluginPage(props: {
         testid 保持 plugin-page-tabs / plugin-page-tab-<id> 不变，既有验收零改动。
         pages 元数据仍是唯一真源（daemon 探测 ui/config.json 生成 config 项），零逐插件分支。
       */}
-      {pages.length > 1 ? (
+      {pages.filter((p) => p.tab !== false).length > 1 ? (
         <TabRow
           testId="plugin-page-tabs"
           ariaLabel="插件页面"
-          items={pages.map((p): TabRowItem => ({
+          items={pages.filter((p) => p.tab !== false).map((p): TabRowItem => ({
             id: p.id,
             label: p.label,
             active: p.id === page,

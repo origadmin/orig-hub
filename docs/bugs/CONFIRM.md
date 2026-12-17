@@ -1212,8 +1212,11 @@ BUG-1385 P1=NG: 对比TG插件,功能,流程,完全不对. 所以提出NG
 | 填写位 | 你核对的判据覆盖面 | AI 侧判据（不用你填） | 请填 |
 |---|---|---|---|
 | A1 | 配置页只读展示内置 TG 凭证、不再要求重填；账号页与配置页显示一致 | `verify_bug1385_tg_ref_parity.py` G7（`OK 10/10`、`--self-test 10/10`、S5 退回旧口径红）；真栈 CDP 4/4（无私有表单、无 needsConfig、掩码 021/d5e5、账号已登录） | `OK` 或 `NG: ...` |
-| A2 | 从侧栏直接打开「频道内容」tab 不再误报「该插件尚未完成必要配置」，而是提示选择频道 | `verify_bug1386_placeholder_cta.cjs`（S1–S3 + 真栈 R0–R3，`7/7`、`--self-test 3/3`、S5 移除守卫红）；BUG-1099 静态 S1–S6 与真栈 R1/R2/R3 不回归 | `OK` 或 `NG: ...` |
+| A2 | 「频道内容」不再作为裸 tab 暴露，改从频道树「打开内容页」进入；不再误报「该插件尚未完成必要配置」 | `verify_bug1386_drill_page_tabs.cjs`（S1–S5 + 真栈 R1–R5，`13/13`、`--self-test 4/4`、旧实现 `7/13`、S5 移除过滤红且字节级还原复绿）；`verify_bug1386_placeholder_cta.cjs` `7/7`；BUG-1099 静态 S1–S6 与真栈 R1/R2/R3 不回归 | `OK` 或 `NG: ...` |
+| A3 | 「浏览 → 打开内容页 → 消息详情」下钻链仍可用，账号/配置 tab 保留 | 真栈 R2/R3/R4：`13/13`；`verify_bug1132_tg_ref_coexist.cjs --phase installed` `7/7`、`node scripts/verify_bug1142_1143_plugin_flows.cjs` `11/11`、`verify_bug1385_tg_ref_core_flows.py` `8/8` / `parity` `10/10` / `host` `7/7` | `OK` 或 `NG: ...` |
+
+用户对 C4 初版交互 NG 原话：「请先从「浏览」页选择频道（缺少上下文 {chatId}） ??? 如果不能直接进入,为什么放TAB? 不能前面入口直接进去吗?」。已按裁定改为 `[[ui_page]] tab = false`（缺省 true），宿主只过滤 tab 条，不影响 `?page=` 与 `drill`；判据与规格同步落在 `feature-plugins.md` §13.3。
 
 ```text
-BUG-1386 A1= A2=
+BUG-1386 A1= A2= A3=
 ```

@@ -84,6 +84,14 @@ pub struct UiPageDecl {
     pub id: String,
     pub label: String,
     pub path: String,
+    /// BUG-1386 续：仅下钻可达的页不进 tab 条（默认 true，旧插件包行为不变）。
+    /// `tab = false` 只影响 tab 可见性，`?page=<id>` 与 drill 仍可正常进入。
+    #[serde(default = "default_ui_page_tab")]
+    pub tab: bool,
+}
+
+fn default_ui_page_tab() -> bool {
+    true
 }
 
 impl PluginManifest {

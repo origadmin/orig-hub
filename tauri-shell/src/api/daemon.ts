@@ -1186,6 +1186,8 @@ export interface PluginUiPage {
   id: string
   label: string
   default: boolean
+  /** false = 仅下钻可达，不进 tab 条；`?page=` 与 drill 仍可进入（BUG-1386 续）。 */
+  tab?: boolean
 }
 
 export interface PluginUiResponse {

@@ -3671,6 +3671,7 @@ async fn get_plugin_ui(
                 "id": decl.id,
                 "label": decl.label,
                 "default": false,
+                "tab": decl.tab,
             }));
         }
         p

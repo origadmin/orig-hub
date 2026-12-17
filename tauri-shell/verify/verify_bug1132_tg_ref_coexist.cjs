@@ -117,7 +117,14 @@ async function run() {
         `ref=${by['nav-plugin-tg-ref']?.visible} tg=${by['nav-tg']?.visible}`)
 
       await page.evaluate(() => document.querySelector('[data-testid="nav-plugin-tg-ref"]')?.click())
-      await sleep(1800)
+      // daemon 冷启动 / 插件服务自愈后首屏数据可能晚于模板到达；有界等待真实数据。
+      for (let i = 0; i < 12; i++) {
+        await sleep(500)
+        const ready = await page.evaluate(() => document.querySelectorAll(
+          '[data-testid="plugin-card"],[data-testid="plugin-stream-row"],[data-testid^="plugin-tree-node-"]',
+        ).length > 0)
+        if (ready) break
+      }
       const cards = await page.evaluate(() => {
         const all = Array.from(document.querySelectorAll('[data-testid="plugin-card"]'))
         const titles = all.map((c) => {

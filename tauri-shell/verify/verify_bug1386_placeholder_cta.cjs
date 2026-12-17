@@ -12,9 +12,10 @@
  *   S1 load() 在 pluginRequest 前检测未解析 `{...}` 占位符并短路
  *   S2 短路时清 errorStatus（不落 422 分支）且不发请求
  *   S3 needsConfig 的 errorStatus===422 判据保留（BUG-1097/1098/1099 不回归）
- *   R1 真栈打开「频道内容」tab 不发含未解析占位符的请求
+ *   R0 用户裁定后续：「频道内容」不再作为裸 tab 暴露（下钻页只从入口进）
+ *   R1 真栈从入口下钻不发含未解析占位符的请求
  *   R2 真栈不出现「尚未完成必要配置」
- *   R3 真栈给出明确的「选择频道」提示
+ *   R3 真栈下钻后正常渲染频道内容（C4 守卫保留为通用防御）
  *
  * --self-test 用内置 fixture 验证 S1 判据自身能反向判红。
  */
@@ -94,21 +95,29 @@ async function runtime() {
     await sleep(400)
     await page.click('[data-testid="nav-plugin-tg-ref"]')
     await sleep(1800)
-    // 不选中任何频道，直接打开「频道内容」tab —— 用户复现路径
-    const has = await page.evaluate(() => !!document.querySelector('[data-testid="plugin-page-tab-messages"]'))
-    check('R0 「频道内容」tab 存在', has)
-    if (has) {
-      await page.click('[data-testid="plugin-page-tab-messages"]')
-      await sleep(1800)
-      const ui = await page.evaluate(() => {
-        const errBox = document.querySelector('[data-testid="plugin-error"]')
-        const text = errBox ? (errBox.textContent || '').trim() : document.body.innerText
-        return { text, needsConfig: text.includes('尚未完成必要配置') }
-      })
-      check('R1 无未解析占位符 / 参数类 422 请求', badReq.length === 0, JSON.stringify(badReq))
-      check('R2 不出现「尚未完成必要配置」', !ui.needsConfig)
-      check('R3 给出「选择频道」提示', ui.text.includes('选择频道'), ui.text.slice(0, 100))
-    }
+    // 用户裁定：下钻页不暴露裸 tab，入口是频道树顶部的「打开内容页」。
+    const tabGone = await page.evaluate(() => !document.querySelector('[data-testid="plugin-page-tab-messages"]'))
+    check('R0 「频道内容」不再作为裸 tab 暴露', tabGone)
+    await page.evaluate(() => {
+      const n = document.querySelector('[data-testid^="plugin-tree-node-"]')
+      if (n) n.click()
+    })
+    await sleep(1400)
+    await page.click('[data-testid="plugin-action-open-messages"]')
+    await sleep(1800)
+    const ui = await page.evaluate(() => {
+      const errBox = document.querySelector('[data-testid="plugin-error"]')
+      const text = errBox ? (errBox.textContent || '').trim() : document.body.innerText
+      return {
+        text: text.slice(0, 120),
+        needsConfig: text.includes('尚未完成必要配置'),
+        card: document.querySelectorAll('[data-testid="plugin-card"]').length,
+        blocked: text.includes('请先从「浏览」页选择频道'),
+      }
+    })
+    check('R1 无未解析占位符 / 参数类 422 请求', badReq.length === 0, JSON.stringify(badReq))
+    check('R2 不出现「尚未完成必要配置」', !ui.needsConfig)
+    check('R3 下钻后频道内容正常渲染', ui.card > 0 && !ui.blocked, JSON.stringify(ui))
   } finally {
     if (browser) await browser.close()
   }
