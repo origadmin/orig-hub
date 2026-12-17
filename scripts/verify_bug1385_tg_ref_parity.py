@@ -32,6 +32,7 @@ def live() -> dict[str, str]:
         "toml": read(REF / "plugin.toml"),
         "list_ui": read(REF / "ui" / "list.json"),
         "messages_ui": read(REF / "ui" / "messages.json"),
+        "config_ui": read(REF / "ui" / "config.json"),
         "server": read(REF / "server.js"),
         "ohplug": "yes" if (REF / "tg-ref.ohplug").exists() else "no",
     }
@@ -87,8 +88,32 @@ def g6(s: dict[str, str]) -> bool:
 
 
 def g7(s: dict[str, str]) -> bool:
-    """APP_ID/APP_HASH 配置：标准 schema 声明。"""
-    return "config.schema" in provides(s) or "settings.schema" in provides(s) or "config_schema" in s["toml"]
+    """BUG-1386 G7：凭证只读展示内置 TG 真源，不再持有插件私有 APP_ID/APP_HASH 写入。
+
+    判据（不满足任一即红）：
+      1. manifest 不再声明 config.schema 私有配置能力；
+      2. ui/config.json 是只读 detail 布局，无 settings.schema（不重复填凭证）；
+      3. service 提供 /credential-status，从上游 /api/config 读 tgCredentialSource 掩码。
+    """
+    p = provides(s)
+    no_private = "config.schema" not in p and "settings.schema" not in p
+    cfg = s["config_ui"]
+    try:
+        doc = json.loads(cfg) if cfg else {}
+    except json.JSONDecodeError:
+        return False
+    read_only = (
+        doc.get("layout") == "detail"
+        and "settings" not in doc
+        and "schema" not in json.dumps(doc, ensure_ascii=False)
+    )
+    svc = s["server"]
+    shared_source = (
+        "pathname === '/credential-status'" in svc
+        and "tgCredentialSource" in svc
+        and "/api/config" in svc
+    )
+    return no_private and read_only and shared_source
 
 
 def g8(s: dict[str, str]) -> bool:
@@ -113,7 +138,7 @@ RULES = [
     ("G4 批量入库 / 组入库", g4),
     ("G5 缓存过程态", g5),
     ("G6 账号登录 phone-code", g6),
-    ("G7 APP_ID/APP_HASH 配置 schema", g7),
+    ("G7 凭证只读展示内置 TG 真源（无私有配置写入）", g7),
     ("G8 在线预览 ticket", g8),
     ("G9 生命周期 / .ohplug 包", g9),
     ("G10 conformance 全量通过", g10),
@@ -128,7 +153,7 @@ def mutations() -> dict[str, tuple[str, object]]:
         RULES[3][0]: ("messages_ui", lambda x: x.replace("$selected.groupIds", "$row.groupId")),
         RULES[4][0]: ("toml", lambda x: x.replace('"tasks"', '"noop"')),
         RULES[5][0]: ("toml", lambda x: x.replace('"account.flow"', '"noop"').replace('id = "account"', 'id = "messages"')),
-        RULES[6][0]: ("toml", lambda x: x.replace('"config.schema"', '"noop"')),
+        RULES[6][0]: ("config_ui", lambda x: x.replace('"detail"', '"form"').replace('"groups"', '"settings"')),
         RULES[7][0]: ("server", lambda x: x.replace("pathname === '/preview-ticket'", "pathname === '/nope'")),
         RULES[8][0]: ("ohplug", lambda x: "no"),
         RULES[9][0]: ("messages_ui", lambda x: x.replace("$selected.ids", "$row.id")),
@@ -151,7 +176,7 @@ def self_test() -> int:
 
 def fixture() -> dict[str, str]:
     return {
-        "toml": 'provides = ["health", "tasks", "monitor", "ingest", "account.flow", "config.schema"]\n'
+        "toml": 'provides = ["health", "tasks", "monitor", "ingest", "account.flow"]\n'
                 '[[ui_page]]\nid = "account"\n',
         "list_ui": json.dumps({
             "layout": "tree-stream",
@@ -163,11 +188,17 @@ def fixture() -> dict[str, str]:
             "actions": [{"id": "ingest", "intent": "ingest", "flow": {
                 "submitBody": {"ids": "$selected.ids", "groupIds": "$selected.groupIds"}}}],
         }, ensure_ascii=False),
+        "config_ui": json.dumps({
+            "layout": "detail",
+            "dataSource": {"path": "/api/plugin/tg-ref/credential-status"},
+            "groups": [{"items": [{"key": "configured", "label": "凭证状态"}]}],
+        }, ensure_ascii=False),
         "server": "\n".join((
             "if (pathname === '/tree') {}",
             "if (pathname === '/sources/items') {}",
             "if (pathname === '/search') {}",
             "if (pathname === '/preview-ticket') {}",
+            "if (pathname === '/credential-status') { getJson(port, '/api/config'); c.tgCredentialSource }",
         )),
         "ohplug": "yes",
     }
