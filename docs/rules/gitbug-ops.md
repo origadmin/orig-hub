@@ -44,6 +44,9 @@ CLI 写操作在本仓 1000+ 实体规模下容易挂起并留死锁；**写（�
 - HTTP 必须绕过本机代理：`curl --noproxy '*'` 或 Python `ProxyHandler({})`。
 - 写操作一律「发送 → 独立回读 → 断言」：mutation 响应（哪怕报错）不是写入结果的判据
   （BUG-891：返回 `nonce is too small` 但标题已落库）。
+- `BugChangeLabelInput` 的 `added` 与 `Removed` 必须互斥（BUG-1384）：目标 `stage:*` 已在实体上时，
+  既不重复 added，也不放进 Removed；否则 webui 同名 add/remove 会删掉该 stage，
+  只留下 WAIT 标签。判据 `scripts/verify_bug1384_label_delta.py` 常态 11/11、teeth 3/3。
 
 ## 三、读 / 枚举
 

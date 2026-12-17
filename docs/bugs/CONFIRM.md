@@ -1174,3 +1174,21 @@ BUG-1379 U1=OK U2=OK U3=OK
 ```text
 BUG-1382 E1=OK E2=OK E3=OK E4=OK E5=OK
 ```
+
+## 五十八、2026-12-17 git-bug 标签工具幂等迁移丢 stage（BUG-1384，实现待验收）
+
+用户未直接报此缺陷；在 BUG-1360 / BUG-1376 处置中实测发现：`bug_reopen_ng.py` 与 `bug_stage_advance.py` 的 `label_delta()` 把同一个 `stage:*` 同时写进 `added` 与 `Removed`，webui 执行后目标 stage 被删掉，只留下 WAIT 标签。BUG-1360 退回后手工补回 `stage:分析`，BUG-1376 推进后手工补回 `stage:完成`。
+
+**处置**：两个纯函数统一为「目标已存在则不 added、不 removed」，并断言 `added ∩ removed = ∅`；`WAIT:USER` / `WAIT:ASYNC` 也按存在性做幂等。不改 git-bug 服务端、不改用户签收口径。规则落点 `docs/rules/gitbug-ops.md` §二，判据 `scripts/verify_bug1384_label_delta.py`。
+
+**验收证据**：判据先行红灯——旧实现常态 5/11（幂等分支 R2/R3/R4、A2/A3/A5 失败）；修后两脚本 self-test 各 6/6、判据常态 11/11、`--self-test` 3/3、`--teeth` 3/3（装回旧函数必红且 exit 1）。指纹 `bug_reopen_ng.py e51a6353…d53b3cff → 3142b867…24f03593`、`bug_stage_advance.py 5b78cc85…0bb79d → e2fc6c69…d688f14d`；反向突变只写临时副本，源文件指纹未变。git-bug `2c17b0a` OPEN / `stage:分析`。
+
+| 填写位 | 你核对的用户可见结果 | AI 侧判据（不用你填） | 请填 |
+|---|---|---|---|
+| L1 | 已完成条目报 NG 退回后，git-bug 实体仍恰好一个 `stage:分析`，并带 `WAIT:USER` | `verify_bug1384_label_delta` R1–R5 + `bug_reopen_ng --self-test` | `OK` 或 `NG: ...` |
+| L2 | 已完成条目转异步确认后，git-bug 实体仍恰好一个 `stage:完成`，并带 `WAIT:ASYNC` | `verify_bug1384_label_delta` A1–A6 + `bug_stage_advance --self-test` | `OK` 或 `NG: ...` |
+| L3 | 重复执行同一迁移不删 stage、不动自定义标签 | `verify_bug1384_label_delta --teeth` + `--self-test` | `OK` 或 `NG: ...` |
+
+```text
+BUG-1384 L1= L2= L3=
+```
