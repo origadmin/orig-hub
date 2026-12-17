@@ -706,6 +706,21 @@ BUG-1359 Q1=OK Q2=OK
 BUG-1360 R1=OK R2=OK
 ```
 
+### M39（2026-12-17，用户复报「次工具栏,第一行和2,3行占用高度标准不一致,文档规则,和样式审核都有问题.」+ 拍板 B）
+
+**处置**：不把三行统一加高，保持视觉紧凑；在标题栏返回/两个开关、剧集聚合条集号按钮与清除、列表工具行探测/水印开关上统一加 `.tg-compact-hit`。样式表用透明 `::after`（`inset: -10px -3px`）把可点区外扩到 ≥36px，视觉边框与布局行高不变。标准登记例外：`docs/standards/toolbar-content-standard.md` §3 L6、`docs/standards/style.md` §3；设计锚点 `tg-clean-source-preference-design-2026-12-11.md` §6.1；规格台账 `feature-tg.md` §9.13 / M39。筛选/探测/水印语义与行内元素归属不变。
+
+**验收证据**：`verify_bug1360_toolbar_density.cjs` 旧实现静态 **5 passed / 4 failed + exit 1**（G1 已绿证明视觉行高未动；G2–G5 红在命中区缺口）→ 实现后 **9 passed / 0 failed**；`--self-test` **5/5**；`--teeth` **18/18**（G1–G5 五组牙齿）；`--live` **14/14**，真栈量到 header 53px / tools 33px / episode 未渲染时跳过，且每颗控件在中心上下 ±18px 都命中自身。S5 反向突变：突变前 `sha256sum tauri-shell/src/styles.css = 563d7c422a212ebeca913c82ce0d1a35f66aec915ac1d8d32fc0f006836ad42f`，把 `inset: -10px -3px` 改为 `0` 后同一判据 **8/1 + exit 1**（仅 G5 红），原子还原后指纹逐字节一致并复绿 9/0。`npm --prefix tauri-shell run build` PASS；`check-docs.py` fail=0；`check-decisions.py` OK；`check_eol.py --all` OK；`check-pollution.sh` OK。提交 `2607f5fd`。
+
+| 填写位 | 你核对的用户可见结果 | AI 侧判据（不用你填） | 请填 |
+|---|---|---|---|
+| R3 | 标题栏、剧集聚合条、列表工具行看起来仍是原来的紧凑高度，没有被统一加高成一排 36/48px 大按钮 | `verify_bug1360_toolbar_density.cjs` G1 + G/L6 | `OK` 或 `NG: ...` |
+| R4 | 返回、两个筛选开关、集号/清除、探测、水印开关用鼠标点在文字上下约 18px 仍能命中，不再需要精确点到 20px 的细按钮 | 同上 G2–G5 + G/L7（真实 `elementFromPoint` ±18px） | `OK` 或 `NG: ...` |
+
+```text
+BUG-1360 R3=OK R4=OK
+```
+
 ## 四十二、2026-12-14 同集来源唯一性（BUG-1361，实现待验收）
 
 用户原话：「来源唯一性,现在出现双来源,双标准,双显示问题」，截图选中 S1E4：标题写「3 个来源」，对比区只列 2 行，卡片区列 3 张；对比区 `121613 KB / 639s`，卡片区 `1.3 GB / 32:22`。
