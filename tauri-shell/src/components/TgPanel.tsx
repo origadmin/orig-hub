@@ -4148,7 +4148,7 @@ export function TgPanel(
             BUG-767：本节 shrink-0 恒在底部可见（不被 ① 推出视口）；
             组列表通常很少，超长时自己限高滚动。 */}
         <section id="tg-section-channels" className="shrink-0">
-            <div className="flex items-center gap-1.5 px-3 py-1.5">
+            <div className="flex h-8 items-center gap-1.5 px-3">
               <button
                 type="button"
                 aria-label={channelOpen ? t('tg.channelCollapse') : t('tg.channelExpand')}
@@ -4183,7 +4183,7 @@ export function TgPanel(
                     if (savedChatId) onTgModeChange(`channel:${savedChatId}`)
                   }}
                   variant={TONE_VARIANT.subtle}
-                  size="sm"
+                  size="xs"
                   className={cn('shrink-0', selectedId === savedChatId && 'font-medium')}
                 >
                   <Bookmark className="h-3.5 w-3.5" aria-hidden="true" />

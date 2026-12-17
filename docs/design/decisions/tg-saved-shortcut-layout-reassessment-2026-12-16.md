@@ -106,3 +106,9 @@ created: 2026-12-16
 - 位置仍是左栏第二区节头右侧原「重新扫描订阅」按钮位，仍在 `#tg-channel-list` 之外；不显示计数、无 `data-group-key`、不进 `groupSections`。
 - `/api/tg/session.user_id` 是 chatId 唯一真源，点击仍进 `channel:<savedChatId>`；左栏恒 2 节、`tgMode` 五值不变。
 - 判据 `verify_bug1364_subscription_groups.cjs` 新增 M38/S10 静态形态、M38/L5 真栈几何（h-8 + 边框 + 图标）、4 组 M38 突变牙与 `--self-test` 5/5；删图标 / 去边框 / 缩 xs / 退回手写裸按钮任一必须 FAIL + exit 1。
+
+## 9. M40 小按钮高度修正（2026-12-18）
+
+用户 2026-12-18 看截图后复报「收藏按钮的高度配置感觉有问题,为什么?」，并在追问时提示「我记得有个小按钮高度的标准,可以参考那个」。查证现行标准：`docs/standards/page-structure-standard.md` §2 P4 规定节级动作是**≤1 个 28px 钮**；`docs/design/decisions/tg-secondary-menu-2026-10-20.md` §2.1 规定节头 h-8（32px）、节头动作按钮 h-7（28px）且不得 ≥32px；`docs/standards/style.md` §3 把更紧的行内工具定义为 `size="xs"`（`h-7 px-2 text-[12px]`）。M38 的 `size="sm"`/`h-8` 只解决「不够明显」，却让收藏按钮与节头同为 32px，再叠加节头 `py-1.5` 把整行撑到 44px，违背节头小按钮预算。
+
+裁定：M40 **只覆盖 M38 的高度 token**，保留 M38 的共享 `Button`、`subtle`（有底有框）、`Bookmark` 前缀与可见文字。收藏入口改为 `size="xs"`（`h-7` / 28px），所在节头固定 `h-8`（32px）且去掉 `py-1.5`；位置、无计数、`data-testid="tg-saved-shortcut"`、chatId 真源与 `channel:<savedChatId>` 点击路径全部不变。M38 判据中「缩 xs 必红」与真栈 `h-8` 断言随 M40 作废，改由 M40 几何判据验收。

@@ -825,4 +825,4 @@
 | `preview-jobs-section` | 媒体图片后台任务整区（容器，非入口） | 转码插件页 · 内容区之后 | BUG-1302 M5：逐条明细在这里，底栏不常驻 ffmpeg 进程字；与转码任务共用唯一轮询 lane |
 | `preview-jobs-count` | 媒体图片任务条数（读数，非入口） | 转码插件页 · 媒体图片区头 | BUG-1302 M5：与列表实际条数同源，禁止把历史任务隐藏后仍显示旧计数 |
 | `preview-jobs-empty` | 媒体图片任务空态（读数，非入口） | 转码插件页 · 媒体图片区 | BUG-1302 M5：明确「暂无」，不把转码任务空态文案复用到这里 |
-| `tg-saved-shortcut` | TG 收藏（Saved Messages）的单条快捷入口 | TG 面板 · 左栏第二区节头右侧（原「重新扫描订阅」按钮位，`#tg-channel-list` 之外） | BUG-1364 / M37（覆盖 M36 的节头下方行）：不是分组、不显示计数；chatId 只取 `/api/tg/session.user_id`，拿不到就不渲染；点击直接进 `channel:<user_id>` 内容流，不进 group 模式；左栏恒 2 节不变。M38 视觉形态：共享 `Button` 的 `sm` + `subtle`（有底有框）+ `Bookmark` 图标前缀，可见文字与点击路径不变 |
+| `tg-saved-shortcut` | TG 收藏（Saved Messages）的单条快捷入口 | TG 面板 · 左栏第二区节头右侧（原「重新扫描订阅」按钮位，`#tg-channel-list` 之外） | BUG-1364 / M37（覆盖 M36 的节头下方行）：不是分组、不显示计数；chatId 只取 `/api/tg/session.user_id`，拿不到就不渲染；点击直接进 `channel:<user_id>` 内容流，不进 group 模式；左栏恒 2 节不变。M38 视觉形态：共享 `Button` + `subtle`（有底有框）+ `Bookmark` 图标前缀，可见文字与点击路径不变。M40 高度修正：节头小按钮用 `xs`/`h-7`（28px），所在节头固定 `h-8`（32px）且去 `py-1.5`；M38 的 `sm`/`h-8` 高度口径作废 |

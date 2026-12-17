@@ -9,8 +9,10 @@
  * M36（2026-12-16）：用户复报「收藏不见了 / 不同于订阅分组」，拍板收藏独立常驻层。
  * M37（2026-12-16）：用户复报「重新扫描订阅与刷新重复 / 收藏不契合布局」，拍板 A：
  *   顶部刷新补订阅列表重扫、删节头「重新扫描订阅」按钮、收藏上移节头右侧按钮位。
- * M38（2026-12-17）：用户复报「收藏作为按钮不够明显」，拍板 A：共享 Button 的 sm + subtle
+ * M38（2026-12-17）：用户复报「收藏作为按钮不够明显」，拍板 A：共享 Button + subtle
  *   （有底有框）+ Bookmark 图标前缀；语义、位置、点击路径与无计数约束不变。
+ * M40（2026-12-18）：用户提示小按钮高度标准，覆盖 M38 的 sm/h-8 高度口径：收藏用
+ *   xs/h-7（28px），所在节头固定 h-8（32px）并去掉 py-1.5；形态与路径不变。
  *
  * ## 判据
  *   S1 未分组专用通路全删（常量 / group:__ungrouped__ / i18n tg.ungrouped）
@@ -22,6 +24,8 @@
  *   S7 收藏行不带 data-group-key，不由 groupSections.map 渲染
  *   S8 M37 节头无独立「重新扫描订阅」按钮（无 tg.refresh 按钮 consumer）
  *   S9 M37 页面级刷新覆盖订阅重扫：MainLayout bump rev + TgPanel 消费 rev → fetchDialogs(true)
+ *   S10 共享 Button + subtle + Bookmark + 可见文字（M38 保留项）
+ *   S11 M40 节头小按钮：收藏 xs/h-7（28px），节头 h-8（32px）且无 py-1.5
  *   D1–D5 真跑纯函数：三组、收藏单独派生、无计数、稳定序、无未分组
  *
  * ## 真栈（--live）
@@ -61,14 +65,26 @@ const savedTagAt = savedAt >= 0
   ? Math.max(panel.lastIndexOf('<Button', savedAt), panel.lastIndexOf('<button', savedAt))
   : -1
 const savedBlock = savedTagAt >= 0 && listAt > savedTagAt ? panel.slice(savedTagAt, listAt) : ''
+const sectionAt = panel.indexOf('id="tg-section-channels"')
+const headerOpenAt = sectionAt >= 0 ? panel.indexOf('<div className=', sectionAt) : -1
+const headerCloseAt = headerOpenAt >= 0 ? panel.indexOf('>', headerOpenAt) : -1
+const channelHeaderClass = headerOpenAt >= 0 && headerCloseAt > headerOpenAt
+  ? panel.slice(headerOpenAt, headerCloseAt + 1)
+  : ''
 
-// M38：收藏入口的可观察形态 = 共享 Button 的 sm token + subtle（有底有框）+ 书签图标前缀。
-// 这里只判用户可见结果（有文字 / 有边框 / 有图标 / h-8），不把 testid 存在性当通过条件。
-function m38Shape(block) {
-  return /<Button\b[\s\S]{0,700}data-testid="tg-saved-shortcut"[\s\S]{0,700}size="sm"/.test(block)
+// M38 保留项 + M40 高度修正：共享 Button 的 xs token + subtle（有底有框）+ 书签图标前缀。
+// 这里只判用户可见结果（有文字 / 有边框 / 有图标 / h-7），不把 testid 存在性当通过条件。
+function savedShape(block) {
+  return /<Button\b[\s\S]{0,700}data-testid="tg-saved-shortcut"[\s\S]{0,700}size="xs"/.test(block)
     && /variant=\{TONE_VARIANT\.subtle\}/.test(block)
     && /<Bookmark\b/.test(block)
     && /<span[^>]*>\s*\{savedSection\.title\}\s*<\/span>/.test(block)
+}
+
+// M40：节头固定 h-8（32px），收藏 28px 不再叠加 py-1.5 把整节撑到 44px。
+function channelHeaderShape(cls) {
+  return /<div className="flex h-8 items-center gap-1\.5 px-3"/.test(cls)
+    && !/py-1\.5/.test(cls)
 }
 
 // 真跑纯函数：TS 转 CJS 后在隔离沙箱执行，不靠匹配新代码串判行为。
@@ -89,16 +105,20 @@ try { mod = loadModule(read(MODULE_REL)) } catch { /* S2 会报红 */ }
 if (process.argv.includes('--self-test')) {
   const valid = [
     '<Button key={savedSection.key} data-testid="tg-saved-shortcut"',
-    'variant={TONE_VARIANT.subtle} size="sm" className="shrink-0">',
+    'variant={TONE_VARIANT.subtle} size="xs" className="shrink-0">',
     '<Bookmark className="h-3.5 w-3.5" aria-hidden="true" />',
     '<span className="truncate">{savedSection.title}</span></Button>',
   ].join('')
-  ok('SELF-1 合法收藏按钮形态', m38Shape(valid) === true)
-  ok('SELF-2 去掉图标必红', m38Shape(valid.replace(/<Bookmark[^>]*\/>/, '')) === false)
-  ok('SELF-3 去掉边框必红', m38Shape(valid.replace('variant={TONE_VARIANT.subtle}', 'variant="ghost"')) === false)
-  ok('SELF-4 换成 xs 尺寸必红', m38Shape(valid.replace('size="sm"', 'size="xs"')) === false)
+  const validHeader = '<div className="flex h-8 items-center gap-1.5 px-3">'
+  ok('SELF-1 合法收藏小按钮形态', savedShape(valid) === true)
+  ok('SELF-2 去掉图标必红', savedShape(valid.replace(/<Bookmark[^>]*\/>/, '')) === false)
+  ok('SELF-3 去掉边框必红', savedShape(valid.replace('variant={TONE_VARIANT.subtle}', 'variant="ghost"')) === false)
+  ok('SELF-4 换成 sm/h-8 必红', savedShape(valid.replace('size="xs"', 'size="sm"')) === false)
   ok('SELF-5 退回手写 button 必红',
-    m38Shape(valid.replace('<Button', '<button').replace('</Button>', '</button>')) === false)
+    savedShape(valid.replace('<Button', '<button').replace('</Button>', '</button>')) === false)
+  ok('SELF-6 合法节头 h-8 形态', channelHeaderShape(validHeader) === true)
+  ok('SELF-7 节头恢复 py-1.5 必红',
+    channelHeaderShape(validHeader.replace('px-3', 'px-3 py-1.5')) === false)
   console.log(`\nSELF ${pass} passed, ${fail} failed`)
   process.exit(fail ? 1 : 0)
 }
@@ -147,10 +167,13 @@ ok('S9 M37 页面级刷新覆盖订阅重扫（bump rev → TgPanel 消费 → f
   && /fetchDialogs\(true\)/.test(panel),
   'layoutBump=' + /bumpTgDialogsRefreshRev\(\)/.test(h) + ' store=' + /tgDialogsRefreshRev/.test(store))
 
-// --- M38：收藏按钮视觉权重 -------------------------------------------------
-ok('M38/S10 收藏入口是 h-8 有框带图标的共享按钮',
-  m38Shape(savedBlock) && /TONE_VARIANT/.test(panel) && !/523058983/.test(panel),
+// --- M38 保留项 + M40 节头小按钮高度 ---------------------------------------
+ok('M38/S10 收藏入口是共享 Button 的有框带图标可见文字按钮',
+  savedShape(savedBlock) && /TONE_VARIANT/.test(panel) && !/523058983/.test(panel),
   savedBlock.slice(0, 260))
+ok('M40/S11 收藏是 xs/h-7 小按钮且节头固定 h-8（无 py-1.5）',
+  channelHeaderShape(channelHeaderClass),
+  channelHeaderClass)
 
 // --- D：真跑派生 -----------------------------------------------------------
 const channels = [
@@ -236,15 +259,17 @@ if (process.argv.includes('--teeth')) {
   )
   mutant('S7 收藏退回 folder 同级行', savedToFolder !== panel && /data-group-key="__saved__"/.test(savedToFolder))
 
-  // M38 牙齿：四种视觉降级都必须让 S10 变红。
+  // M38/M40 牙齿：视觉降级与高度回退都必须让 S10/S11 变红。
   const m38NoIcon = savedBlock.replace(/<Bookmark[^>]*\/>/, '')
-  mutant('M38 去掉书签图标', m38NoIcon !== savedBlock && !m38Shape(m38NoIcon))
+  mutant('M38 去掉书签图标', m38NoIcon !== savedBlock && !savedShape(m38NoIcon))
   const m38Ghost = savedBlock.replace('variant={TONE_VARIANT.subtle}', 'variant="ghost"')
-  mutant('M38 抹掉边框与底色', m38Ghost !== savedBlock && !m38Shape(m38Ghost))
-  const m38Xs = savedBlock.replace('size="sm"', 'size="xs"')
-  mutant('M38 缩回 xs 尺寸', m38Xs !== savedBlock && !m38Shape(m38Xs))
+  mutant('M38 抹掉边框与底色', m38Ghost !== savedBlock && !savedShape(m38Ghost))
+  const m40Sm = savedBlock.replace('size="xs"', 'size="sm"')
+  mutant('M40 放大收藏到 sm/h-8', m40Sm !== savedBlock && !savedShape(m40Sm))
   const m38Plain = savedBlock.replace('<Button', '<button').replace('</Button>', '</button>')
-  mutant('M38 退回手写裸按钮', m38Plain !== savedBlock && !m38Shape(m38Plain))
+  mutant('M38 退回手写裸按钮', m38Plain !== savedBlock && !savedShape(m38Plain))
+  const m40HeaderPy = channelHeaderClass.replace('px-3', 'px-3 py-1.5')
+  mutant('M40 节头恢复 py-1.5 撑高', m40HeaderPy !== channelHeaderClass && !channelHeaderShape(m40HeaderPy))
 
   if (mod && typeof mod.deriveSubscriptionSections === 'function') {
     const src = read(MODULE_REL)
@@ -310,6 +335,9 @@ async function live() {
       if (!e) return null
       const cs = getComputedStyle(e)
       const r = e.getBoundingClientRect()
+      const header = e.parentElement
+      const hr = header ? header.getBoundingClientRect() : null
+      const collapse = header?.querySelector('[data-testid="channel-collapse-toggle"]')
       return {
         text: (e.textContent || '').trim(),
         spans: e.querySelectorAll('span').length,
@@ -320,12 +348,15 @@ async function live() {
         border: parseFloat(cs.borderTopWidth) || 0,
         bg: cs.backgroundColor,
         iconCount: e.querySelectorAll('svg[aria-hidden="true"]').length,
+        headerHeight: hr ? Math.round(hr.height) : null,
+        headerClass: header ? header.className : '',
+        collapseHeight: collapse ? Math.round(collapse.getBoundingClientRect().height) : null,
       }
     })
     if (!saved) {
       skip('L2 真栈收藏快捷入口（无 user_id，收藏行按设计不渲染）')
       skip('L3 真栈点收藏进入内容流（同上）')
-      skip('M38/L5 真栈收藏按钮几何（无 user_id，收藏行按设计不渲染）')
+      skip('M38/M40/L5 真栈收藏按钮与节头几何（无 user_id，收藏行按设计不渲染）')
     } else {
       ok('L2 真栈收藏入口独立于列表、文案正确且无计数',
         saved.text.includes('收藏') && saved.spans === 1
@@ -341,8 +372,10 @@ async function live() {
           .filter((e) => (e.className || '').includes('bg-accent')).length)
       ok('L3 真栈点收藏进入频道内容流且不激活分组行', entered && activeGroup === 0,
         'entered=' + entered + ' activeGroup=' + activeGroup)
-      ok('M38/L5 真栈收藏是带图标与边框的 h-8 按钮',
-        saved.tag === 'BUTTON' && saved.height >= 32 && saved.height <= 36
+      ok('M38/M40/L5 真栈收藏 h-7 小按钮、节头 h-8 且带图标边框',
+        saved.tag === 'BUTTON' && saved.height >= 27 && saved.height <= 30
+        && saved.headerHeight >= 31 && saved.headerHeight <= 33
+        && saved.headerHeight > saved.height && saved.collapseHeight === 24
         && saved.border >= 1 && saved.iconCount === 1 && saved.text.includes('收藏'),
         JSON.stringify(saved))
     }

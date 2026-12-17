@@ -860,6 +860,25 @@ BUG-1364 V4=OK V5=OK
 BUG-1364 V6=OK V7=OK
 ```
 
+### M40（2026-12-18，用户提示小按钮高度标准）
+
+**用户原话**：「收藏按钮的高度配置感觉有问题,为什么?」→「我记得有个小按钮高度的标准,可以参考那个.」
+
+**处置**：以 `docs/standards/page-structure-standard.md` §2 P4 的「节级动作 ≤1 个 28px 钮」与 `docs/design/decisions/tg-secondary-menu-2026-10-20.md` §2.1 的「节头 h-8、节头动作 h-7 且不得 ≥32px」为准，覆盖 M38 的 `sm`/`h-8` 高度口径；保留 M38 的共享 `Button` + `subtle` + `Bookmark` + 可见文字。`TgPanel.tsx` 收藏改 `size="xs"`（28px），节头固定 `h-8` 并去掉 `py-1.5`；语义、位置、chatId 真源与点击路径不变。
+
+**验收证据**：`verify_bug1364_subscription_groups.cjs` 旧实现静态 **14 passed / 2 failed + exit 1**（红在 M38/S10 与 M40/S11）→ 实现后 **16 passed / 0 failed**；`--self-test` **7/7**；`--teeth` **31/31**；`--live` **RESULT pass=21 fail=0**，真栈量到收藏 28px、节头 32px、折叠 24px、边框与书签图标齐备，且点击仍进收藏内容流。S5 反向突变：突变前指纹 `996f56296554f649072820c6afd6127e8dc5664c54c4062363f5e02563eb407b`，把节头恢复 `py-1.5`、收藏恢复 `size="sm"` 后 **14/2 + exit 1**，原子还原后指纹逐字节一致并复绿 16/0；证据 `tauri-shell/verify/evidence/BUG-1364/s5-m40-evidence.txt`。`npm --prefix tauri-shell run build` PASS；`check-docs.py` fail=0、`check-decisions.py` OK、`check_eol.py --all` OK、`check-pollution.sh` OK；`verify_bug1360_toolbar_density.cjs` 静态 9/9 + `--live` 14/14。
+
+桌面端 bin 已替换（用户 2026-12-18 回「OK」）：`python scripts/hub.py release stop` 后 `bash scripts/deliver.sh`，`check-delivery.py PASS`（`bin/orig-hub.exe` 2026-12-18 02:26:10 ≥ 最新源码 01:37:52）；`bin/orig-hub.exe` sha256 `8db1adc18ae4f020dde4beb443398d613a393f956e0f86e4a6d8daa40cf7b43b`，sidecar 哈希未变（`orig-daemon` `d6a53935…`、`orig-tg` `cfd24211…`）。交壳输入 `tauri-shell/dist/assets/main-C0gALGgh.js` 明文命中 `data-testid:"tg-saved-shortcut"` 与 `size:"xs"`。release 从新 bin 正规拉起后 19786 `/api/config` 200、19787 `/health` 200；release 壳不提供 HTTP 前端入口（根路径 404），UI 真栈几何仍以 dev 5180 的 21/0 为证。
+
+| 填写位 | 你核对的用户可见结果 | AI 侧判据（不用你填） | 请填 |
+|---|---|---|---|
+| V8 | TG 左栏「频道」节头恢复单行紧凑高度，收藏按钮明显但不再比同排控件高出一截 | `verify_bug1364_subscription_groups.cjs` M40/S11 + M38/M40/L5 | `OK` 或 `NG: ...` |
+| V9 | 点收藏仍直接进 TG 收藏内容流，按钮仍有边框、书签图标和「收藏」文字 | 同上 S10/L2/L3 + 真栈 21/0 | `OK` 或 `NG: ...` |
+
+```text
+BUG-1364 V8= V9=
+```
+
 ## 四十六、2026-12-14 选择浮条位置与功能设计错误（BUG-1367，实现待验收）
 
 用户原话：「弹出位置不对,功能不对. 是右栏正下方,不是APP正下方. 是操作按钮,不是选择,然后是无效的操作. 没有一个和动作相关的实际操作. 设计有问题.」确认框锁定两点：**只留真实动作按钮**、**贴右栏内容区底部**。
