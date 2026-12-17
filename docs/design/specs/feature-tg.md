@@ -437,7 +437,8 @@ flowchart LR
 - 批量探测 `tg-filter-probe-all` 与「跳过命中水印」`tg-filter-skip-watermark` 下沉到列表工具行 `tg-filter-list-tools` —— 两者作用于「列表这一批」，不是页面导航。
 - 水印开关的**状态与跳过数合成一个节点**（`data-skipped` 挂在开关按钮上），不再有独立 `tg-filter-watermark-skip` span（P3：同一属性只输出一次）。
 - 列表计数 `tg-filter-hit-count` 只在列表工具行出现一次，不再与动作混排。
-- 判据 `verify_bug1360_toolbar_density.cjs`：T1–T4 + 4 组牙齿 = 8/8；`--live` 7/7（标题栏直接子元素 ≤ 5、无探测/计数、水印功能 1 个节点）。
+- M39（2026-12-17 复报，用户拍板 B「紧凑但扩命中区」）：三行视觉行高保持原 token（标题栏 `py-2.5`、剧集条与列表工具行 `py-1`），不统一加高；这些行内按钮用 `.tg-compact-hit::after`（`inset: -10px -3px`）把透明命中区扩到 ≥36px，不改可见尺寸与布局高度。标准落点 `docs/standards/toolbar-content-standard.md §3 L6` 与 `docs/standards/style.md §3`。
+- 判据 `verify_bug1360_toolbar_density.cjs`：T1–T4 + G1–G5（紧凑行高 + 三控件/两按钮/样式命中区）+ G1/G2/G3/G4/G5 五组牙齿 + `--self-test` 5/5；`--live` 14/14（标题栏直接子元素 ≤ 5、无探测/计数、水印功能 1 个节点、三行高度仍紧凑、每个控件 ±18px 命中测试通过）。
 
 ## 9.14 订阅分组：三组 + 收藏快捷入口（BUG-1364，2026-12-14）
 
@@ -496,3 +497,4 @@ flowchart LR
 | `M36` | 2026-12-16 用户「TG插件的收藏怎么不见了? 他不同于订阅分组,怎么分配功能布局,请重新评估下。」+ 拍板 A | 收藏快捷入口从订阅分组列表末行提升为左栏第二区节头下方的常驻独立行，folder 滚动列表只含「全部订阅 + 真实 folder」；用户确认 A 不破左栏 2 节、不改 `tgMode` / session 真源 | 决策档 `tg-saved-shortcut-layout-reassessment-2026-12-16.md` §7；本文件 §9.14；`subscriptionGroups.ts`；`TgPanel.tsx`；`verify_bug1364_subscription_groups.cjs`；git-bug BUG-1364 `c5fb8ea` |
 | `M37` | 2026-12-16 用户「重新扫描订阅 这个按钮功能是不是冲突?或者和别的重复? 是不是直接用收藏换掉? 当前收藏看上去不是很契合布局.」+ 拍板 A | 顶部刷新补订阅频道列表重扫（rev 信号），删节头「重新扫描订阅」按钮，收藏从节头下方上移到节头右侧原按钮位；覆盖 M36 的位置裁定，收藏语义不变；左栏 2 节 / `tgMode` / session 真源不变 | 决策档 `tg-rescan-refresh-consolidation-2026-12-16.md` §7；本文件 §9.14；`TgPanel.tsx` / `MainLayout.tsx` / `useStore.ts`；`verify_bug1364_subscription_groups.cjs`；git-bug BUG-1364 `c5fb8ea` |
 | `M38` | 2026-12-17 用户「收藏作为按钮不够明显.」+ 拍板 A（加图标边框） | 收藏入口不改语义与位置，只提升视觉权重：共享 `Button` 的 `size="sm"` + `TONE_VARIANT.subtle`（h-8、有底有框）+ `Bookmark` 前缀图标，保留可见文字与 `channel:<user_id>` 点击路径 | 本文件 §9.14；`docs/standards/ui-entries.md`；`TgPanel.tsx`；`verify_bug1364_subscription_groups.cjs`（M38/S10 + M38/L5 + 4 组 M38 牙齿 + 5/5 self-test）；git-bug BUG-1364 `c5fb8ea` |
+| `M39` | 2026-12-17 用户「次工具栏,第一行和2,3行占用高度标准不一致,文档规则,和样式审核都有问题.」+ 拍板 B（紧凑但扩命中区） | 三行视觉行高保持原 token，不统一加高；行内交互按钮用 `.tg-compact-hit` 透明伪元素把命中区扩到 ≥36px，标准登记例外 | 本文件 §9.13；`docs/standards/toolbar-content-standard.md` §3 L6；`docs/standards/style.md` §3；`tg-clean-source-preference-design-2026-12-11.md` §6.1；`TgFilterPanel.tsx`；`styles.css`；`verify_bug1360_toolbar_density.cjs`；git-bug BUG-1360 `f0529bf` |

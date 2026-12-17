@@ -129,6 +129,7 @@ ref: docs/design/decisions/tg-filter-precise-filter-evaluation-2026-11-26.md（B
 - 位置：命中工作台 chip 之下的聚合导航，显示 `E1(15) … E6(11)`，点集号即筛出该集单元。
 - 口径：**与 chip 同源** `parseEpisodeRange`（`ingestLanding.ts:121-147`），避免两个入口对"第六集"给出不同结果集。
 - 形态硬约束：紧凑单行、不换行、不占第二控件行——历史上被 NG 的拥挤常驻条不得重蹈。几何判据按 `tg-panel-layout-regression-2026-11-30.md` 的视口相对量法。
+- M39（2026-12-17，BUG-1360 复报拍板 B）补充：紧凑单行**不因命中区不足而加高**；集号按钮与列表工具按钮用透明伪元素外扩可点区到 ≥36px，容器行高与可见边框不变。标准落点 `docs/standards/toolbar-content-standard.md §3 L6` / `docs/standards/style.md §3`。
 
 ### 6.2 同集来源对比区
 

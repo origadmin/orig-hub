@@ -59,7 +59,7 @@ enforced-by: 共享组件（`components/ui/*`）+ 验收探针几何断言
 | 次要按钮（条内/工具条） | `size="sm"` = `h-8 px-3 text-[12px]`；更紧的行内工具用 `size="xs"` = `h-7 px-2 text-[12px]`（**同一动作组内只用一种**，见 `buttons.md` §1.1） |
 | 主要按钮 | `size="default"`，`h-9 px-4 text-[13px] font-semibold` |
 | 正文 | `text-[13px]`；次要说明 `text-[12px] text-muted`；微标签 `text-[10px]` |
-| 命中区 | 交互元素 ≥36×36（BUG-327）；行内次要动作同样适用 |
+| 命中区 | 交互元素 ≥36×36（BUG-327）；行内次要动作同样适用。TG 筛选工作台紧凑行例外（BUG-1360 / M39）：视觉行高不变，用 `.tg-compact-hit` 伪元素把可点区扩到 ≥36px，见 `toolbar-content-standard.md` §3 L6 |
 | 行选择框 | `h-4 w-4 accent-accent`（**不用** `h-3.5`） |
 | 圆角 | 卡片 `rounded-2xl`；行/块 `rounded-lg`；浮层/胶囊 `rounded-full` |
 

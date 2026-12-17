@@ -70,6 +70,7 @@ ref: standards/ui-regions.md §1；standards/page-structure-standard.md §1；st
 - **L3 受体不决定层级**：过去用"受体是谁"决定放工具栏还是动作行是错的（受体决定的是"属于哪个域"，见 `context-actions.md A1`）；层级只由 §2 的按钮分类决定。
 - **L4 标题唯一落位、插件无豁免（BUG-1135）**：标题 `page-title` 只能由工具栏的 `ContextBar > ViewTitle` 渲染一处。**插件视图 `plugin:<id>` 同样在工具栏出标题**（文案取 `pluginNav` 的注册表 label，与侧栏同源）；`PageTemplate title=` 与 `TemplateRenderer` 的 `plugin-page-title` 一律为违规，不得再以「插件域标题归插件页」为由把标题画进内容区。历史上的「插件模板页另计」判据（含门禁 T3 与验收 S6/S7 只数数量不验层级）已作废。
 - **L5 工具栏输入框高度 = 32px（`h-8`），与 `style.md` §3 的 `sm` 按钮同源（BUG-1189）**：`ClearableInput` 的**容器**与插件列表搜索框一并锁 `h-8`；禁止某个域写 `h-7` / 36px 造成同排控件高低不齐。这条只约束高度 token，宽度与 adornment 仍按各域语义自定。
+- **L6 TG 筛选工作台紧凑行例外（BUG-1360 / M39，2026-12-17）**：标题栏、剧集聚合条、列表工具行保持各自**原紧凑行高**，不因为命中区不足而统一加高到 36/48px；这些行内的交互按钮用 `.tg-compact-hit::after` 透明伪元素把可点区外扩到 ≥36px（`inset: -10px -3px`），视觉边框与布局高度不变。判据 `verify_bug1360_toolbar_density.cjs` G1–G5 + L6/L7。
 
 ## 4. 存量违规清单（从代码取证，非推测）
 

@@ -1624,7 +1624,7 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
         <Button
           variant="ghost"
           size="sm"
-          className="shrink-0"
+          className="tg-compact-hit shrink-0"
           onClick={onClose}
           data-testid="tg-filter-back"
         >
@@ -1665,7 +1665,7 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
         <button
           type="button"
           className={cn(
-            'shrink-0 rounded-md border px-2 py-0.5 text-[12px] transition-colors',
+            'tg-compact-hit shrink-0 rounded-md border px-2 py-0.5 text-[12px] transition-colors',
             onlyMissing
               ? 'border-accent/60 bg-accent/10 text-accent'
               : 'border-border-subtle text-fg-mid hover:border-accent/40 hover:text-fg-strong',
@@ -1683,7 +1683,7 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
         <button
           type="button"
           className={cn(
-            'shrink-0 rounded-md border px-2 py-0.5 text-[12px] transition-colors',
+            'tg-compact-hit shrink-0 rounded-md border px-2 py-0.5 text-[12px] transition-colors',
             onlyRegistered
               ? 'border-accent/60 bg-accent/10 text-accent'
               : 'border-border-subtle text-fg-mid hover:border-accent/40 hover:text-fg-strong',
@@ -1716,7 +1716,7 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
                   data-active={episodeChip === key ? '1' : '0'}
                   onClick={() => setEpisodeChip((prev) => (prev === key ? null : key))}
                   className={cn(
-                    'shrink-0 rounded border px-1.5 py-0.5 text-[11px] tabular-nums transition-colors',
+                    'tg-compact-hit shrink-0 rounded border px-1.5 py-0.5 text-[11px] tabular-nums transition-colors',
                     episodeChip === key
                       ? 'border-accent/60 bg-accent/10 text-accent'
                       : 'border-border-subtle/60 text-fg-mid hover:border-accent/40 hover:text-fg-strong',
@@ -1731,7 +1731,7 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
                 type="button"
                 data-testid="tg-filter-episode-clear"
                 onClick={() => setEpisodeChip(null)}
-                className="shrink-0 rounded border border-border-subtle/60 px-1.5 py-0.5 text-[11px] text-muted hover:text-fg-strong"
+                className="tg-compact-hit shrink-0 rounded border border-border-subtle/60 px-1.5 py-0.5 text-[11px] text-muted hover:text-fg-strong"
               >
                 {t('tg.filterEpisodeClear')}
               </button>
@@ -1766,14 +1766,14 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
           data-testid="tg-filter-probe-all"
           data-scope={probeScope}
           data-size={probeBatchSize}
-          className="shrink-0 rounded-md border border-border-subtle px-2 py-0.5 text-[12px] text-fg-mid hover:border-accent/40 hover:text-fg-strong"
+          className="tg-compact-hit shrink-0 rounded-md border border-border-subtle px-2 py-0.5 text-[12px] text-fg-mid hover:border-accent/40 hover:text-fg-strong"
         >
           {t('tg.filterProbeAll')}
         </button>
         <button
           type="button"
           className={cn(
-            'shrink-0 rounded-md border px-2 py-0.5 text-[12px] transition-colors',
+            'tg-compact-hit shrink-0 rounded-md border px-2 py-0.5 text-[12px] transition-colors',
             skipWatermarkHit
               ? 'border-accent/60 bg-accent/10 text-accent'
               : 'border-border-subtle text-fg-mid hover:border-accent/40 hover:text-fg-strong',

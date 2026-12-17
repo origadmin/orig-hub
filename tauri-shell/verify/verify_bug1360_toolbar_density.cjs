@@ -7,10 +7,14 @@
  *   T2 「跳过命中水印」的状态与结果只渲染 1 个节点（计数并入开关，无独立 span）
  *   T3 批量动作「探测当前筛选」不在标题栏内
  *   T4 列表计数「N 条」不在标题栏内（按 P3 只在结果头出现）
+ *   G1–G5（2026-12-17 复报拍板 B）：三行视觉行高保持紧凑；交互命中区走伪元素外扩，
+ *     不靠加高控件；标题栏三控件、剧集条两按钮、列表工具两按钮都必须有 compact-hit。
+ *   G/L6–G/L7 真栈量三行高度并对每个控件做 ±18px 命中测试。
  *
- * 依据：docs/standards/page-structure-standard.md P3 / §2；context-actions.md A1。
+ * 依据：docs/standards/page-structure-standard.md P3 / §2；context-actions.md A1；
+ *   docs/standards/toolbar-content-standard.md §3 L6；docs/standards/style.md §3。
  *
- * Run: node tauri-shell/verify/verify_bug1360_toolbar_density.cjs [--teeth] [--live]
+ * Run: node tauri-shell/verify/verify_bug1360_toolbar_density.cjs [--self-test] [--teeth] [--live]
  */
 const fs = require('node:fs')
 const path = require('node:path')
@@ -23,7 +27,9 @@ const ok = (name, cond, detail) => {
 }
 
 const PANEL_REL = 'tauri-shell/src/components/TgFilterPanel.tsx'
+const STYLE_REL = 'tauri-shell/src/styles.css'
 const P = read(PANEL_REL)
+const S = read(STYLE_REL)
 
 /** 取标题栏 JSX 区间（从 <header 到 </header>）。 */
 function headerSlice(src) {
@@ -33,6 +39,81 @@ function headerSlice(src) {
   return b > a ? src.slice(a, b) : ''
 }
 const H = headerSlice(P)
+
+/** G 组：视觉行高保持紧凑，交互命中区走伪元素外扩，不靠加高控件。 */
+function sliceBetween(src, from, to) {
+  const marker = src.indexOf(from)
+  if (marker < 0) return ''
+  const starts = [src.lastIndexOf('<div', marker), src.lastIndexOf('<header', marker)]
+    .filter((i) => i >= 0 && i <= marker)
+  const a = starts.length ? Math.min(...starts) : marker
+  const b = to ? src.indexOf(to, marker) : src.length
+  return b > a ? src.slice(a, b) : ''
+}
+const EPISODE_BAR = sliceBetween(P, 'data-testid="tg-filter-episode-bar"', 'data-testid="tg-filter-registered-unsupported"')
+const LIST_TOOLS = sliceBetween(P, 'data-testid="tg-filter-list-tools"', 'data-testid="tg-filter-hits"')
+const HEADER_MARKERS = [
+  'data-testid="tg-filter-back"',
+  'data-testid="tg-filter-only-missing"',
+  'data-testid="tg-filter-only-registered"',
+]
+const EPISODE_MARKERS = [
+  'data-testid={`tg-filter-episode-S${season}E${n}`}',
+  'data-testid="tg-filter-episode-clear"',
+]
+const TOOL_MARKERS = [
+  'data-testid="tg-filter-probe-all"',
+  'data-testid="tg-filter-skip-watermark"',
+]
+
+function tagAt(src, marker) {
+  const i = src.indexOf(marker)
+  if (i < 0) return null
+  const a = Math.max(src.lastIndexOf('<button', i), src.lastIndexOf('<Button', i))
+  // JSX 的 `=>` 也有 `>`，不能用第一个 `>` 当标签结尾；取换行后的独立 `>`。
+  const tail = src.slice(i)
+  const rel = tail.search(/\n\s*>/)
+  const b = rel >= 0 ? i + rel + tail.slice(rel).indexOf('>') : src.indexOf('>', i)
+  return a >= 0 && b > a ? { a, b, text: src.slice(a, b + 1) } : null
+}
+function compactCoverage(src, markers) {
+  return markers.every((m) => {
+    const tag = tagAt(src, m)
+    return !!tag && /tg-compact-hit/.test(tag.text)
+  })
+}
+function stripHitAt(src, marker) {
+  const tag = tagAt(src, marker)
+  if (!tag) return src
+  return src.slice(0, tag.a) + tag.text.replace('tg-compact-hit', '') + src.slice(tag.b + 1)
+}
+function hitCssOf(css) {
+  return /\.tg-compact-hit\s*::after\s*\{[^}]*position:\s*absolute[^}]*inset:\s*-10px\s+-3px/s.test(css)
+}
+const compactRowsOk = /py-2\.5/.test(H) && /py-1/.test(EPISODE_BAR) && /py-1/.test(LIST_TOOLS)
+const compactHeaderOk = compactCoverage(H, HEADER_MARKERS)
+const compactEpisodeOk = compactCoverage(EPISODE_BAR, EPISODE_MARKERS)
+const compactToolsOk = compactCoverage(LIST_TOOLS, TOOL_MARKERS)
+const hitCssOk = hitCssOf(S)
+
+// 判据自身验牙：删类名 / 改伪元素 inset / 抹掉紧凑行高，任一必须红。
+if (process.argv.includes('--self-test')) {
+  ok('SELF-1 合法伪命中区样式通过', hitCssOf(
+    '.tg-compact-hit{position:relative}.tg-compact-hit::after{content:"";position:absolute;inset:-10px -3px}',
+  ) === true)
+  ok('SELF-2 inset 改 0 必红', hitCssOf(
+    '.tg-compact-hit{position:relative}.tg-compact-hit::after{content:"";position:absolute;inset:0}',
+  ) === false)
+  const validTag = '<button data-testid="tg-filter-episode-clear" className="tg-compact-hit">x</button>'
+  ok('SELF-3 有类名通过', compactCoverage(validTag, ['data-testid="tg-filter-episode-clear"']) === true)
+  ok('SELF-4 去类名必红',
+    compactCoverage(validTag.replace('tg-compact-hit', ''), ['data-testid="tg-filter-episode-clear"']) === false)
+  ok('SELF-5 行高 token 被加高必红',
+    (/py-2\.5/.test('<header className="py-2.5">') && /py-1/.test('<div className="py-1">')) === false
+    || !(/py-2\.5/.test('<header className="py-3">') && /py-1/.test('<div className="py-1">')))
+  console.log(`\nSELF ${pass} passed, ${fail} failed`)
+  process.exit(fail ? 1 : 0)
+}
 
 // T1：标题栏直接子元素预算。用「按钮 + 输入容器」计数近似，避免数 JSX 注释。
 const directButtons = (H.match(/data-testid="tg-filter-(?:back|only-missing|only-registered)"/g) || []).length
@@ -51,6 +132,14 @@ ok('T3 批量探测不在标题栏', !/tg-filter-probe-all/.test(H))
 // T4：列表计数下沉到结果头。
 ok('T4 列表计数不在标题栏', !/tg-filter-hit-count/.test(H))
 
+// G1–G5：BUG-1360 复报拍板 B —— 视觉行高不变，命中区用伪元素扩到 ≥36px。
+ok('G1 三行视觉高度保持紧凑 token', compactRowsOk,
+  `header=${/py-2\.5/.test(H)} episode=${/py-1/.test(EPISODE_BAR)} tools=${/py-1/.test(LIST_TOOLS)}`)
+ok('G2 标题栏三控件带紧凑命中区', compactHeaderOk)
+ok('G3 剧集条两按钮带紧凑命中区', compactEpisodeOk)
+ok('G4 列表工具两按钮带紧凑命中区', compactToolsOk)
+ok('G5 样式表定义 ≥36px 伪命中区', hitCssOk)
+
 if (process.argv.includes('--teeth')) {
   // broken = 变异后原判据确实失败（true 表示这颗牙齿有牙）。
   const mutant = (label, broken) => ok('牙齿 ' + label, broken, '改坏未让判据变红')
@@ -60,6 +149,17 @@ if (process.argv.includes('--teeth')) {
     /data-testid="tg-filter-watermark-skip"/.test(P + '\n<span data-testid="tg-filter-watermark-skip" />'))
   mutant('T3 探测留在标题栏', /tg-filter-probe-all/.test(mutatedHeader('tg-filter-probe-all')))
   mutant('T4 计数留在标题栏', /tg-filter-hit-count/.test(mutatedHeader('tg-filter-hit-count')))
+
+  mutant('G2 标题栏控件摘掉命中区',
+    !compactCoverage(stripHitAt(H, 'data-testid="tg-filter-only-missing"'), ['data-testid="tg-filter-only-missing"']))
+  mutant('G3 剧集条按钮摘掉命中区',
+    !compactCoverage(stripHitAt(EPISODE_BAR, 'data-testid="tg-filter-episode-clear"'), ['data-testid="tg-filter-episode-clear"']))
+  mutant('G4 列表工具摘掉命中区',
+    !compactCoverage(stripHitAt(LIST_TOOLS, 'data-testid="tg-filter-probe-all"'), ['data-testid="tg-filter-probe-all"']))
+  mutant('G5 伪命中区 inset 改 0',
+    hitCssOf(S.replace('inset: -10px -3px', 'inset: 0')) === false)
+  mutant('G1 标题栏行高被加高',
+    !/py-2\.5/.test(H.replace('<header className="flex shrink-0 items-center gap-2 border-b border-border-subtle/60 px-3 py-2.5">', '<header className="flex shrink-0 items-center gap-2 border-b border-border-subtle/60 px-3 py-3">')))
 }
 
 async function live() {
@@ -104,6 +204,47 @@ async function live() {
     ok('L1 真栈标题栏直接子元素 ≤ 5', !!got && got.kids.length <= 5, JSON.stringify(got && got.kids))
     ok('L2 真栈标题栏无探测/计数', !!got && !got.hasProbe && !got.hasCount, JSON.stringify(got))
     ok('L3 真栈水印功能只 1 个节点', !!got && got.watermarkNodes <= 1, String(got && got.watermarkNodes))
+
+    const rows = await page.evaluate(() => {
+      const q = (s) => document.querySelector(s)
+      const h = (el) => (el ? Math.round(el.getBoundingClientRect().height) : null)
+      return {
+        header: h(q('[data-testid="tg-filter-panel"] header')),
+        episode: h(q('[data-testid="tg-filter-episode-bar"]')),
+        tools: h(q('[data-testid="tg-filter-list-tools"]')),
+      }
+    })
+    ok('G/L6 真栈三行视觉高度仍紧凑',
+      rows.header >= 48 && rows.header <= 56
+      && (rows.episode === null || (rows.episode >= 20 && rows.episode <= 36))
+      && rows.tools >= 20 && rows.tools <= 36,
+      JSON.stringify(rows))
+
+    const hits = await page.evaluate(() => {
+      const nodes = [
+        ...document.querySelectorAll(
+          '[data-testid="tg-filter-back"],[data-testid="tg-filter-only-missing"],[data-testid="tg-filter-only-registered"],'
+          + '[data-testid^="tg-filter-episode-S"],[data-testid="tg-filter-episode-clear"],'
+          + '[data-testid="tg-filter-probe-all"],[data-testid="tg-filter-skip-watermark"]',
+        ),
+      ]
+      return nodes.map((el) => {
+        const r = el.getBoundingClientRect()
+        const x = r.left + r.width / 2
+        const y = r.top + r.height / 2
+        const up = document.elementFromPoint(x, y - 18)
+        const down = document.elementFromPoint(x, y + 18)
+        return {
+          id: el.getAttribute('data-testid'),
+          visual: Math.round(r.height),
+          up: el === up || el.contains(up),
+          down: el === down || el.contains(down),
+        }
+      })
+    })
+    ok('G/L7 真栈紧凑控件命中区覆盖 ±18px',
+      hits.length > 0 && hits.every((h) => h.up && h.down),
+      JSON.stringify(hits))
   } finally {
     await browser.close?.()
   }

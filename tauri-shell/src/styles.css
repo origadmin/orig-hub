@@ -1,5 +1,16 @@
 @import "tailwindcss";
 
+/* BUG-1360 / M39：TG 筛选工作台的紧凑行例外。行高 token 不变，
+   交互元素用透明伪元素把可点区外扩到 ≥36px；伪元素不参与布局、不改变可见边框。 */
+.tg-compact-hit {
+  position: relative;
+}
+.tg-compact-hit::after {
+  content: "";
+  position: absolute;
+  inset: -10px -3px;
+}
+
 @theme {
   --font-sans: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
