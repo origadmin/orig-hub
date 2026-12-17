@@ -830,6 +830,21 @@ BUG-1364 V4=OK V5=OK
 
 桌面端 bin 已替换（用户授权）：`python scripts/hub.py release stop` 停 release 后 `bash scripts/deliver.sh` 重打壳，`check-delivery.py PASS`（bin/orig-hub.exe 2026-12-16 13:49:23 ≥ 最新源码 13:38:33）；`bin/orig-hub.exe` sha256 `20a56f3ca17641a6f1187960ac891e7bd67ff2b8e22a1be36f95ab968f6f392f`，probe 无占用无 pending，sidecar 哈希未变（`3111caa7` / `49d0d086`）。release 当前 DOWN，双击 `bin/orig-hub.exe` 验收。
 
+### M38（2026-12-17，用户复报「收藏作为按钮不够明显.」+ 拍板 A）
+
+**处置**：保留 M37 的位置与语义，只改视觉权重。`TgPanel.tsx` 把收藏从手写 `<button>` + `px-1.5 py-0.5 text-[12px]` 改为共享 `Button`：`size="sm"`（h-8）+ `TONE_VARIANT.subtle`（有底有框）+ `Bookmark` 前缀图标，保留可见文字、无计数、`data-testid="tg-saved-shortcut"` 与 `channel:<savedChatId>` 点击路径。决策档 `tg-saved-shortcut-layout-reassessment-2026-12-16.md` §8、台账 M38、`ui-entries.md` 与 `feature-tg.md` §9.14 同步。
+
+**验收证据**：`verify_bug1364_subscription_groups.cjs` 旧实现静态 **14 passed / 1 failed + exit 1**（红在 `M38/S10`）→ 实现后 **15 passed / 0 failed**；`--self-test` **5/5**（去图标 / 去边框 / 缩 xs / 退回裸按钮各自必红）；`--teeth` **29/29**（含 4 组 M38 牙齿）；`--live` **RESULT pass=20 fail=0**，M38/L5 真栈量到 `BUTTON` + 高度 32px + 边框 ≥1px + 1 个 `aria-hidden` 图标。S5 反向突变：突变前指纹 `e8435672ada9976512319fa09e4db11b9292557638d40dc39a658bc9c6af4242`，删 `Bookmark` 后同一判据 **14/1 + exit 1**，原子还原后指纹逐字节一致并复绿 15/0。`npm --prefix tauri-shell run build` PASS；`verify_bug1175_refresh_contract.cjs` 13/13；`check-docs.py` fail=0、`check-decisions.py` OK、`check_eol.py --all` OK、`check-pollution.sh` OK。`check_ui_entries.py` 仍报存量 187 条未登记（本轮未新增 testid），`check_toolbar_content.py` 仍报存量 `transcode` T2；两项与本轮 diff 无关。提交 `ca3433ab`。
+
+| 填写位 | 你核对的用户可见结果 | AI 侧判据（不用你填） | 请填 |
+|---|---|---|---|
+| V6 | TG 左栏节头右侧的「收藏」现在是带图标、边框与底色的按钮，文字仍可见，不再像一行淡文字 | `verify_bug1364_subscription_groups.cjs` M38/S10 + M38/L5 | `OK` 或 `NG: ...` |
+| V7 | 点收藏仍直接进 TG 收藏内容流，不激活任何订阅分组行、没有计数；顶部刷新仍只有一颗 | 同上 S3–S7 + L2/L3/L4；`verify_bug1175_refresh_contract.cjs` 13/13 | `OK` 或 `NG: ...` |
+
+```text
+BUG-1364 V6=OK V7=OK
+```
+
 ## 四十六、2026-12-14 选择浮条位置与功能设计错误（BUG-1367，实现待验收）
 
 用户原话：「弹出位置不对,功能不对. 是右栏正下方,不是APP正下方. 是操作按钮,不是选择,然后是无效的操作. 没有一个和动作相关的实际操作. 设计有问题.」确认框锁定两点：**只留真实动作按钮**、**贴右栏内容区底部**。
