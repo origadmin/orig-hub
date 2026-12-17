@@ -9,6 +9,8 @@
  * M36（2026-12-16）：用户复报「收藏不见了 / 不同于订阅分组」，拍板收藏独立常驻层。
  * M37（2026-12-16）：用户复报「重新扫描订阅与刷新重复 / 收藏不契合布局」，拍板 A：
  *   顶部刷新补订阅列表重扫、删节头「重新扫描订阅」按钮、收藏上移节头右侧按钮位。
+ * M38（2026-12-17）：用户复报「收藏作为按钮不够明显」，拍板 A：共享 Button 的 sm + subtle
+ *   （有底有框）+ Bookmark 图标前缀；语义、位置、点击路径与无计数约束不变。
  *
  * ## 判据
  *   S1 未分组专用通路全删（常量 / group:__ungrouped__ / i18n tg.ungrouped）
@@ -27,7 +29,7 @@
  *   L2 收藏在 #tg-channel-list 之外、文案正确、右侧无数字、无 data-group-key
  *   L3 点收藏进入频道内容流（tg-channel-header），不激活任何 group 行
  *
- * 用法：node tauri-shell/verify/verify_bug1364_subscription_groups.cjs [--teeth] [--live]
+ * 用法：node tauri-shell/verify/verify_bug1364_subscription_groups.cjs [--self-test] [--teeth] [--live]
  */
 const fs = require('node:fs')
 const path = require('node:path')
@@ -55,7 +57,19 @@ const zh = read(ZH_REL)
 const en = read(EN_REL)
 const savedAt = panel.indexOf('data-testid="tg-saved-shortcut"')
 const listAt = panel.indexOf('id="tg-channel-list"')
-const savedBlock = savedAt >= 0 && listAt > savedAt ? panel.slice(savedAt, listAt) : ''
+const savedTagAt = savedAt >= 0
+  ? Math.max(panel.lastIndexOf('<Button', savedAt), panel.lastIndexOf('<button', savedAt))
+  : -1
+const savedBlock = savedTagAt >= 0 && listAt > savedTagAt ? panel.slice(savedTagAt, listAt) : ''
+
+// M38：收藏入口的可观察形态 = 共享 Button 的 sm token + subtle（有底有框）+ 书签图标前缀。
+// 这里只判用户可见结果（有文字 / 有边框 / 有图标 / h-8），不把 testid 存在性当通过条件。
+function m38Shape(block) {
+  return /<Button\b[\s\S]{0,700}data-testid="tg-saved-shortcut"[\s\S]{0,700}size="sm"/.test(block)
+    && /variant=\{TONE_VARIANT\.subtle\}/.test(block)
+    && /<Bookmark\b/.test(block)
+    && /<span[^>]*>\s*\{savedSection\.title\}\s*<\/span>/.test(block)
+}
 
 // 真跑纯函数：TS 转 CJS 后在隔离沙箱执行，不靠匹配新代码串判行为。
 function loadModule(text) {
@@ -70,6 +84,24 @@ function loadModule(text) {
 
 let mod = null
 try { mod = loadModule(read(MODULE_REL)) } catch { /* S2 会报红 */ }
+
+// --- 判据自身验牙：--self-test 用合成形态跑四组反例，判据错就必须红 ----------
+if (process.argv.includes('--self-test')) {
+  const valid = [
+    '<Button key={savedSection.key} data-testid="tg-saved-shortcut"',
+    'variant={TONE_VARIANT.subtle} size="sm" className="shrink-0">',
+    '<Bookmark className="h-3.5 w-3.5" aria-hidden="true" />',
+    '<span className="truncate">{savedSection.title}</span></Button>',
+  ].join('')
+  ok('SELF-1 合法收藏按钮形态', m38Shape(valid) === true)
+  ok('SELF-2 去掉图标必红', m38Shape(valid.replace(/<Bookmark[^>]*\/>/, '')) === false)
+  ok('SELF-3 去掉边框必红', m38Shape(valid.replace('variant={TONE_VARIANT.subtle}', 'variant="ghost"')) === false)
+  ok('SELF-4 换成 xs 尺寸必红', m38Shape(valid.replace('size="sm"', 'size="xs"')) === false)
+  ok('SELF-5 退回手写 button 必红',
+    m38Shape(valid.replace('<Button', '<button').replace('</Button>', '</button>')) === false)
+  console.log(`\nSELF ${pass} passed, ${fail} failed`)
+  process.exit(fail ? 1 : 0)
+}
 
 // --- S：结构 ---------------------------------------------------------------
 ok('S1 未分组专用通路全部删除',
@@ -114,6 +146,11 @@ ok('S9 M37 页面级刷新覆盖订阅重扫（bump rev → TgPanel 消费 → f
   && /tgDialogsRefreshRev/.test(panel)
   && /fetchDialogs\(true\)/.test(panel),
   'layoutBump=' + /bumpTgDialogsRefreshRev\(\)/.test(h) + ' store=' + /tgDialogsRefreshRev/.test(store))
+
+// --- M38：收藏按钮视觉权重 -------------------------------------------------
+ok('M38/S10 收藏入口是 h-8 有框带图标的共享按钮',
+  m38Shape(savedBlock) && /TONE_VARIANT/.test(panel) && !/523058983/.test(panel),
+  savedBlock.slice(0, 260))
 
 // --- D：真跑派生 -----------------------------------------------------------
 const channels = [
@@ -199,6 +236,16 @@ if (process.argv.includes('--teeth')) {
   )
   mutant('S7 收藏退回 folder 同级行', savedToFolder !== panel && /data-group-key="__saved__"/.test(savedToFolder))
 
+  // M38 牙齿：四种视觉降级都必须让 S10 变红。
+  const m38NoIcon = savedBlock.replace(/<Bookmark[^>]*\/>/, '')
+  mutant('M38 去掉书签图标', m38NoIcon !== savedBlock && !m38Shape(m38NoIcon))
+  const m38Ghost = savedBlock.replace('variant={TONE_VARIANT.subtle}', 'variant="ghost"')
+  mutant('M38 抹掉边框与底色', m38Ghost !== savedBlock && !m38Shape(m38Ghost))
+  const m38Xs = savedBlock.replace('size="sm"', 'size="xs"')
+  mutant('M38 缩回 xs 尺寸', m38Xs !== savedBlock && !m38Shape(m38Xs))
+  const m38Plain = savedBlock.replace('<Button', '<button').replace('</Button>', '</button>')
+  mutant('M38 退回手写裸按钮', m38Plain !== savedBlock && !m38Shape(m38Plain))
+
   if (mod && typeof mod.deriveSubscriptionSections === 'function') {
     const src = read(MODULE_REL)
     const resurrect = src.replace(
@@ -261,16 +308,24 @@ async function live() {
     const saved = await page.evaluate(() => {
       const e = document.querySelector('[data-testid="tg-saved-shortcut"]')
       if (!e) return null
+      const cs = getComputedStyle(e)
+      const r = e.getBoundingClientRect()
       return {
         text: (e.textContent || '').trim(),
         spans: e.querySelectorAll('span').length,
         insideList: !!e.closest('#tg-channel-list'),
         groupKey: e.getAttribute('data-group-key'),
+        tag: e.tagName,
+        height: Math.round(r.height),
+        border: parseFloat(cs.borderTopWidth) || 0,
+        bg: cs.backgroundColor,
+        iconCount: e.querySelectorAll('svg[aria-hidden="true"]').length,
       }
     })
     if (!saved) {
       skip('L2 真栈收藏快捷入口（无 user_id，收藏行按设计不渲染）')
       skip('L3 真栈点收藏进入内容流（同上）')
+      skip('M38/L5 真栈收藏按钮几何（无 user_id，收藏行按设计不渲染）')
     } else {
       ok('L2 真栈收藏入口独立于列表、文案正确且无计数',
         saved.text.includes('收藏') && saved.spans === 1
@@ -286,6 +341,10 @@ async function live() {
           .filter((e) => (e.className || '').includes('bg-accent')).length)
       ok('L3 真栈点收藏进入频道内容流且不激活分组行', entered && activeGroup === 0,
         'entered=' + entered + ' activeGroup=' + activeGroup)
+      ok('M38/L5 真栈收藏是带图标与边框的 h-8 按钮',
+        saved.tag === 'BUTTON' && saved.height >= 32 && saved.height <= 36
+        && saved.border >= 1 && saved.iconCount === 1 && saved.text.includes('收藏'),
+        JSON.stringify(saved))
     }
 
     // L4（M37）：页面级「刷新」必须真的触发订阅列表强制重扫（refresh=1），

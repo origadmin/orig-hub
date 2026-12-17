@@ -9,6 +9,7 @@ import { createPortal } from 'react-dom'
 import {
   ArrowDown,
   ArrowUp,
+  Bookmark,
   Check,
   ChevronDown,
   ChevronRight,
@@ -21,7 +22,7 @@ import {
   Search,
   X,
 } from 'lucide-react'
-import { Button } from './ui/button'
+import { Button, TONE_VARIANT } from './ui/button'
 import { Lightbox, type LightboxItem } from './media/Lightbox'
 import { TgAvatar } from './TgAvatar'
 import { TgCredentialPanel, normalizeCredentialSource, type TgCredentialSource } from './tg/TgCredentialPanel'
@@ -4174,21 +4175,20 @@ export function TgPanel(
                * 节头只留标题 + 收藏（ Saved Messages 导航，无计数、无 group 语义）。
                */}
               {savedSection ? (
-                <button
+                <Button
                   key={savedSection.key}
+                  type="button"
                   data-testid="tg-saved-shortcut"
                   onClick={() => {
                     if (savedChatId) onTgModeChange(`channel:${savedChatId}`)
                   }}
-                  className={cn(
-                    'flex shrink-0 items-center rounded-md px-1.5 py-0.5 text-[12px] transition-colors',
-                    selectedId === savedChatId
-                      ? 'bg-accent/10 font-medium text-fg-strong'
-                      : 'text-fg-mid hover:bg-surface-2/70',
-                  )}
+                  variant={TONE_VARIANT.subtle}
+                  size="sm"
+                  className={cn('shrink-0', selectedId === savedChatId && 'font-medium')}
                 >
+                  <Bookmark className="h-3.5 w-3.5" aria-hidden="true" />
                   <span className="truncate">{savedSection.title}</span>
-                </button>
+                </Button>
               ) : null}
             </div>
             {channelOpen && (

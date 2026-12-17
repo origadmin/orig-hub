@@ -85,6 +85,7 @@ created: 2026-12-16
 | 代号 | 原话 / 时机 | 结论 | 落点 |
 |---|---|---|---|
 | `M36` | 2026-12-16 00:04 用户「TG插件的收藏怎么不见了? 他不同于订阅分组,怎么分配功能布局,请重新评估下。」 | 收藏功能未删，但当前被渲染为订阅分组末行，用户判 NG；用户拍板 A：左栏第二区独立常驻层 | 本文 D1 §7；git-bug BUG-1364 `c5fb8ea` 复报评论；实现落点 `TgPanel.tsx` / `subscriptionGroups.ts` |
+| `M38` | 2026-12-17 用户「收藏作为按钮不够明显.」+ 拍板 A（加图标边框） | M37 的位置与语义正确，但 12px 裸文字按钮视觉权重不足；改用共享 `Button` 的 sm + subtle + 书签图标，不改位置、无计数与点击路径 | 本文 §8；`docs/standards/ui-entries.md`；`docs/design/specs/feature-tg.md` §9.14；`TgPanel.tsx`；`verify_bug1364_subscription_groups.cjs`；git-bug BUG-1364 `c5fb8ea` |
 
 ## 7. 裁定结果（2026-12-16）
 
@@ -94,3 +95,14 @@ created: 2026-12-16
 - 订阅分组列表只保留「全部订阅 + 真实 folder」；收藏无计数、无 `0` / `—` 占位、点击仍进 `channel:<savedChatId>`。
 - 左栏恒 2 节、`tgMode` 五值、`/api/tg/session.user_id` 真源均不变。
 - 入口登记与规格同步到新位置；`verify_bug1364_subscription_groups.cjs` 改为断言「收藏不在 folder 行集合内」。
+
+## 8. M38 视觉权重补裁（2026-12-17）
+
+用户 2026-12-17 复报「收藏作为按钮不够明显」。查证：M37 后入口位置正确，但 `TgPanel.tsx` 仍是手写 `<button>` + `px-1.5 py-0.5 text-[12px]`，选中态只有浅底色；无图标、无边框，违反 `docs/standards/buttons.md` §0/§3「按钮唯一实现是共享 `Button`」「有可见文字 + 边框」。这是视觉形态缺口，不推翻 M36/M37 的位置与语义裁定。
+
+用户在 A（共享 Button + 图标 + 边框，推荐）/ B（主导航独立层）/ C（分组行形态）/ D（不做）中拍板 **A**。裁定口径：
+
+- 收藏入口改走 `tauri-shell/src/components/ui/button.tsx::Button`，`size="sm"`（h-8）+ `variant={TONE_VARIANT.subtle}`（有底有框），前缀 `Bookmark` 图标，保留可见文字 `savedSection.title`。
+- 位置仍是左栏第二区节头右侧原「重新扫描订阅」按钮位，仍在 `#tg-channel-list` 之外；不显示计数、无 `data-group-key`、不进 `groupSections`。
+- `/api/tg/session.user_id` 是 chatId 唯一真源，点击仍进 `channel:<savedChatId>`；左栏恒 2 节、`tgMode` 五值不变。
+- 判据 `verify_bug1364_subscription_groups.cjs` 新增 M38/S10 静态形态、M38/L5 真栈几何（h-8 + 边框 + 图标）、4 组 M38 突变牙与 `--self-test` 5/5；删图标 / 去边框 / 缩 xs / 退回手写裸按钮任一必须 FAIL + exit 1。
