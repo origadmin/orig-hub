@@ -63,13 +63,20 @@ def gql(query: str, variables: dict | None = None) -> dict:
 
 
 def label_delta(current: Iterable[str]) -> tuple[list[str], list[str]]:
-    """NG 退回：去掉 WAIT:ASYNC 与所有 stage:*，加 WAIT:USER + stage:分析。"""
+    """NG 退回：旧 stage 与 WAIT:ASYNC 出集，目标 stage 与 WAIT:USER 入集。
+
+    入口与出口必须互斥（BUG-1384）：目标已存在就不再 added，也不进 removed，
+    否则 webui 的同名 add/remove 会把 stage:* 直接删掉。
+    """
     names = set(current)
-    removed = sorted(n for n in names if n.startswith("stage:"))
-    if ASYNC_WAIT in names:
-        removed.append(ASYNC_WAIT)
-    added = sorted({TARGET_STAGE, USER_WAIT})
-    return added, sorted(set(removed))
+    staged = {n for n in names if n.startswith("stage:")}
+    added = set()
+    if TARGET_STAGE not in names:
+        added.add(TARGET_STAGE)
+    if USER_WAIT not in names:
+        added.add(USER_WAIT)
+    removed = (staged - {TARGET_STAGE}) | ({ASYNC_WAIT} & names)
+    return sorted(added), sorted(removed)
 
 
 def self_test() -> int:
@@ -78,17 +85,20 @@ def self_test() -> int:
          (["WAIT:USER", "stage:分析"], ["WAIT:ASYNC", "stage:完成"])),
         ("裸完成退回", ["stage:完成"],
          (["WAIT:USER", "stage:分析"], ["stage:完成"])),
-        ("已在分析幂等", ["WAIT:USER", "stage:分析"],
-         (["WAIT:USER", "stage:分析"], ["stage:分析"])),
+        ("已在分析幂等", ["WAIT:USER", "stage:分析"], ([], [])),
+        ("分析但异步", ["WAIT:ASYNC", "stage:分析"],
+         (["WAIT:USER"], ["WAIT:ASYNC"])),
+        ("目标阶段已在但无用户等待", ["stage:分析"],
+         (["WAIT:USER"], [])),
         ("保留其它标签", ["WAIT:ASYNC", "stage:完成", "CUSTOM"],
          (["WAIT:USER", "stage:分析"], ["WAIT:ASYNC", "stage:完成"])),
     ]
     passed = 0
     for name, cur, want in cases:
-        got = label_delta(cur)
-        good = got == want
+        added, removed = label_delta(cur)
+        good = (added, removed) == want and not (set(added) & set(removed))
         passed += int(good)
-        print(f"  {name}: {'PASS' if good else 'BROKEN'} got={got}")
+        print(f"  {name}: {'PASS' if good else 'BROKEN'} got=({added}, {removed})")
     print(f"bug_reopen_ng: --self-test {passed}/{len(cases)}")
     return 0 if passed == len(cases) else 1
 

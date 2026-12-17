@@ -51,28 +51,44 @@ def gql(query: str, variables: dict | None = None) -> dict:
 
 
 def label_delta(current: Iterable[str], target: str, async_confirm: bool) -> tuple[list[str], list[str]]:
+    """计算阶段标签增量；入口与出口必须互斥（BUG-1384）。
+
+    目标 stage 已在 current 时不重复 added/removed：webui 同名 add/remove 会删掉 stage。
+    """
     names = set(current)
-    removed = sorted(n for n in names if n.startswith("stage:"))
+    staged = {n for n in names if n.startswith("stage:")}
+    added = set()
+    if target not in names:
+        added.add(target)
+    if async_confirm and "WAIT:ASYNC" not in names:
+        added.add("WAIT:ASYNC")
+    removed = staged - {target}
     if async_confirm:
-        removed = sorted(set(removed) | {"WAIT:USER"})
-    added = [target] + (["WAIT:ASYNC"] if async_confirm else [])
-    return sorted(set(added)), removed
+        removed |= {"WAIT:USER"} & names
+    return sorted(added), sorted(removed)
 
 
 def self_test() -> int:
     cases = [
-        ("只换 stage", label_delta(["stage:记录"], "stage:分析", False),
+        ("只换 stage", ["stage:记录"], "stage:分析", False,
          (["stage:分析"], ["stage:记录"])),
-        ("转异步", label_delta(["stage:记录", "WAIT:USER"], "stage:完成", True),
+        ("转异步", ["stage:记录", "WAIT:USER"], "stage:完成", True,
          (["WAIT:ASYNC", "stage:完成"], ["WAIT:USER", "stage:记录"])),
-        ("已多 stage 全清", label_delta(["stage:执行", "stage:验证"], "stage:完成", False),
+        ("目标 stage 已在且转异步", ["stage:完成"], "stage:完成", True,
+         (["WAIT:ASYNC"], [])),
+        ("已多 stage 全清", ["stage:执行", "stage:验证"], "stage:完成", False,
          (["stage:完成"], ["stage:执行", "stage:验证"])),
+        ("目标 stage 与异步等待均已在", ["stage:完成", "WAIT:ASYNC"], "stage:完成", True,
+         ([], [])),
+        ("保留其它标签", ["stage:记录", "CUSTOM"], "stage:分析", False,
+         (["stage:分析"], ["stage:记录"])),
     ]
     passed = 0
-    for name, got, want in cases:
-        good = got == want
+    for name, current, target, async_confirm, want in cases:
+        added, removed = label_delta(current, target, async_confirm)
+        good = (added, removed) == want and not (set(added) & set(removed))
         passed += int(good)
-        print(f"  {name}: {'PASS' if good else 'BROKEN'} got={got}")
+        print(f"  {name}: {'PASS' if good else 'BROKEN'} got=({added}, {removed})")
     print(f"bug_stage_advance: --self-test {passed}/{len(cases)}")
     return 0 if passed == len(cases) else 1
 
