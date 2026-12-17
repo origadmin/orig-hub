@@ -326,7 +326,8 @@ export function TgCardDetail(props: {
     testId, dataAttrs, children,
   } = props
   /* BUG-1376 复报：收藏深链 / 筛选命中 / 普通频道共用本模板，探测入口只在这里派生一次。 */
-  const canProbe = view.type === 'video' && view.channelId > 0 && view.messageId > 0
+  /* BUG-1376 二次复报：真实频道/群 chatId 可为负（-100…），只排除 0，不用 >0 把视频误判成无承载面。 */
+  const canProbe = view.type === 'video' && view.channelId !== 0 && view.messageId > 0
   return (
     <div
       className={cn(
