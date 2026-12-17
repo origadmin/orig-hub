@@ -357,9 +357,9 @@ PluginRegistry::capabilities(cap: &str) -> Vec<CapabilityContribution>
 |---|---|
 | 监控列表 / 暂停 / 未读徽标 / 统计重置（`tg-monitor-list` 等 25 项） | service 有 `/channels/:id/read`、`/pause`，声明式 UI 无任何监控写面 |
 | 回溯补库：目标日期 / 天数 / 进度 / 取消 / 上次回溯痕迹（`tg-monitor-backfill-*` 17 项） | service 与 UI 均无 |
-| 订阅分组：全部订阅 / 未分组 / 自定义 folder / pin 排序 / 添加移除（`tg-group-*`） | 只有 `/tree` 平铺频道，无分组、无收藏独立行 |
+| 订阅分组：全部订阅 / 未分组 / 自定义 folder / pin 排序 / 添加移除（`tg-group-*`） | `/tree` 平铺频道；已补 Saved Messages 收藏快捷（G12，`matchKey/matchValue` 通用契约），自定义 folder / pin 排序仍无 |
 | 筛选规则：新建 / 编辑 / 删除 / 搜索范围 / 已读态 / 标签 chip（`tg-filter-*` 75 项） | service 有 `/filters` CRUD 与 `/search`，UI 只有一个 `keyword` 文本框 |
-| 缓存入库弹窗：剧集 / 季集 / 编号 / token 规则 / 重命名 / 水印标记 / 预览帧 / forecast（`tg-filter-cache-*` 49 项） | 只有 seriesId / titleHint / numbering / season / landingRows 基础字段 |
+| 缓存入库弹窗：剧集 / 季集 / 编号 / token 规则 / 重命名 / 水印标记 / 预览帧 / forecast（`tg-filter-cache-*` 49 项） | 已补 seriesHint（标题纠错）/ episodeOverrides（EP 覆盖）/ watermarkVerdict（水印判定）+ 水印探测三态结果（G11/G14）；token 规则 / 重命名 / 预览帧 / forecast 仍无 |
 | 批量排序 / 组选择 / 上移下移（`tg-batch-*` 9 项） | 只有 selection + 批量入库，无排序 |
 | 相册网格：进度 / 排队 / 已入库标记（`album-grid` 等） | 只有 groupText 文本，无网格与逐组状态 |
 | 历史 / 回听（`tg-history-*` 6 项） | 无 |
@@ -368,3 +368,5 @@ PluginRegistry::capabilities(cap: &str) -> Vec<CapabilityContribution>
 | 连接错误语义与重试（`tg-panel-broken`、`tg-retry-*`） | 只有宿主通用错误态，无 TG 语义归因 |
 
 修复顺序按「挡住日常动线」优先：监控与筛选写面（service 已有端点，宿主需扩展声明式能力）→ 缓存入库弹窗对齐 → 分组/收藏 → 回溯与批量排序 → 相册/历史/深链/定位。每一域都必须先有独立判据且旧实现红，再改实现；不把「字段存在」当「链可用」。
+
+**第一批已落地（2026-12-18，G11/G12/G14）**：判据 `scripts/verify_bug1385_tg_ref_gaps.py`（旧实现 `2/8`、`--self-test 3/3`）+ `tauri-shell/verify/verify_bug1385_tg_ref_gaps.cjs`（真栈 `6/6`），S5 把 `intent === 'probe'` 装回 `if (false)` → 静态 `7/8` 红、逐字节还原 `8/8`，证据 `verify/evidence/BUG-1385/s5-gaps-evidence.txt`。宿主契约新增：`PluginTemplateAction.intent='probe'`（调插件声明端点，展示 0 未确认 / 1 官方水印 / 2 污染水印与候选文字，不写「已提交」）、`treeStream.shortcuts[]`（宿主按 `matchKey/matchValue` 从 tree 节点找目标，收藏 chatId 来自会话 `user_id`，不写死账号）、`DetailLayout.actions`（详情页也可挂动作）。tg-ref 新增 `/watermark/probe`（转发 `/api/tg/monitor/probe` 并按同源纯函数折算 verdict），入库表单暴露 `seriesHint` / `episodeOverrides` / `watermarkVerdict` 并透传到 `/api/tg/cache/tasks`；零 `pluginId` 分支。剩余差距按上表逐域推进，不用 G1–G10 全绿替代本矩阵判据。

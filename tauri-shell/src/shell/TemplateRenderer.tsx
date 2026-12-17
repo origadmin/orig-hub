@@ -349,6 +349,12 @@ export function TemplateRenderer({ pluginId, template, pageTitle, onAfterSave, c
   } | null>(null)
   /** BUG-1385 G4：入库容器打开时的勾选快照（独立 state，保持 setIngest 调用形态不变）。 */
   const [ingestSelection, setIngestSelection] = useState<SelectedRefs>({ ids: [], groupIds: [] })
+  /** BUG-1385 续：水印探测结果（宿主只认声明式 intent，不解释插件业务字段）。 */
+  const [probeResult, setProbeResult] = useState<{
+    label: string
+    verdict: number
+    texts: Array<{ text: string; state: string }>
+  } | null>(null)
   /**
    * BUG-1140：card 布局改用无限滚动（无极翻页）——触底自动加载下一页并 append。
    * table 布局保留传统上一页/下一页（表格行定位需要稳定页码，用户只在线流卡片报此问题）。
@@ -464,6 +470,38 @@ export function TemplateRenderer({ pluginId, template, pageTitle, onAfterSave, c
         }
         setIngest({ action: a, row, label })
         setIngestSelection(selectionRefs)
+        return
+      }
+      // BUG-1385 续：probe 是宿主通用探测动作——调插件声明的端点，直接展示三态结果，
+      // 不写「已提交」这种无语义中间态；插件零业务分支，判定字段由插件给出。
+      if (a.intent === 'probe') {
+        setBusyKeys((prev) => new Set(prev).add(key))
+        setProbeResult(null)
+        try {
+          const body = a.body ? resolveRefs(a.body, row, undefined, selectionRefs) : undefined
+          const result = await pluginRequest<Record<string, unknown> | null>(pluginId, a.path, {
+            method: a.method ?? 'POST',
+            body: body ? JSON.stringify(body) : undefined,
+            headers: body ? { 'content-type': 'application/json' } : undefined,
+          })
+          const rawTexts = result && Array.isArray(result.texts) ? result.texts : []
+          setProbeResult({
+            label,
+            verdict: Number(result?.verdict ?? 0),
+            texts: rawTexts.map((x) => ({
+              text: String((x as Record<string, unknown>)?.text ?? ''),
+              state: String((x as Record<string, unknown>)?.state ?? 'new'),
+            })),
+          })
+        } catch (e) {
+          setActionResult(`失败：${label}: ${e instanceof Error ? e.message : String(e)}`)
+        } finally {
+          setBusyKeys((prev) => {
+            const next = new Set(prev)
+            next.delete(key)
+            return next
+          })
+        }
         return
       }
       setBusyKeys((prev) => new Set(prev).add(key))
@@ -727,7 +765,14 @@ export function TemplateRenderer({ pluginId, template, pageTitle, onAfterSave, c
         />
       ) : null}
       {template.layout === 'detail' ? (
-        <DetailLayout data={data} groups={template.groups ?? []} />
+        <DetailLayout
+          data={data}
+          groups={template.groups ?? []}
+          actions={template.actions ?? []}
+          busyKeys={busyKeys}
+          context={context}
+          onAction={runAction}
+        />
       ) : null}
       {template.layout === 'form' ? (
         template.settings?.schema ? (
@@ -779,6 +824,27 @@ export function TemplateRenderer({ pluginId, template, pageTitle, onAfterSave, c
         template.account ? <AccountLayout pluginId={pluginId} account={template.account} /> : (
           <PageError testId="plugin-render-error" message="account layout requires `account` declaration" />
         )
+      ) : null}
+      {/* BUG-1385 续：探测结果共用承载面。0 未确认 / 1 官方水印 / 2 污染水印；
+          OCR 无候选只说明没有可判定文字，绝不写成「无水印」。 */}
+      {probeResult ? (
+        <div className="shrink-0 rounded-md border border-border-subtle px-2 py-1.5" data-testid="probe-result">
+          <span className="text-[12px] font-medium text-fg-strong">{probeResult.label}</span>
+          <span className="ml-2 text-[12px] text-fg-mid" data-verdict={probeResult.verdict}>
+            判定：{probeResult.verdict === 1 ? '官方水印' : probeResult.verdict === 2 ? '污染水印' : '未确认'}
+          </span>
+          {probeResult.texts.length > 0 ? (
+            <div className="mt-1 flex flex-wrap gap-1" data-testid="probe-result-texts">
+              {probeResult.texts.map((x, i) => (
+                <span key={`${x.text}-${i}`} className="rounded bg-surface-2 px-1.5 py-0.5 text-[12px] text-fg-mid" data-state={x.state}>
+                  {x.text} · {x.state === 'black' ? '污染水印候选' : x.state === 'white' ? '官方水印候选' : '未确认'}
+                </span>
+              ))}
+            </div>
+          ) : (
+            <div className="mt-1 text-[12px] text-fg-soft" data-testid="probe-result-empty">未读出候选文字</div>
+          )}
+        </div>
       ) : null}
       {/* BUG-1131：分页条是「列表类布局的共用控件」，不隶属 table。card 布局同样需要翻页，
           两组 testid 保持不变，1116/1118 验收只迁 DOM 选择器、不改契约。 */}
@@ -1359,9 +1425,17 @@ function resolveRowAction(a: PluginTemplateAction, row: Record<string, unknown>)
 function DetailLayout({
   data,
   groups,
+  actions = [],
+  busyKeys = new Set<string>(),
+  context = {},
+  onAction,
 }: {
   data: unknown
   groups: PluginTemplateGroup[]
+  actions?: PluginTemplateAction[]
+  busyKeys?: Set<string>
+  context?: Record<string, unknown>
+  onAction?: (a: PluginTemplateAction, key: string, label: string, row?: Record<string, unknown>) => void
 }) {
   const src = (data ?? {}) as Record<string, unknown>
   const effective: PluginTemplateGroup[] =
@@ -1375,6 +1449,25 @@ function DetailLayout({
         ]
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-auto" data-testid="plugin-detail">
+      {actions.length > 0 && onAction ? (
+        <div className="flex flex-wrap gap-1" data-testid="plugin-detail-actions">
+          {actions.map((a) => {
+            const key = `detail:${a.id}`
+            return (
+              <Button
+                key={a.id}
+                size="xs"
+                variant="secondary"
+                data-testid={`plugin-action-${a.id}`}
+                disabled={busyKeys.has(key)}
+                onClick={() => onAction(a, key, a.label ?? a.id, { ...src, ...context })}
+              >
+                {a.label ?? a.id}{busyKeys.has(key) ? '…' : ''}
+              </Button>
+            )
+          })}
+        </div>
+      ) : null}
       {effective.map((g, i) => (
         <SectionCard key={g.title ?? i} title={g.title ?? ''}>
           <dl className="grid grid-cols-[minmax(6rem,auto)_1fr] gap-x-3 gap-y-1.5 text-xs">
@@ -1802,7 +1895,30 @@ function TreeStreamLayout({
       data-testid="plugin-tree-stream"
     >
       <div className="flex min-h-0 flex-col overflow-hidden rounded-md border border-border-subtle" data-testid="plugin-tree-pane">
-        <div className="shrink-0 border-b border-border-subtle px-2 py-1.5 text-[12px] font-medium text-fg-strong">频道</div>
+        <div className="flex shrink-0 items-center gap-1 border-b border-border-subtle px-2 py-1.5">
+          <span className="text-[12px] font-medium text-fg-strong">频道</span>
+          {/* BUG-1385 续：快捷入口由模板声明，宿主只按 matchKey 找树节点；零插件业务分支。 */}
+          {(config.shortcuts ?? []).map((s) => {
+            const target = tree.find((n) => String(n[s.matchKey] ?? '') === String(s.matchValue))
+            if (!target) return null
+            return (
+              <Button
+                key={s.id}
+                type="button"
+                size="xs"
+                variant="secondary"
+                data-testid={`plugin-tree-shortcut-${s.id}`}
+                className="ml-auto"
+                onClick={() => {
+                  setNode(target)
+                  setActiveRow(null)
+                }}
+              >
+                {s.label}
+              </Button>
+            )
+          })}
+        </div>
         <div className="min-h-0 flex-1 overflow-auto p-1.5">
           {treeLoading ? <div className="text-xs text-fg-soft" data-testid="plugin-tree-loading">加载中…</div> : null}
           {treeError ? <div className="text-xs text-danger" data-testid="plugin-tree-error">{treeError}</div> : null}

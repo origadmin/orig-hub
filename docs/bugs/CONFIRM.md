@@ -1200,10 +1200,12 @@ BUG-1384 L1= L2= L3=
 | 填写位 | 你核对的判据覆盖面 | AI 侧判据（不用你填） | 请填 |
 |---|---|---|---|
 | P1 | NG 对照组＝内置 TG 插件；功能/流程按 G1–G10 全量对照，禁止用「插件形态差异」豁免缺项 | `verify_bug1385_tg_ref_core_flows.py` + `verify_bug1385_tg_ref_parity.py` + `verify_bug1385_host_plugin_capabilities.py`，修复后 `OK 8/8` / `OK 10/10` / `OK 7/7`，自测 `8/8` / `10/10` / `7/7`；真栈 installed `7/7` | `OK` 或 `NG: ...` |
+| P2 | 第一批差距补齐：水印探测三态、收藏快捷、入库标题/EP/水印纠正三项可见可用 | `verify_bug1385_tg_ref_gaps.py`（旧 `2/8` → 修复 `8/8`、`--self-test 3/3`、S5 装回 `if(false)` 红且字节级还原复绿）+ `verify_bug1385_tg_ref_gaps.cjs` 真栈 `6/6`；原 1385/1386 判据全绿不回归 | `OK` 或 `NG: ...` |
 
 ```text
 BUG-1385 P1=NG: 对比TG插件,功能,流程,完全不对. 所以提出NG
 BUG-1385 P1=NG: 怎么说呢,大致有1/3的功能相似度了. 但还是差别很大.
+BUG-1385 P2=
 ```
 
 2026-12-18 量化 NG 的实证差距（判据缺陷已登记，原 G1–G10 `10/10` 不再作为对等证据）：内置 TG `TgPanel.tsx` 146 个 `data-testid`（监控 25 / 筛选 75 / 缓存入库弹窗 49 / 批量 9），tg-ref 声明式 UI 只覆盖频道树 + 消息流 + 预览/详情/入库主链 + 账号 + 凭证状态。缺项按动线优先级：监控写面（service 已有 `/channels/:id/read`、`/pause`）→ 筛选规则写面（service 已有 `/filters` CRUD、`/search`）→ 缓存入库弹窗字段（token/重命名/水印标记/forecast）→ 订阅分组与收藏 → 回溯补库与批量排序 → 相册网格/历史/深链/定位。逐域判据先红后绿，细节见 `feature-plugins.md` §13.3「BUG-1385 P1 再报（2026-12-18）」与 git-bug `a78e99f` 评论。

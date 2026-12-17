@@ -1102,7 +1102,7 @@ export interface PluginTemplateAction {
    * `preview` = 响应带 `viewer`，宿主打开唯一播放器；`notify` = 展示响应 message；
    * `drill` = 声明式下钻到插件的另一页（BUG-1142）；`ingest` = 标准入库流程容器（BUG-1143）。
    */
-  intent?: 'preview' | 'notify' | 'drill' | 'ingest'
+  intent?: 'preview' | 'notify' | 'drill' | 'ingest' | 'probe'
   method?: 'GET' | 'POST' | 'PUT' | 'DELETE'
   path: string
   body?: Record<string, unknown>
@@ -1146,6 +1146,16 @@ export interface PluginTreeStream {
     path: string
     groups?: PluginTemplateGroup[]
   }
+  /**
+   * BUG-1385 续：频道树顶部的快捷入口（如 Saved Messages）。
+   * 宿主只按 matchKey/matchValue 从 tree 节点找目标，零插件 id 分支。
+   */
+  shortcuts?: Array<{
+    id: string
+    label: string
+    matchKey: string
+    matchValue: string | number | boolean
+  }>
 }
 
 /** BUG-1385 G6：phone-code 账号流程；三步都走插件命名空间内的声明路径。 */
