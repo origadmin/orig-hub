@@ -1195,12 +1195,12 @@ BUG-1384 L1= L2= L3=
 
 ## 五十九、2026-12-17 tg-ref 参考插件核心流程 NG 首报（BUG-1385，判据待确认）
 
-用户原话：「最核心的消息监听、列出、入库流程全都有问题 … 完全是一个不能用的东西。」本轮按规则先建档并冻结判据，未修产品代码。现象与证据已写入 git-bug `a78e99f`；规格落 `docs/design/specs/feature-plugins.md` §13.3，判据落 `scripts/verify_bug1385_tg_ref_core_flows.py`。当前判据真栈 `FAIL 1/8`，自测 `8/8`；旧判据仍 `11/11 PASS`，不能代替核心可用性验收。
+用户原话：「最核心的消息监听、列出、入库流程全都有问题 … 完全是一个不能用的东西。」随后澄清 NG 口径：「对比TG插件,功能,流程,完全不对. 所以提出NG」。因此验收对象是内置 TG 工作台的功能与流程，不是页面能打开、也不是只跑通核心三项。现象与证据已写入 git-bug `a78e99f`；规格落 `docs/design/specs/feature-plugins.md` §13.3 与迁移裁定档 §8；判据落 `scripts/verify_bug1385_tg_ref_core_flows.py`、`scripts/verify_bug1385_tg_ref_parity.py`。当前核心判据 `FAIL 1/8`、全量对照 `FAIL 1/10`（仅 G9 通过），两套自测分别 `8/8`、`10/10`；旧判据仍 `11/11 PASS`，不能代替功能/流程对等验收。
 
 | 填写位 | 你核对的判据覆盖面 | AI 侧判据（不用你填） | 请填 |
 |---|---|---|---|
-| P1 | M1–M7 是否覆盖你说的「监听、列出、入库」三项核心问题；若还有具体页面现象未覆盖，请按编号写 NG 并补现象 | `verify_bug1385_tg_ref_core_flows.py` 当前 `FAIL 1/8` + `--self-test 8/8` | `OK` 或 `NG: ...` |
+| P1 | NG 对照组＝内置 TG 插件；功能/流程按 G1–G10 全量对照，禁止用「插件形态差异」豁免缺项 | `verify_bug1385_tg_ref_core_flows.py` + `verify_bug1385_tg_ref_parity.py`，当前分别 `FAIL 1/8` / `FAIL 1/10`，自测 `8/8` / `10/10` | `OK` 或 `NG: ...` |
 
 ```text
-BUG-1385 P1=
+BUG-1385 P1=NG: 对比TG插件,功能,流程,完全不对. 所以提出NG
 ```
