@@ -111,5 +111,6 @@ created: 2026-12-19
 | 编译 / 单测 | `cargo check -p orig-daemon -p orig-media` PASS；`cargo test -p orig-media --lib -- --test-threads=4` 578 passed / 0 failed / 1 ignored | `.workbuddy-ai/evidence/orig-media-full-tests-final-2026-12-19.txt` |
 | 库副本首次打开 | `album_group_backfill elapsed_ms=423 budget_ms=200 skipped=0 changed=0`，SLOW 行实际出现，证明预算检测有牙 | `.workbuddy-ai/evidence/startup-warm-profile-2026-12-19.txt` |
 | 库副本 warm 复开 | `album_group_backfill elapsed_ms=0 skipped=1 changed=0`；`schema migrations done` 从 30464ms 降到 86ms，无 SLOW | `.workbuddy-ai/evidence/startup-warm-profile-second-open-2026-12-19.txt` |
+| 真 release bin | `bin/orig-hub.exe` 39fa204c…；`health.build=b9a59792bbe8` 且 `buildMatch=true`；真库 `album_group_backfill 0ms skipped=1`、`schema migrations done +44ms`；`19786/api/config=200`、`19786/health=200`、`19787/health=200` | `docs/bugs/CONFIRM.md` §七十；`.workbuddy-ai/evidence/bin-delivery-final-2026-12-19.txt` |
 
 首次打开 423ms 属「一次性迁移可慢」，SLOW 是预期信号；warm 复开 0ms 是本次用户裁定的硬判据。BUG-304/1076/309 仍保持原顺序，未与首修捆绑。

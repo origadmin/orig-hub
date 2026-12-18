@@ -1314,3 +1314,14 @@ release 自动拉起未完成健康验证：壳进程 UP，但 `/api/config` 与
 用户按 exit 5 提示在桌面态双击新 `bin/orig-hub.exe` 后，release 栈完整起来：app pid `44756`、daemon pid `46180`、orig-tg pid `47492`；`hub.py status` 显示 `[UP] release(orig-hub.exe) :19786 daemon_pid=46180 app_pid=44756`，`curl --noproxy '*'` 实测 `/api/config=200`、`/health=200`、`/api/tg/health=200`。`daemon.console.log` 同时出现完整启动记录：`[daemon][boot] +31551ms state built`、`[orig-daemon] pid=46180 listening on 127.0.0.1:19786`、`[tg][boot] orig-tg listening on 127.0.0.1:19787 after 612ms`。
 
 根因收敛：agent 会话内由 `hub.py release run` 拉起的壳处于沙箱 job 环境，`spawn_detached` 的 `CREATE_BREAKAWAY_FROM_JOB` 路径让 daemon 在写入任何启动记录前以 `exit code: 5` 退出；用户桌面双击（脱离 agent job）用同一份 `bin/orig-hub.exe`、同一哈希 daemon 即可正常启动。故障属于自动化启动环境，不是 BUG-1388 布局改动、不是 exe 哈希漂移、不是产品 bin 缺陷。任务 #93 以该证据闭环，不再另立产品缺陷；BUG-1388 仍保持 `OPEN / stage:验证 / WAIT:USER`，等用户按编号确认 OK 后才关闭。
+
+
+## 七十、2026-12-19 启动迁移一次性收口修复出 bin（BUG-1217 规格承接）
+
+用户「出 bin」。本轮代码提交 `b9a59792 fix(startup): close one-time album_group migration gate`（正文 `Refs: BUG-1217`）：新增 `mig.album_group_backfill_v1`，`album_group` 回填改为待填 id/ref → 一次扫流水建映射 → 按 id 只填空；六个迁移子 stage 带 200ms 预算与 `[store][boot][SLOW]` 留痕。全量 `cargo test -p orig-media --lib -- --test-threads=4` = 578 passed / 0 failed / 1 ignored。
+
+交付链：`bin-update.py probe` 先显示 release 占用两个目标 exe；`python scripts/hub.py release stop` 释放后 `bash scripts/deliver.sh --engine`（`check-delivery PASS`）。首次拉起发现壳内 daemon `/health.build=9ebd1adf1a7b`、`buildMatch=false`：sidecar 文件哈希虽新，但 Cargo 复用了 daemon build script 的旧提交号。用该脚本自声明的 `ORIG_BUILD_COMMIT` 触发重跑，强制重编 daemon 得到内嵌 `b9a59792`，再 `bash scripts/sync-sidecars.sh` + 不重启引擎的 `bash scripts/deliver.sh` 重打壳，`check-delivery PASS`；`bin-update.py probe` 无占用、无残留 pending。
+
+最终 sha256：`bin/orig-hub.exe` = `39fa204cdd283efabd414f261ef01f68fbc2d3460863e0c858d6e24425591e08`；`bin/orig-daemon.exe` = `11211b176c843db6f67d82378e95e74774b6a68dc09f163d36643b31016d153b`；`bin/orig-tg.exe` = `7650dbe340396c1903ff033147b74f9ad5fbcfac898d0381653050bc2b3f839c`。三份与 cargo / 壳 target sidecar 逐字节一致。
+
+`hub.py release run` 后 app pid 28084、daemon pid 53988、orig-tg pid 44432；`orighub-release.log` 记录 `buildMatch=true`、`shellBuild=b9a59792bbe8`。`curl --noproxy '*'` 实测 daemon `19786/api/config=200`、`19786/health=200`，`health.build=b9a59792bbe8`；TG 健康按真实端点直连 `19787/health=200`（各段早先写的 `/api/tg/health` 是简写口径，源码中并无该 daemon 路由）。`daemon.console.log` 本轮真栈分段：`album_group_backfill elapsed_ms=0 budget_ms=200 skipped=1 changed=0`、`schema migrations done +44ms`，六个子 stage 各一次，无 SLOW。此前库副本首次打开 `423ms` 触发 SLOW、warm 复开 `0ms skipped=1`，说明预算检测有牙且收口生效。交付完成，用户双击 `bin/orig-hub.exe` 即可验收。
