@@ -1282,3 +1282,8 @@ BUG-1386 A1= A2= A3=
 ## 六十五、2026-12-19 BUG-1388 出 bin（已缓存状态固定尾槽）
 
 用户「出bin」。停 dev + release → `bash scripts/deliver.sh`（`check-delivery PASS`，verify_status_slot_rules PASS、模块边界 PASS）→ 新 `bin/orig-hub.exe` sha256 `8b9b972f33e9c7c8451de9e543a24f442241f2f6973d22dcc9dea8ccbb1eb833`（旧包 `e6dabb29...`）；sidecar 未变（daemon `d6a53935...`、tg `cfd24211...`）。首次拉起再遇 TG `exit 5`（stderr `<empty>`），完整 `release stop` + `release run` 后恢复：config 200 / tg health 200，daemon 39160 + app 14088 UP，TG lastError 清空。前端产物随本次源码重建。
+
+
+## 六十六、2026-12-19 BUG-1388 判 NG 退回 + 多人评估（EE 新规 FCL）
+
+用户对 bin `8b9b972f` 判 NG：`e9cecf25` 的 nowrap 修复引入新破坏——截图见 `239 MB` 压成上下两行、`12/17 08:56` 拆成两行。用户裁定为整体布局设计问题，要求学 EE 新规（FCL）并多人评估。按三视角独立评审（布局/FCL/判据），结论落 `docs/design/decisions/tg-card-meta-layout-assessment-2026-12-19.md`：① 布局根因＝nowrap 只禁 item 跨行、不禁 item 内文字断行，事实字段缺 shrink-0/whitespace-nowrap；② FCL 缺口＝display[] 无 order/slot/wrap/narrow，无机器布局契约（违反 R1），建议既有 tg 契约补四字段 + check_layout；③ 判据假绿（核心）＝`verify_bug1388_status_slot.cjs` harness 手工给每个字段加了 shrink-0，测的是不可能坏的替身，全绿却漏真破坏，须重写用真实字段 class + per-field 单行/nowrap/块高断言 + DOM 等价守卫。BUG-1388 已 NG 退回 OPEN / stage:分析 + WAIT:USER，待用户从决策档 §6 三选项（A 全套推荐 / B 仅布局+判据 / C 仅当前截图）拍板后重做。本轮未改代码、未再出 bin。
