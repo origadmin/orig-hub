@@ -1307,3 +1307,10 @@ BUG-1386 A1= A2= A3=
 release 自动拉起未完成健康验证：壳进程 UP，但 `/api/config` 与 `/api/tg/health` 均 000；`orighub-release.log` 连续记录 `[spawn_daemon] pid=... exited early: exit code: 5 after ~930ms`，`daemon.console.log` 没有新增启动记录。按既有流程完整 `release stop` + `release run` 两次仍未恢复；没有手工 `taskkill`，没有绕过 `scripts/hub.py` 管理进程。
 
 对照取证：同一份 daemon 二进制经 `scripts/hub.py dev start --no-vite` 可在 dev 端口 29786 正常启动并自愈 orig-tg；release 内嵌 daemon 与 bin 副本 sha256 完全一致。由此把故障限定在 **release 壳拉起 daemon 的启动路径/运行环境**，不是本次 TG 卡片布局改动，也不是 exe 哈希漂移。已停止反复重试的 release 壳，避免残留孤儿进程。下一步：用户双击新 `bin/orig-hub.exe` 做桌面态验收；若仍无后端，取 `daemon.console.log`/`daemon.endpoint` 与 `orighub-release.log` 的 exit 5 段做 release 启动链专项修复（独立编号，不并入 BUG-1388 的布局判据）。
+
+
+## 六十九、2026-12-19 release 启动链 exit 5 闭环：用户双击验证健康
+
+用户按 exit 5 提示在桌面态双击新 `bin/orig-hub.exe` 后，release 栈完整起来：app pid `44756`、daemon pid `46180`、orig-tg pid `47492`；`hub.py status` 显示 `[UP] release(orig-hub.exe) :19786 daemon_pid=46180 app_pid=44756`，`curl --noproxy '*'` 实测 `/api/config=200`、`/health=200`、`/api/tg/health=200`。`daemon.console.log` 同时出现完整启动记录：`[daemon][boot] +31551ms state built`、`[orig-daemon] pid=46180 listening on 127.0.0.1:19786`、`[tg][boot] orig-tg listening on 127.0.0.1:19787 after 612ms`。
+
+根因收敛：agent 会话内由 `hub.py release run` 拉起的壳处于沙箱 job 环境，`spawn_detached` 的 `CREATE_BREAKAWAY_FROM_JOB` 路径让 daemon 在写入任何启动记录前以 `exit code: 5` 退出；用户桌面双击（脱离 agent job）用同一份 `bin/orig-hub.exe`、同一哈希 daemon 即可正常启动。故障属于自动化启动环境，不是 BUG-1388 布局改动、不是 exe 哈希漂移、不是产品 bin 缺陷。任务 #93 以该证据闭环，不再另立产品缺陷；BUG-1388 仍保持 `OPEN / stage:验证 / WAIT:USER`，等用户按编号确认 OK 后才关闭。
