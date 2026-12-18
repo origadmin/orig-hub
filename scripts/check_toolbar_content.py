@@ -40,8 +40,9 @@ FUNCTION_OR_VARIABLE = {
     "media-dedupe", "page-primary-action",
 }
 # 存量豁免（历史裁定固化在标题栏的，清单见标准 §4；待用户拍板后逐项删除）。
+# BUG-1387：tg-monitor-menu / tg-history-menu / tg-history-count 已下沉到
+# TgDomainActions（tg-actions-row），不再是工具栏存量豁免。
 BASELINE_VIOLATIONS = {
-    "tg-monitor-menu", "tg-history-menu", "tg-history-count",
     "page-primary-action",
 }
 

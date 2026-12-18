@@ -54,7 +54,7 @@ nav.library`）。`files` 域此后只剩「导入目录」。
    `ContextBarFilesActions` 换到 `series` 域动作组。
 2. `resolveContextKind` 不再把 `files | series` 并成一组（`ContextBar.tsx:96-98` 那段
    「剧集独立出去的是导航归属，不是它那套库级动作」的注释随之作废）。
-3. `tg-monitor-menu` 从全局顶栏撤回 TG 域内部（它作用于 TG 监控列表）。
+3. `tg-monitor-menu` 从全局顶栏撤回 TG 域内部（它作用于 TG 监控列表）；BUG-1387 进一步把它与 `tg-history-menu` 定位在 TG 次级工具栏 `TgDomainActions`，不进标题栏、也不回左栏。
 
 ## 3. 「目录」类概念：三个名字，两个概念，一个派生值
 
@@ -112,7 +112,7 @@ nav.library`）。`files` 域此后只剩「导入目录」。
 | orig-tg 后端 | `GET/POST/DELETE /api/fs/roots`、`POST /api/fs/roots/primary` 五个端点 | 删除（`store.managed_roots()` 降级为内部迁移/对账用，无 API） |
 | 媒体库顶栏 | `page-primary-action` 的语义从「目录管理」改回「导入目录」 | 改名/改文案，保留 testid |
 | 媒体库顶栏 | `media-new-series` | 迁到 `series` 域 |
-| 全局顶栏 | `tg-monitor-menu` | 迁回 TG 域 |
+| 全局顶栏 | `tg-monitor-menu` / `tg-history-menu` | 迁回 TG 域；BUG-1387 落在 `TgDomainActions`（`tg-actions-row`），计数封顶 `999+` |
 
 ## 5. 机器可核的部分
 

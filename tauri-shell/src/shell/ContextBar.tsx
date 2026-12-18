@@ -1,5 +1,5 @@
 import { memo } from 'react'
-import { ArrowLeft, History, Radar } from 'lucide-react'
+import { ArrowLeft } from 'lucide-react'
 import type { NavState, ViewId } from '../nav'
 import { fileCategoryOf, isPluginView, pluginIdOf, seriesIdOf } from '../nav'
 import { Button, TONE_VARIANT } from '../components/ui/button'
@@ -33,84 +33,11 @@ import { cn } from '../lib/utils'
  */
 
 /**
- * 监控频道入口（BUG-507 定案 / BUG-708 恢复）：**TG 域 root 标题右槽**，不是左栏一节。
- *
- * 这里只做「开关 + 汇总读数」：面板内容由 `TgPanel` 渲染（它持有频道与回溯状态），
- * 跨子树开关按 `tgCacheManagerOpen` 的同型做法提到 store。
- *
- * BUG-542（2026-10-29 用户报「监控频道违反标题按钮样式规则」）：原为手写 `<button>`
- * （`h-7 px-2`、收起态无底无边框）—— 违反 `buttons.md` §0-1/§3/§4。现在与同排动作组
- * 同刻度：`sm` + `subtle`（有底 + 边框），展开态用 `text-accent` 表达。
+ * BUG-1387：`tg-monitor-menu` / `tg-history-menu` 是可变按钮，已按
+ * `docs/standards/toolbar-content-standard.md` §2/§3 下沉到 TG 次级工具栏
+ * （`TgDomainActions`，testid=`tg-actions-row`）。本组件不再保留这两个入口，
+ * 也不要在这里恢复它们：1000+ 历史计数会把工具栏右槽挤爆。
  */
-const TgMonitorMenuButton = memo(function TgMonitorMenuButton() {
-  const { t } = useTranslation()
-  const open = useStore((s) => s.tgMonitorMenuOpen)
-  const setOpen = useStore((s) => s.setTgMonitorMenuOpen)
-  const setHistoryOpen = useStore((s) => s.setTgHistoryMenuOpen)
-  return (
-    <Button
-      type="button"
-      data-testid="tg-monitor-menu"
-      aria-expanded={open}
-      aria-controls="tg-monitor-list"
-      title={t('tg.monitorMenuHint')}
-      onClick={() => {
-        setOpen(!open)
-        setHistoryOpen(false)
-      }}
-      variant={TONE_VARIANT.subtle}
-      size="sm"
-      className={cn('shrink-0 gap-1.5', open && 'text-accent')}
-    >
-      <Radar className="h-3.5 w-3.5" aria-hidden="true" />
-      {t('tg.navMonitor')}
-    </Button>
-  )
-})
-
-/**
- * 收集规则历史入口（BUG-866 衍生 / 用户 2026-11-10：收集规则完成后要有历史列表、
- * 可重新监听，入口放右上角）。
- *
- * 与 `TgMonitorMenuButton` 同刻度（`sm` + `subtle`），并列排在监控按钮右侧。
- * 计数徽标 = 已完成（doneAt>0）的收集规则数；为 0 时也显示按钮（点开是空态提示），
- * 不隐藏入口（隐藏等于把「有没有历史」的可见性也吞了）。面板内容由 `TgPanel`
- * 用 `tgHistoryMenuOpen` 控制、portal 到 body 渲染。
- */
-const TgHistoryMenuButton = memo(function TgHistoryMenuButton() {
-  const { t } = useTranslation()
-  const open = useStore((s) => s.tgHistoryMenuOpen)
-  const setOpen = useStore((s) => s.setTgHistoryMenuOpen)
-  const setMonitorOpen = useStore((s) => s.setTgMonitorMenuOpen)
-  const doneCount = useStore((s) => s.tgDoneFilterCount)
-  return (
-    <Button
-      type="button"
-      data-testid="tg-history-menu"
-      aria-expanded={open}
-      aria-controls="tg-history-list"
-      title={t('tg.historyRuleHint')}
-      onClick={() => {
-        setOpen(!open)
-        setMonitorOpen(false)
-      }}
-      variant={TONE_VARIANT.subtle}
-      size="sm"
-      className={cn('relative shrink-0 gap-1.5', open && 'text-accent')}
-    >
-      <History className="h-3.5 w-3.5" aria-hidden="true" />
-      {t('tg.historyRule')}
-      {doneCount > 0 ? (
-        <span
-          className="ml-0.5 inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-accent px-1 text-[10px] font-semibold leading-none text-white"
-          data-testid="tg-history-count"
-        >
-          {doneCount}
-        </span>
-      ) : null}
-    </Button>
-  )
-})
 
 /** 上下文栏形态：下载类视图给操作组，媒体库 / 剧集各自给本域动作，其余给全局态 */
 export type ContextKind = 'download' | 'files' | 'series' | 'status'
@@ -144,21 +71,15 @@ export interface ContextBarProps {
  * | `download` | 新建下载 / 全部暂停 / 全部开始 / （已完成）清空 | 下载任务 |
  * | `files`（文件管理） | **无**（2026-11-10 用户裁定「完全清理」） | —— |
  * | `series`（媒体库） | 导入目录（主）/ 新建剧集 / 导出 / 标签管理 / 重复内容清理 | 库内条目与剧集集合 |
- * | `tg` | **监控频道**（`tg-monitor-menu`，域内右上角） | 订阅关系上的那个布尔 |
+ * | `tg` | 无（BUG-1387：可变按钮下沉到 `tg-actions-row`） | —— |
  * | `share` / `settings` | 无（BUG-794：不放状态） | —— |
  *
- * ## BUG-708：`tg-monitor-menu` **留在 TG 域右上角**，不要搬进左栏
+ * ## BUG-1387：TG 可变按钮不进工具栏，也不回左栏
  *
- * `fd531fb`（BUG-700）把监控入口搬进了 `TgPanel` 左栏第三节，**撤掉了 BUG-507 的定案**。
- * 用户 2026-11-02 22:38 复报：「监控频道 又出现回退. 右上角(✅), 现在又回退到次栏列表了」。
- *
- * 定案（2026-10-29 用户裁定「监控可以放右上角最root标题」「次TAB可以留2个」）：
- * 监控本质是「订阅关系上的一个布尔」的**汇总**，不是导航对象 —— 它没有自己的内容形态，
- * 点进去看的还是频道。做成与导航并列的第三节，结果是同一批频道实体在左栏出现两次，
- * 192px 宽里挤到标题全截断。所以：**入口在域内 root 标题右槽，面板 portal 到 body**。
- *
- * 「全局域不挂模块私有动作」与这条不冲突：这里限定 `view === 'tg'`，
- * 只有 TG 域自己看得到，不是任何域都能开一个 TG 面板。
+ * BUG-708 曾裁定「监控频道不进左栏第三节」，那条只回答了左/右，没有回答层级。
+ * BUG-1387 补齐层级：监控与收集规则历史都带开合态/计数，按
+ * `toolbar-content-standard.md` §2 属可变按钮，唯一落位是 TG 次级工具栏
+ * `TgDomainActions`（`tg-actions-row`）。两者仍 portal 面板到 body，不占左栏第三节。
  */
 export function resolveContextKind(view: ViewId): ContextKind {
   if (view === 'download') return 'download'
@@ -409,15 +330,6 @@ export const ContextBar = memo(function ContextBar({
         ) : kind === 'series' ? (
           /* 媒体库：导入目录（主）+ 新建剧集 + 导出 + 标签管理 + 重复内容清理。 */
           <ContextBarSeriesActions />
-        ) : view === 'tg' ? (
-          /* BUG-708：监控入口在 TG 域**自己的**右上角（定案 BUG-507）。
-             与「全局域不挂模块动作」不冲突 —— 这里限定 `view === 'tg'`。
-             BUG-794：右槽只放按钮；聚合速度 / 进行中数量等状态监控归底栏，
-             不再在标题行渲染第二份读数。 */
-          <>
-            <TgMonitorMenuButton />
-            <TgHistoryMenuButton />
-          </>
         ) : null}
       </div>
     </div>

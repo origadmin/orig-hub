@@ -3,9 +3,9 @@ status: decided
 topic: ux
 module: shell
 date: 2026-11-23
-decided-by: 用户 2026-11-23 裁定（用户输入原文见 §0）
-decided-at: 2026-11-23
-landed-in: 产品 UI（ContextBar/PluginPage/TemplateRenderer 标题归位，BUG-1135）+ 标准 §3 L4/§8 + check_toolbar_content.py T6 + verify_bug848_renderer.cjs S6/S7 层级断言
+decided-by: 用户 2026-11-23 裁定（用户输入原文见 §0）；2026-12-18 复报推动 V1/V2 落地
+decided-at: 2026-12-18
+landed-in: 产品 UI（ContextBar/PluginPage/TemplateRenderer 标题归位，BUG-1135；TG 可变按钮下沉 TgDomainActions，BUG-1387）+ 标准 §3 L4/§8 + check_toolbar_content.py T6 + verify_bug1387_tg_workbench_layout.py/cjs
 superseded-by: —
 scope: 标题栏（工具栏）与次级工具栏的内容分级——哪一类控件只能放哪一层
 enforced-by: scripts/check_toolbar_content.py（静态门禁，含反向证伪）+ 验收几何断言
@@ -27,6 +27,7 @@ ref: standards/ui-regions.md §1；standards/page-structure-standard.md §1；st
 
 - Telegram 页工具栏里挂了「监控频道」（开合态）、「收集规则历史」（动态计数徽标）——两者都是**可变按钮**，按本规则必须在次级工具栏。
 - 对照：格式转换页做对了——工具栏只有「格式转换」标题 + 「刷新」固定按钮；「选择片源去转换」「清空已完成」「自动:硬件×2/软件×1」「设置」四项都在次级工具栏（动作行）。
+- 2026-12-18 用户复报（BUG-1387）：这两枚按钮在 1000+ 历史时继续膨胀，已挤到截图中的搜索框与刷新按钮；计数徽标必须封顶 `999+`，精确值留在 `data-exact` / `title`。V1/V2 不再作为存量豁免。
 
 **这不是"再补一条约定"**：现有四份标准（区域术语 / 页面四件套 / 域动作归属 / Tab）没有一份回答「一个按钮按功能还是可变分类后归哪一层」，所以每一次新增都靠上一个人的写法决定——这就是用户说的"乱写乱做乱改"的机制性来源（§5）。
 
@@ -70,14 +71,14 @@ ref: standards/ui-regions.md §1；standards/page-structure-standard.md §1；st
 - **L3 受体不决定层级**：过去用"受体是谁"决定放工具栏还是动作行是错的（受体决定的是"属于哪个域"，见 `context-actions.md A1`）；层级只由 §2 的按钮分类决定。
 - **L4 标题唯一落位、插件无豁免（BUG-1135）**：标题 `page-title` 只能由工具栏的 `ContextBar > ViewTitle` 渲染一处。**插件视图 `plugin:<id>` 同样在工具栏出标题**（文案取 `pluginNav` 的注册表 label，与侧栏同源）；`PageTemplate title=` 与 `TemplateRenderer` 的 `plugin-page-title` 一律为违规，不得再以「插件域标题归插件页」为由把标题画进内容区。历史上的「插件模板页另计」判据（含门禁 T3 与验收 S6/S7 只数数量不验层级）已作废。
 - **L5 工具栏输入框高度 = 32px（`h-8`），与 `style.md` §3 的 `sm` 按钮同源（BUG-1189）**：`ClearableInput` 的**容器**与插件列表搜索框一并锁 `h-8`；禁止某个域写 `h-7` / 36px 造成同排控件高低不齐。这条只约束高度 token，宽度与 adornment 仍按各域语义自定。
-- **L6 TG 筛选工作台紧凑行例外（BUG-1360 / M39，2026-12-17）**：标题栏、剧集聚合条、列表工具行保持各自**原紧凑行高**，不因为命中区不足而统一加高到 36/48px；这些行内的交互按钮用 `.tg-compact-hit::after` 透明伪元素把可点区外扩到 ≥36px（`inset: -10px -3px`），视觉边框与布局高度不变。判据 `verify_bug1360_toolbar_density.cjs` G1–G5 + L6/L7。
+- **L6 TG 筛选工作台紧凑行（BUG-1360 / M39，2026-12-17；BUG-1387，2026-12-18 覆盖）**：三行统一 `h-10`（40px）——M39 的「各行不同紧凑高度」已被用户判为行高不一致；交互仍用 `.tg-compact-hit::after` 透明伪元素扩到 ≥36px，但在 `tg-workbench-row` 作用域内收紧为 `inset: -8px -3px`，避免伪元素越过 40px 行、在 `overflow-x-auto` 的剧集条上生成纵向滚动箭头。判据 `verify_bug1387_tg_workbench_layout.py` G2 + `verify_bug1360_toolbar_density.cjs` G1–G5。
 
 ## 4. 存量违规清单（从代码取证，非推测）
 
 | # | 违规控件 | 所在层 | 分类 | 代码位置 | 状态 |
 |---|---|---|---|---|---|
-| V1 | `tg-monitor-menu`（监控频道） | 工具栏 | 可变（开合 + `text-accent`） | `ContextBar.tsx:44-68,400` | 待拍板（推翻 BUG-507/708 历史裁定） |
-| V2 | `tg-history-menu`（收集规则历史） | 工具栏 | 可变（`tg-history-count` 徽标） | `ContextBar.tsx:79-112,401` | 待拍板（同上） |
+| V1 | `tg-monitor-menu`（监控频道） | 工具栏 | 可变（开合 + `text-accent`） | `ContextBar.tsx`（旧） → `TgDomainActions.tsx` | 已修（BUG-1387，下沉 `tg-actions-row`） |
+| V2 | `tg-history-menu`（收集规则历史） | 工具栏 | 可变（`tg-history-count` 徽标） | `ContextBar.tsx`（旧） → `TgDomainActions.tsx` | 已修（BUG-1387，下沉 + 计数封顶 `999+`） |
 | V3 | 下载域 `ContextBarActions`（新建/暂停/开始/清空） | 工具栏 | 功能 | `ContextBar.tsx:367-374` | 待拍板 |
 | V4 | 媒体库域 `ContextBarSeriesActions`（导入目录/新建剧集/导出/标签管理/去重） | 工具栏 | 功能 | `ContextBar.tsx:391-393` | 待拍板 |
 | V5 | 插件页 `actions[]` 直接渲染进卡片/表格，无次级工具栏层 | 页面壳 | 功能/可变无分层 | `TemplateRenderer.tsx:308-414` | 待拍板（属插件共通化，见关联计划档） |
@@ -105,7 +106,7 @@ ref: standards/ui-regions.md §1；standards/page-structure-standard.md §1；st
 | G2 | 静态门禁 `scripts/check_toolbar_content.py`：扫描标题栏组件内是否出现功能/可变按钮 testid、动作行是否缺席、插件模板是否声明工具栏；存量用 baseline 豁免、新增即判红；带 `--self-test` 反向证伪 | 脚本 | 本轮落地 |
 | G3 | 新增唯一原语 `<SecondaryToolbar>` + `data-testid="secondary-toolbar"`，各页动作行改用它，禁止再自造 `*-actions-row` | 产品代码 | 待拍板（用户要求"先出计划再实现"） |
 | G4 | 变更流程：`ui-entries.md` 登记项增加"按钮分类"列；新增按钮先分类再选层，未分类不得写代码（P9 同律） | 登记表 + 流程 | 待拍板 |
-| G5 | 存量 V1–V5 逐项修：需同步改 `context-actions.md §2`、推翻 BUG-507/708/866 相关裁定、重建 release | 产品代码 + git-bug | 待拍板 |
+| G5 | 存量 V1–V5 逐项修：需同步改 `context-actions.md §2`、推翻 BUG-507/708/866 相关裁定、重建 release | 产品代码 + git-bug | V1/V2 已修（BUG-1387），V3–V5 仍待拍板 |
 
 **门禁牙齿**：G2 的 `--self-test` 用四种变异验证——①把固定按钮换成可变按钮、②删掉动作行、③在次级工具栏加输入框、④插件页声明工具栏——四种都必须判红，少一种即门禁自身失效。
 
@@ -129,6 +130,7 @@ ref: standards/ui-regions.md §1；standards/page-structure-standard.md §1；st
 | 节点 | 结论 | 落点 | 触发原话 / 时机 |
 |---|---|---|---|
 | `M1` | 2026-11-26：顶部输入框高度以 TG 页 32px 为准，其他域的 28px 属于偏小；工具栏输入框与 `sm` 按钮共用 `h-8` 单一 token | §3 L5；`FilesGlobalSearch.tsx` 容器改 `h-8`；`verify_bug860_search_frame.cjs` 增高度验牙 | 用户「TG插件的框大小好像和其他不一样. 其他的好像偏小,TG的更契合按钮大小. 检查并批量修复下」 |
+| `M2` | 2026-12-18：V1/V2 落地为 `TgDomainActions`（`tg-actions-row`），计数封顶 `999+`；同时 TG 筛选三行统一 `h-10`、伪命中区在作用域内收为 `-8px` | BUG-1387；`ContextBar.tsx` / `TgDomainActions.tsx` / `TgFilterPanel.tsx` / `styles.css`；§3 L6、§4 V1/V2 | 用户「监控和收集2个按钮的设计和展示有问题,没有考虑1000+情况」「1行高度和2,3不一致…2行出现了上下按钮」 |
 
 ## 关联
 
