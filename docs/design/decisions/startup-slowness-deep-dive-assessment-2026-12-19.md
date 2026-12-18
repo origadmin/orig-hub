@@ -78,7 +78,7 @@ created: 2026-12-19
 | 领域 / 性能 | 给 `album_group` 回填加 `mig.album_group_backfill_v1` 一次性标记；把相关子查询改为一次扫描建映射 + 按 id 只填空更新；保留失败不阻断 | `media.rs:1928-1945` | 副本 warm 库单条 <200ms、changed=0；旧库首次仍能回填 |
 | 可观测 | 把 `schema migrations` 拆成六个子 stage，分别记 `baseline / ms / blocking`；`t_open` 保持在迁移前 | `store.rs:1537-1599`、`boot-stage-timing.md §4.2` | 六个子 stage 各一次、单调；`unattributed_ms=0` |
 | 契约 | 在 `boot-stage-timing.md` 写清一次性迁移的 `idempotency_key`、`must_precede_ready`、`expected_budget_ms`；不改 FCL | `docs/design/specs/boot-stage-timing.md` | 每个迁移函数有且仅有一个契约条目 |
-| 判据 | 按 L1–L4 建判据；先拿当前代码跑红，再实现跑绿；S5 三牙变异与指纹还原 | 新 verifier + `tauri-shell/verify/MANIFEST.md` | self 全绿；teeth 三条必红；真栈 `album_group` 子阶段 <200ms |
+| 判据 | 按 L1–L4 建判据；先拿当前代码跑红，再实现跑绿；S5 三牙变异与指纹还原；每个 stage 带 `expected_budget_ms`，超预算打 SLOW | 新 verifier + `tauri-shell/verify/MANIFEST.md` | self 全绿；teeth 三条必红；真栈 `album_group` 子阶段 <200ms；warm 启动 `skipped=1` |
 | 可移项 | BUG-304/1076/309 后台化单列后续项，不与本次首修捆绑；必须带幂等与失败留痕判据 | `store.rs:1625-1668`、`main.rs:372` 范式 | 合计 569ms 低优先，先不动 |
 | 文档 | 本档链接回首份 startup assessment；两档 `status` 与台账同步 | `docs/design/decisions/`、`docs/README.md` | check-docs / check-multi-review PASS |
 
@@ -86,8 +86,17 @@ created: 2026-12-19
 
 | 选项 | 内容 | 取舍 |
 |---|---|---|
-| **A（推荐）** | 按 §4 先修 `album_group` 空转 + 拆六个子 stage + 补 L1–L4 判据；不改 BUG-304/1076/309 顺序 | 直接消掉已证实的 17.14s 并把剩余 13.3s 变可观测；风险集中在一次性标记语义，可用旧库用例锁住 |
+| **A（推荐）** | 按 §4 先修 `album_group` 空转 + 拆六个子 stage + 补 L1–L4 判据与超预算 SLOW 检测；不改 BUG-304/1076/309 顺序 | 直接消掉已证实的 17.14s；首次迁移可慢、后续 warm 必须快；剩余 13.3s 与任何未来超预算都有具名信号 |
 | **B** | 只加 `app_setting` 一次性标记，暂不拆子 stage、不写新判据 | 最小 diff、最快降时；但剩余 13.3s 仍不可归因，旧判据仍假绿 |
 | **C** | A + 把 BUG-304/1076/309 一并后台化 | 理论最彻底；本次合计仅 569ms，且引入后台一致性风险，不建议与首修同轮 |
 
 推荐执行 A：先让 17.14s 空转消失，再用同轮新增的子 stage 打点拿下一次冷启动的真实分布，随后才决定是否进入 C。
+
+## 6. 讨论节点台账
+
+| 代号 | 结论 | 落点 | 触发原话或时机 |
+|---|---|---|---|
+| `M1` | `schema migrations` 名字误导：真正建表批 `CORE_DDL` 每次执行但仅 0.3ms；30.464s 是一次性回填被放在同一桶里且没有收口标记 | 本文 §1/§2.1；`boot-stage-timing.md §6 I3` | 2026-12-19 用户「schema migrations 这是建表吧?」 |
+| `M2` | 用户裁定：首次迁移可慢，后续必须快；超预算必须被检测，不能静默等 30s | `boot-stage-timing.md` M4 / I3 / I4 / §7；本文 §4/§5 A | 2026-12-19 用户「第一次慢->后续不需要快,这样不行吗? 出问题检测慢.」 |
+| `M3` | 项目已有 `app_setting.mig.*` 收口范式（`media.rs:420-427/477-479`），9 个标记已生效；缺标记的是 `album_group`（`media.rs:1928-1940`），所以修法是补标记而不是改“幂等”定义 | 本文 §2.1/§4；`media.rs:319-356` | 2026-12-19 库副本实证与标记查询 |
+| `M4` | 建议 A 执行顺序：一次性标记 + 映射改写 + 六子 stage + SLOW 预算；BUG-304/1076/309 后台化单列后续 | 本文 §5；`boot-stage-timing.md §7` | 三视角评审合并 |

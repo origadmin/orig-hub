@@ -7,9 +7,9 @@ decided-by: AI（BUG-1217 分析档 §5 P0 推荐；用户 2026-12-02「继续�
 decided-at: 2026-12-02
 landed-in: download-engine/crates/orig-daemon/src/main.rs；download-engine/crates/orig-media/src/store.rs
 superseded-by: —
-scope: BUG-1217 P0：daemon 启动分段计时日志，只补可观测性、不改变启动路径与业务语义
-enforced-by: 规格先行于代码；判据必须反向证伪（删任一 stage 打点必 FAIL + exit 1）
-ref: BUG-1217(4a26029)；docs/design/decisions/boot-time-regression-analysis-2026-12-01.md §3/§5 P0；AGENTS.md §5
+scope: BUG-1217 P0：daemon 启动分段计时日志；2026-12-19 增一次性迁移收口与超预算慢检测规则，不改业务数据语义
+enforced-by: 规格先行于代码；判据必须反向证伪（删任一 stage 打点必 FAIL + exit 1）；warm 启动跳过已完成迁移；超预算必须 SLOW 留痕
+ref: BUG-1217(4a26029)；docs/design/decisions/boot-time-regression-analysis-2026-12-01.md §3/§5 P0；docs/design/decisions/startup-slowness-deep-dive-assessment-2026-12-19.md；AGENTS.md §5
 ---
 
 # 启动分段计时（功能设计书）
@@ -30,6 +30,7 @@ ref: BUG-1217(4a26029)；docs/design/decisions/boot-time-regression-analysis-202
 | `M1` | 启动慢 = daemon `state built` 从 306ms 涨到 8–15s，非 webview | 分析档 §2；本文件 §1 | 2026-12-01 用户「之前速度很快，现在变得很慢」 |
 | `M2` | 现有日志只有 4 个 stage，state 内部无分段 ⇒ 先补计时再优化 | 分析档 §3/§5 P0；本文件 §4 | 2026-12-01 用户「这部分是否有日志记录？」 |
 | `M3` | ffmpeg warm-up 已异步且不在启动关键路径，撤回为启动优化项 | 分析档 §6；本文件 §1 不做 | 2026-12-01 用户「ffmpeg 预热异步化是什么？」 |
+| `M4` | 首次迁移可慢，后续必须快；已完成迁移靠 `app_setting.mig.*` 收口，超预算必须被检测 | 本文件 §6/§7；深度评审档 §1/§4 | 2026-12-19 用户「schema migrations 这是建表吧? … 第一次慢->后续不需要快,这样不行吗? 出问题检测慢.」 |
 
 ## 1. 模块定位与边界
 
@@ -101,6 +102,8 @@ ref: BUG-1217(4a26029)；docs/design/decisions/boot-time-regression-analysis-202
 - `[store][boot]` 的阶段从 Store::open 起算，**不得**与 `[daemon][boot]` 混算差值为「某阶段耗时」而不注明基准。
 - 不变量 I1：stage 只打印，不改业务分支、不改 `/health`、不新增等待。
 - 不变量 I2：ffmpeg warm-up 仍只在 spawn 分支打印既有 tracing INFO，不进本清单。
+- 不变量 I3（M4）：一次性回填必须有 `app_setting.mig.*` 标记；首次迁移可慢，warm 启动必须跳过已完成迁移。没有标记且每次都执行的回填视为缺陷，不用“幂等”替代收口。
+- 不变量 I4（M4）：每个 stage 必须有 `expected_budget_ms`；超预算打 `[store][boot][SLOW]` / `[daemon][boot][SLOW]` 行，字段含 `stage / actual_ms / budget_ms / baseline`。SLOW 是可观测信号，不改控制流、不吞掉成功启动。
 
 ## 7. 验收判据
 
@@ -109,6 +112,7 @@ ref: BUG-1217(4a26029)；docs/design/decisions/boot-time-regression-analysis-202
   - 既有 4 个 stage 名未被改名；
   - stage 只出现在 `eprintln!`/闭包内，不在 `if`/`await` 控制分支里。
 - 反向证伪（teeth）：删任一新增 stage 打点、把 `[store][boot]` 改成别的 prefix、把 `stage` 变成同步等待 ⇒ 各自 FAIL + exit 1。
+- M4 判据：warm 库二次启动时 `album_group_backfill` 子 stage 必须 `skipped=1` 且 `<200ms`；删除一次性标记守卫必须 FAIL；stage 超预算必须出现 SLOW 行且字段齐全。
 - `cargo check --manifest-path download-engine/Cargo.toml -p orig-daemon -p orig-media` PASS。
 - 真机冷启动日志取样交用户 dev 栈；沙箱不代起 daemon。
 
