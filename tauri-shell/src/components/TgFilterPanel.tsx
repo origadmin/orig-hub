@@ -1620,7 +1620,7 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
 
   return (
     <div className="flex min-h-0 flex-1 flex-col" data-testid="tg-filter-panel">
-      <header className="tg-workbench-row flex h-10 shrink-0 items-center gap-2 border-b border-border-subtle/60 px-3">
+      <header className="flex shrink-0 items-center gap-2 border-b border-border-subtle/60 px-3 py-2.5">
         <Button
           variant="ghost"
           size="sm"
@@ -1701,8 +1701,8 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
 
       {/* BUG-1350：剧集聚合条。chip 之下的紧凑单行，横向滚动，不占第二控件行。 */}
       {episodeBarEntries.length > 0 ? (
-        <div className="tg-workbench-row flex h-10 shrink-0 items-center border-b border-border-subtle/60 px-3" data-testid="tg-filter-episode-bar">
-          <div className="flex h-full items-center gap-1.5 overflow-x-auto overflow-y-hidden whitespace-nowrap">
+        <div className="shrink-0 border-b border-border-subtle/60 px-3 py-1" data-testid="tg-filter-episode-bar">
+          <div className="flex items-center gap-1.5 overflow-x-auto whitespace-nowrap">
             <span className="shrink-0 text-[11px] text-muted">{t('tg.filterEpisodeBarLabel')}</span>
             {episodeBarEntries.map(({ season, n, count }) => {
               const key = episodeSlotKey(season, n)
@@ -1756,7 +1756,7 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
           分层；水印开关的状态与跳过数合成一个节点（P3：同一属性只输出一次）；
           列表计数只在这里出现一次。 */}
       <div
-        className="tg-workbench-row flex h-10 shrink-0 items-center gap-2 border-b border-border-subtle/60 px-3"
+        className="flex shrink-0 items-center gap-2 border-b border-border-subtle/60 px-3 py-1"
         data-testid="tg-filter-list-tools"
       >
         <button

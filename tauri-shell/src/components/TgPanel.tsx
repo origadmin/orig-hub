@@ -106,7 +106,6 @@ import { loadSeriesCatalog } from '../lib/seriesCatalog'
 import { isTauri, copyToClipboard } from '../lib/env'
 import { openPathInSystem } from '../lib/reveal'
 import { TgFilterPanel } from './TgFilterPanel'
-import { TgDomainActions } from './TgDomainActions'
 import { TgWatermarkProbe } from './tg/TgWatermarkProbe'
 import type { IngestGroupDesc } from './TgFilterPanel'
 /* BUG-1258：链接卡纠错与收集规则面板共用同一份落位/分流纯函数，禁止第二套算法。 */
@@ -1671,7 +1670,7 @@ export function TgPanel(
     setQueuedTasks(queued)
   }, [activityRows, tgBroken])
   /**
-   * BUG-507 / BUG-708 / BUG-1387：监控面板的开关在 store（按钮在 `TgDomainActions` 的 TG 次级工具栏，
+   * BUG-507 / BUG-708：监控面板的开关在 store（按钮在 `ContextBar` 的 root 标题右槽，
    * 内容在这里渲染）。关掉面板的唯一动作入口有两个：点遮罩、点某一行
    * （进频道后不需要再看面板）。
    */
@@ -3075,7 +3074,7 @@ export function TgPanel(
    */
   const monitorPanel = (
           /*
-           * ===== 监控频道 · TG 次级工具栏下拉的内容（BUG-507 / BUG-1387） =====
+           * ===== 监控频道 · root 标题右槽下拉的内容（BUG-507） =====
            *
            * 这块 JSX **原样保留**：拉取新内容 / 频道行 / 未读徽标 / 回溯入口 /
            * 回溯进度 / Switch 一个没删，只是容器从左栏第三节换成了 header 下拉。
@@ -3636,7 +3635,7 @@ export function TgPanel(
          *   ② 订阅分组 → 频道（默认折叠 = 优先级表达，不是功能隐藏）
          *
          * 监控**不在这里**：它不是导航对象，而是「订阅关系上的一个布尔」的汇总，
-         * 已下沉到 TG 次级工具栏（`TgDomainActions` 的 `tg-monitor-menu`），面板用
+         * 已上移到 root 标题右槽（`ContextBar` 的 `tg-monitor-menu`），面板用
          * portal 渲染。此前把它做成第三节，导致同一批频道实体在左栏出现两次，
          * 192px 宽里挤到标题全截断。
          *
@@ -3645,7 +3644,7 @@ export function TgPanel(
          */}
         <div className="flex min-h-0 flex-1 flex-col">
           {/* ===== ① 收集规则 · 我要监听的关键词（默认展开） ===== */}
-          <section id="tg-section-filter" className="flex min-h-0 flex-1 flex-col border-b border-border-subtle/60 pb-1">
+          <section id="tg-section-filter" className="flex min-h-0 flex-1 flex-col border-b border-border-subtle/60">
             <div className="flex items-center gap-1.5 px-3 py-1.5">
               {/*
                * BUG-101：折叠指示器此前是 10px 纯文本字符（读起来像装饰）且与标题共用
@@ -4148,7 +4147,7 @@ export function TgPanel(
         {/* ===== ② 订阅分组 → 频道（默认折叠 = 优先级表达）=====
             BUG-767：本节 shrink-0 恒在底部可见（不被 ① 推出视口）；
             组列表通常很少，超长时自己限高滚动。 */}
-        <section id="tg-section-channels" className="shrink-0 pt-1">
+        <section id="tg-section-channels" className="shrink-0">
             <div className="flex h-8 items-center gap-1.5 px-3">
               <button
                 type="button"
@@ -4225,12 +4224,12 @@ export function TgPanel(
           {/* BUG-708：这里**故意没有**第三节。
               `fd531fb`（BUG-700）曾把监控面板塞成左栏第三节，撤掉了 BUG-507 的定案
               （用户 2026-11-02 复报「监控频道 又出现回退. 右上角(✅), 现在又回退到次栏列表了」）。
-              左栏恒 2 节：① 收集规则 ② 订阅分组 → 频道。监控面板由 TG 次级工具栏
-              （`TgDomainActions` 的 `tg-monitor-menu`）打开，portal 到 body —— 见本文件下方。 */}
+              左栏恒 2 节：① 收集规则 ② 订阅分组 → 频道。监控面板由 root 标题右槽
+              （`ContextBar` 的 `tg-monitor-menu`）打开，portal 到 body —— 见本文件下方。 */}
       </aside>
 
       {/*
-       * BUG-507 / BUG-708 / BUG-1387：监控面板 —— 由 TG 次级工具栏的 `tg-monitor-menu` 打开。
+       * BUG-507 / BUG-708：监控面板 —— 由 root 标题右槽的 `tg-monitor-menu` 打开。
        *
        * 为什么 portal 到 body：面板要浮在整页之上，而左栏（`overflow`）与主列
        * 都带裁剪，放在任何一节里都会被切掉；同时它不能是左栏的子节 ——
@@ -4356,8 +4355,6 @@ export function TgPanel(
 
       {/* ===== 第二列：单一 tgMode 五分支（TGM-03：删四态与优先级链） ===== */}
       <section className="relative flex min-w-0 flex-1 flex-col bg-surface/20">
-        {/* BUG-1387：可变按钮下沉的 TG 次级工具栏；标题栏只保留标题/输入/固定刷新。 */}
-        <TgDomainActions />
         {(tgFilterId !== null && activeFilter && tgMode !== 'search') ? (
           /* `filter:<id>`：这条规则的命中工作台。互斥切换 —— 它在场时其它模式
              不可表达（老优先级链 `activeFilter ? … : …` 删掉的原因）；
