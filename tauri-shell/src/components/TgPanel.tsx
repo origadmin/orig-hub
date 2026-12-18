@@ -36,6 +36,7 @@ import { deriveRuleOrder, type RuleOrderState } from '../domains/tg/ruleOrder'
 import { selectIngestActions } from '../domains/tg/ingestActionSelection'
 import { pickIngestTarget } from '../domains/tg/ingestTarget'
 import { ALL_KEY, deriveSavedShortcut, deriveSubscriptionSections } from '../domains/tg/subscriptionGroups'
+import { TG_PANEL_PAGE_SIZE, windowRows, nextPageCount } from '../domains/tg/panelCapacity'
 import { cn } from '../lib/utils'
 import { useEvent } from '../hooks/useEvent'
 import { trace } from '../lib/appTrace'
@@ -719,6 +720,12 @@ export function TgPanel(
   const [monitoredList, setMonitoredList] = useState<TgMonitoredChannel[]>(() => lastKnownMonitored)
   /** 监控列表折叠状态（默认展开） */
   const [monitorOpen, setMonitorOpen] = useState(true)
+  /**
+   * BUG-1387 / M42：两个弹出面板的可见行数（面板内部容量，与按钮位置无关）。
+   * 首屏一页，点「显示更多」按页追加；数据换批时归零避免停在上批的偏移。
+   */
+  const [monitorVisible, setMonitorVisible] = useState(TG_PANEL_PAGE_SIZE)
+  const [historyVisible, setHistoryVisible] = useState(TG_PANEL_PAGE_SIZE)
   /** 「重新统计」请求在途（BUG-1292）：防连点，也让按钮在无监控时禁用。 */
   const [statResetBusy, setStatResetBusy] = useState(false)
   /**
@@ -3141,14 +3148,14 @@ export function TgPanel(
             </div>
             {monitorOpen && (
               <div
-                id="tg-monitor-list"
-                data-testid="tg-monitor-list"
-                className="p-1.5"
-              >
-                {monitoredRows.length === 0 ? (
-                  <p className="px-2 py-4 text-center text-xs text-muted">{t('tg.monitorEmpty')}</p>
-                ) : (
-                  monitoredRows.map((ch) => {
+                 id="tg-monitor-list"
+                 data-testid="tg-monitor-list"
+                 className="min-h-0 flex-1 overflow-y-auto p-1.5"
+               >
+                 {monitoredRows.length === 0 ? (
+                   <p className="px-2 py-4 text-center text-xs text-muted">{t('tg.monitorEmpty')}</p>
+                 ) : (
+                   windowRows(monitoredRows, monitorVisible).map((ch) => {
                     const active = selectedId === ch.id && !activeFilter
                     const backfillOpen = backfillFor === ch.id
                     const backfillRunning = (ch.backfillUntil ?? 0) > 0
@@ -3507,6 +3514,21 @@ export function TgPanel(
                     )
                   })
                 )}
+                {monitorVisible < monitoredRows.length ? (
+                  <Button
+                    variant="ghost"
+                    size="xs"
+                    data-testid="tg-monitor-show-more"
+                    data-shown={monitorVisible}
+                    data-total={monitoredRows.length}
+                    onClick={() => setMonitorVisible((v) => nextPageCount(v, monitoredRows.length))}
+                    className="mt-1 h-7 w-full shrink-0 text-[12px]"
+                  >
+                    {language === 'en-US'
+                      ? `Show more (${monitoredRows.length - monitorVisible} left)`
+                      : `显示更多（还有 ${monitoredRows.length - monitorVisible} 条）`}
+                  </Button>
+                ) : null}
               </div>
             )}
           </section>
@@ -3644,7 +3666,7 @@ export function TgPanel(
          */}
         <div className="flex min-h-0 flex-1 flex-col">
           {/* ===== ① 收集规则 · 我要监听的关键词（默认展开） ===== */}
-          <section id="tg-section-filter" className="flex min-h-0 flex-1 flex-col border-b border-border-subtle/60">
+          <section id="tg-section-filter" className="flex min-h-0 flex-1 flex-col border-b border-border-subtle/60 pb-1">
             <div className="flex items-center gap-1.5 px-3 py-1.5">
               {/*
                * BUG-101：折叠指示器此前是 10px 纯文本字符（读起来像装饰）且与标题共用
@@ -4147,7 +4169,7 @@ export function TgPanel(
         {/* ===== ② 订阅分组 → 频道（默认折叠 = 优先级表达）=====
             BUG-767：本节 shrink-0 恒在底部可见（不被 ① 推出视口）；
             组列表通常很少，超长时自己限高滚动。 */}
-        <section id="tg-section-channels" className="shrink-0">
+        <section id="tg-section-channels" className="shrink-0 pt-1">
             <div className="flex h-8 items-center gap-1.5 px-3">
               <button
                 type="button"
@@ -4288,7 +4310,7 @@ export function TgPanel(
                     {language !== 'en-US' ? '还没有已停止的规则' : 'No stopped rules yet'}
                   </p>
                 ) : (
-                  historyFilters.map((f) => (
+                  windowRows(historyFilters, historyVisible).map((f) => (
                     <div
                       key={f.id}
                       role="button"
@@ -4347,6 +4369,21 @@ export function TgPanel(
                     </div>
                   ))
                 )}
+                {historyVisible < historyFilters.length ? (
+                  <Button
+                    variant="ghost"
+                    size="xs"
+                    data-testid="tg-history-show-more"
+                    data-shown={historyVisible}
+                    data-total={historyFilters.length}
+                    onClick={() => setHistoryVisible((v) => nextPageCount(v, historyFilters.length))}
+                    className="m-1 h-7 w-[calc(100%-0.5rem)] shrink-0 text-[12px]"
+                  >
+                    {language === 'en-US'
+                      ? `Show more (${historyFilters.length - historyVisible} left)`
+                      : `显示更多（还有 ${historyFilters.length - historyVisible} 条）`}
+                  </Button>
+                ) : null}
               </div>
             </div>
           </div>,

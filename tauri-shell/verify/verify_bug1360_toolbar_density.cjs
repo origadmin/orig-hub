@@ -7,8 +7,9 @@
  *   T2 「跳过命中水印」的状态与结果只渲染 1 个节点（计数并入开关，无独立 span）
  *   T3 批量动作「探测当前筛选」不在标题栏内
  *   T4 列表计数「N 条」不在标题栏内（按 P3 只在结果头出现）
- *   G1–G5（2026-12-17 复报拍板 B）：三行视觉行高保持紧凑；交互命中区走伪元素外扩，
- *     不靠加高控件；标题栏三控件、剧集条两按钮、列表工具两按钮都必须有 compact-hit。
+ *   G1–G5（2026-12-18 BUG-1387 覆盖 B）：三行统一 h-10（40px），消除第一行偏高与
+ *     剧集条纵向滚动箭头；交互命中区用作用域 `tg-workbench-row` 的 -8px 伪元素，
+ *     仍 ≥36px 但不溢出本行。标题栏三控件、剧集条两按钮、列表工具两按钮保持 compact-hit。
  *   G/L6–G/L7 真栈量三行高度并对每个控件做 ±18px 命中测试。
  *
  * 依据：docs/standards/page-structure-standard.md P3 / §2；context-actions.md A1；
@@ -33,7 +34,7 @@ const S = read(STYLE_REL)
 
 /** 取标题栏 JSX 区间（从 <header 到 </header>）。 */
 function headerSlice(src) {
-  const a = src.indexOf('<header className="flex shrink-0 items-center gap-2 border-b')
+  const a = src.indexOf('<header className="tg-workbench-row flex h-10')
   if (a < 0) return ''
   const b = src.indexOf('</header>', a)
   return b > a ? src.slice(a, b) : ''
@@ -44,9 +45,8 @@ const H = headerSlice(P)
 function sliceBetween(src, from, to) {
   const marker = src.indexOf(from)
   if (marker < 0) return ''
-  const starts = [src.lastIndexOf('<div', marker), src.lastIndexOf('<header', marker)]
-    .filter((i) => i >= 0 && i <= marker)
-  const a = starts.length ? Math.min(...starts) : marker
+  // 两条紧凑行都是 <div>；不能把更早的 <header> 算进来，否则 py-2.5 会串味。
+  const a = src.lastIndexOf('<div', marker) >= 0 ? src.lastIndexOf('<div', marker) : marker
   const b = to ? src.indexOf(to, marker) : src.length
   return b > a ? src.slice(a, b) : ''
 }
@@ -88,9 +88,12 @@ function stripHitAt(src, marker) {
   return src.slice(0, tag.a) + tag.text.replace('tg-compact-hit', '') + src.slice(tag.b + 1)
 }
 function hitCssOf(css) {
-  return /\.tg-compact-hit\s*::after\s*\{[^}]*position:\s*absolute[^}]*inset:\s*-10px\s+-3px/s.test(css)
+  const global = /\.tg-compact-hit\s*::after\s*\{[^}]*position:\s*absolute[^}]*inset:\s*-10px\s+-3px/s.test(css)
+  const scoped = /\.tg-workbench-row\s+\.tg-compact-hit\s*::after\s*\{[^}]*inset:\s*-8px\s+-3px/s.test(css)
+  return global && scoped
 }
-const compactRowsOk = /py-2\.5/.test(H) && /py-1/.test(EPISODE_BAR) && /py-1/.test(LIST_TOOLS)
+const compactRowsOk = /h-10/.test(H) && /h-10/.test(EPISODE_BAR) && /h-10/.test(LIST_TOOLS)
+  && !/py-2\.5/.test(H) && !/py-1/.test(LIST_TOOLS)
 const compactHeaderOk = compactCoverage(H, HEADER_MARKERS)
 const compactEpisodeOk = compactCoverage(EPISODE_BAR, EPISODE_MARKERS)
 const compactToolsOk = compactCoverage(LIST_TOOLS, TOOL_MARKERS)
@@ -98,19 +101,19 @@ const hitCssOk = hitCssOf(S)
 
 // 判据自身验牙：删类名 / 改伪元素 inset / 抹掉紧凑行高，任一必须红。
 if (process.argv.includes('--self-test')) {
-  ok('SELF-1 合法伪命中区样式通过', hitCssOf(
-    '.tg-compact-hit{position:relative}.tg-compact-hit::after{content:"";position:absolute;inset:-10px -3px}',
-  ) === true)
-  ok('SELF-2 inset 改 0 必红', hitCssOf(
-    '.tg-compact-hit{position:relative}.tg-compact-hit::after{content:"";position:absolute;inset:0}',
-  ) === false)
+  const validCss = '.tg-compact-hit{position:relative}.tg-compact-hit::after{content:"";position:absolute;inset:-10px -3px}'
+    + '.tg-workbench-row .tg-compact-hit::after{inset:-8px -3px}'
+  ok('SELF-1 合法伪命中区样式通过', hitCssOf(validCss) === true)
+  ok('SELF-2 作用域 inset 改 0 必红', hitCssOf(validCss.replace('inset:-8px -3px', 'inset:0')) === false)
+  ok('SELF-2b 缺作用域规则必红', hitCssOf(validCss.replace('.tg-workbench-row .tg-compact-hit::after{inset:-8px -3px}', '')) === false)
   const validTag = '<button data-testid="tg-filter-episode-clear" className="tg-compact-hit">x</button>'
   ok('SELF-3 有类名通过', compactCoverage(validTag, ['data-testid="tg-filter-episode-clear"']) === true)
   ok('SELF-4 去类名必红',
     compactCoverage(validTag.replace('tg-compact-hit', ''), ['data-testid="tg-filter-episode-clear"']) === false)
-  ok('SELF-5 行高 token 被加高必红',
-    (/py-2\.5/.test('<header className="py-2.5">') && /py-1/.test('<div className="py-1">')) === false
-    || !(/py-2\.5/.test('<header className="py-3">') && /py-1/.test('<div className="py-1">')))
+  const compactRows = (h, ep, tools) => /h-10/.test(h) && /h-10/.test(ep) && /h-10/.test(tools)
+  ok('SELF-5 行高 token 被回退必红',
+    compactRows('<div class="h-10">', '<div class="h-10">', '<div class="h-10">') === true
+    && compactRows('<div class="py-2.5">', '<div class="h-10">', '<div class="h-10">') === false)
   console.log(`\nSELF ${pass} passed, ${fail} failed`)
   process.exit(fail ? 1 : 0)
 }
@@ -133,8 +136,8 @@ ok('T3 批量探测不在标题栏', !/tg-filter-probe-all/.test(H))
 ok('T4 列表计数不在标题栏', !/tg-filter-hit-count/.test(H))
 
 // G1–G5：BUG-1360 复报拍板 B —— 视觉行高不变，命中区用伪元素扩到 ≥36px。
-ok('G1 三行视觉高度保持紧凑 token', compactRowsOk,
-  `header=${/py-2\.5/.test(H)} episode=${/py-1/.test(EPISODE_BAR)} tools=${/py-1/.test(LIST_TOOLS)}`)
+ok('G1 三行统一 h-10 token（BUG-1387）', compactRowsOk,
+  `header=${/h-10/.test(H)} episode=${/h-10/.test(EPISODE_BAR)} tools=${/h-10/.test(LIST_TOOLS)}`)
 ok('G2 标题栏三控件带紧凑命中区', compactHeaderOk)
 ok('G3 剧集条两按钮带紧凑命中区', compactEpisodeOk)
 ok('G4 列表工具两按钮带紧凑命中区', compactToolsOk)
@@ -156,10 +159,10 @@ if (process.argv.includes('--teeth')) {
     !compactCoverage(stripHitAt(EPISODE_BAR, 'data-testid="tg-filter-episode-clear"'), ['data-testid="tg-filter-episode-clear"']))
   mutant('G4 列表工具摘掉命中区',
     !compactCoverage(stripHitAt(LIST_TOOLS, 'data-testid="tg-filter-probe-all"'), ['data-testid="tg-filter-probe-all"']))
-  mutant('G5 伪命中区 inset 改 0',
-    hitCssOf(S.replace('inset: -10px -3px', 'inset: 0')) === false)
-  mutant('G1 标题栏行高被加高',
-    !/py-2\.5/.test(H.replace('<header className="flex shrink-0 items-center gap-2 border-b border-border-subtle/60 px-3 py-2.5">', '<header className="flex shrink-0 items-center gap-2 border-b border-border-subtle/60 px-3 py-3">')))
+  mutant('G5 作用域伪命中区 inset 改 0',
+    hitCssOf(S.replace('inset: -8px -3px', 'inset: 0')) === false)
+  mutant('G1 标题栏行高回退 py-2.5',
+    /py-2\.5/.test(H.replace('h-10', 'py-2.5')))
 }
 
 async function live() {
@@ -214,10 +217,10 @@ async function live() {
         tools: h(q('[data-testid="tg-filter-list-tools"]')),
       }
     })
-    ok('G/L6 真栈三行视觉高度仍紧凑',
-      rows.header >= 48 && rows.header <= 56
-      && (rows.episode === null || (rows.episode >= 20 && rows.episode <= 36))
-      && rows.tools >= 20 && rows.tools <= 36,
+    ok('G/L6 真栈三行统一 36–44px',
+      rows.header >= 36 && rows.header <= 44
+      && (rows.episode === null || (rows.episode >= 36 && rows.episode <= 44))
+      && rows.tools >= 36 && rows.tools <= 44,
       JSON.stringify(rows))
 
     const hits = await page.evaluate(() => {

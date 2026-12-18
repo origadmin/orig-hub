@@ -13,6 +13,8 @@
  *   （有底有框）+ Bookmark 图标前缀；语义、位置、点击路径与无计数约束不变。
  * M40（2026-12-18）：用户提示小按钮高度标准，覆盖 M38 的 sm/h-8 高度口径：收藏用
  *   xs/h-7（28px），所在节头固定 h-8（32px）并去掉 py-1.5；形态与路径不变。
+ * M41（2026-12-18 / BUG-1387）：用户复报分隔线上下挤压；过滤节底 pb-1、订阅节顶
+ *   pt-1 各留 4px，收藏与节头尺寸口径不变。
  *
  * ## 判据
  *   S1 未分组专用通路全删（常量 / group:__ungrouped__ / i18n tg.ungrouped）
@@ -26,6 +28,7 @@
  *   S9 M37 页面级刷新覆盖订阅重扫：MainLayout bump rev + TgPanel 消费 rev → fetchDialogs(true)
  *   S10 共享 Button + subtle + Bookmark + 可见文字（M38 保留项）
  *   S11 M40 节头小按钮：收藏 xs/h-7（28px），节头 h-8（32px）且无 py-1.5
+ *   S12 M41 分隔线上下各留 4px（过滤节 pb-1 / 订阅节 pt-1）
  *   D1–D5 真跑纯函数：三组、收藏单独派生、无计数、稳定序、无未分组
  *
  * ## 真栈（--live）
@@ -87,6 +90,18 @@ function channelHeaderShape(cls) {
     && !/py-1\.5/.test(cls)
 }
 
+// M41：分隔线上下留白，不能靠加高节头（M40 的 h-8 仍成立）。
+function sectionSpacingShape(src) {
+  const f = src.indexOf('id="tg-section-filter"')
+  const c = src.indexOf('id="tg-section-channels"')
+  if (f < 0 || c < 0) return false
+  const fa = src.lastIndexOf('<section', f)
+  const ca = src.lastIndexOf('<section', c)
+  const fcls = fa >= 0 ? src.slice(fa, src.indexOf('>', f) + 1) : ''
+  const ccls = ca >= 0 ? src.slice(ca, src.indexOf('>', c) + 1) : ''
+  return /pb-1/.test(fcls) && /pt-1/.test(ccls)
+}
+
 // 真跑纯函数：TS 转 CJS 后在隔离沙箱执行，不靠匹配新代码串判行为。
 function loadModule(text) {
   const ts = require(path.join(ROOT, 'tauri-shell/node_modules/typescript'))
@@ -119,6 +134,10 @@ if (process.argv.includes('--self-test')) {
   ok('SELF-6 合法节头 h-8 形态', channelHeaderShape(validHeader) === true)
   ok('SELF-7 节头恢复 py-1.5 必红',
     channelHeaderShape(validHeader.replace('px-3', 'px-3 py-1.5')) === false)
+  const validSections = '<section id="tg-section-filter" className="flex pb-1"><section id="tg-section-channels" className="shrink-0 pt-1">'
+  ok('SELF-8 分隔线上下留白合法形态', sectionSpacingShape(validSections) === true)
+  ok('SELF-9 去掉上留白必红', sectionSpacingShape(validSections.replace(' pb-1', '')) === false)
+  ok('SELF-10 去掉下留白必红', sectionSpacingShape(validSections.replace(' pt-1', '')) === false)
   console.log(`\nSELF ${pass} passed, ${fail} failed`)
   process.exit(fail ? 1 : 0)
 }
@@ -174,6 +193,8 @@ ok('M38/S10 收藏入口是共享 Button 的有框带图标可见文字按钮',
 ok('M40/S11 收藏是 xs/h-7 小按钮且节头固定 h-8（无 py-1.5）',
   channelHeaderShape(channelHeaderClass),
   channelHeaderClass)
+ok('M41/S12 分隔线上下留白（过滤节 pb-1 / 订阅节 pt-1）',
+  sectionSpacingShape(panel) && channelHeaderShape(channelHeaderClass))
 
 // --- D：真跑派生 -----------------------------------------------------------
 const channels = [
@@ -270,6 +291,10 @@ if (process.argv.includes('--teeth')) {
   mutant('M38 退回手写裸按钮', m38Plain !== savedBlock && !savedShape(m38Plain))
   const m40HeaderPy = channelHeaderClass.replace('px-3', 'px-3 py-1.5')
   mutant('M40 节头恢复 py-1.5 撑高', m40HeaderPy !== channelHeaderClass && !channelHeaderShape(m40HeaderPy))
+  mutant('M41 去掉分隔线上留白',
+    !sectionSpacingShape(panel.replace(' border-b border-border-subtle/60 pb-1', ' border-b border-border-subtle/60')))
+  mutant('M41 去掉分隔线下留白',
+    !sectionSpacingShape(panel.replace('className="shrink-0 pt-1"', 'className="shrink-0"')))
 
   if (mod && typeof mod.deriveSubscriptionSections === 'function') {
     const src = read(MODULE_REL)
@@ -405,6 +430,21 @@ async function live() {
       const hits = await page.evaluate(() => window.__dialogsRefreshHits)
       ok('L4 真栈顶部刷新触发订阅重扫（refresh=1）', hit, 'refresh=1 hits=' + hits)
     }
+
+    const spacing = await page.evaluate(() => {
+      const filter = document.querySelector('#tg-section-filter')
+      const body = document.querySelector('#tg-filter-list-body')
+      const channel = document.querySelector('#tg-section-channels')
+      const header = channel && channel.querySelector('.h-8')
+      if (!filter || !body || !channel || !header) return null
+      const border = parseFloat(getComputedStyle(filter).borderBottomWidth) || 0
+      return {
+        above: Math.round(filter.getBoundingClientRect().bottom - body.getBoundingClientRect().bottom - border),
+        below: Math.round(header.getBoundingClientRect().top - channel.getBoundingClientRect().top),
+      }
+    })
+    ok('M41/L5 真栈分隔线上下各留 ≥3px',
+      !!spacing && spacing.above >= 3 && spacing.below >= 3, JSON.stringify(spacing))
   } finally {
     await browser.close()
   }

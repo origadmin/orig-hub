@@ -129,6 +129,7 @@ ref: standards/ui-regions.md §1；standards/page-structure-standard.md §1；st
 | 节点 | 结论 | 落点 | 触发原话 / 时机 |
 |---|---|---|---|
 | `M1` | 2026-11-26：顶部输入框高度以 TG 页 32px 为准，其他域的 28px 属于偏小；工具栏输入框与 `sm` 按钮共用 `h-8` 单一 token | §3 L5；`FilesGlobalSearch.tsx` 容器改 `h-8`；`verify_bug860_search_frame.cjs` 增高度验牙 | 用户「TG插件的框大小好像和其他不一样. 其他的好像偏小,TG的更契合按钮大小. 检查并批量修复下」 |
+| `M42` | 2026-12-18（BUG-1387 返工）：V1/V2 的 1000+ 问题是**点开面板的加载容量**，不是按钮层级。修法限定面板内部：监控列表加滚动容器、两列表 `windowRows` 首屏 100 + 显示更多、徽标封顶 `999+`（`data-exact` 保留精确值）。按钮留在工具栏原槽，不下沉、不改三行结构。S5 证明全量渲染回退必红 | `panelCapacity.ts`；`verify_bug1387_tg_panel_capacity.py/.cjs` | 用户 NG「错误修复. 我说的是按钮功能,结果布局完全被破坏了」 |
 
 ## 关联
 

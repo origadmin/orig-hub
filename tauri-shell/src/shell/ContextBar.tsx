@@ -9,6 +9,7 @@ import { FilesGlobalSearch } from './FilesGlobalSearch'
 import type { PluginNavItem } from './pluginNav'
 import { TgGlobalSearch } from '../components/TgGlobalSearch'
 import { useTranslation } from '../i18n'
+import { formatTgHistoryCount } from '../domains/tg/panelCapacity'
 import { useStore } from '../store/useStore'
 import { cn } from '../lib/utils'
 
@@ -104,8 +105,10 @@ const TgHistoryMenuButton = memo(function TgHistoryMenuButton() {
         <span
           className="ml-0.5 inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-accent px-1 text-[10px] font-semibold leading-none text-white"
           data-testid="tg-history-count"
+          data-exact={doneCount}
+          title={String(doneCount)}
         >
-          {doneCount}
+          {formatTgHistoryCount(doneCount)}
         </span>
       ) : null}
     </Button>

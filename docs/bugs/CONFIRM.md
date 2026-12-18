@@ -1254,3 +1254,12 @@ BUG-1386 A1= A2= A3=
 用户三张截图首报：①订阅分组节头分隔线上下挤压；②筛选命中工作台第一行高于第二、三行且剧集条出现上下箭头；③「监控频道 / 收集规则历史」两枚可变按钮占标题栏右槽，1000+ 历史计数会继续膨胀。已按 BUG-1387 修复并提交 `37236e9e`：节头上下各留 4px；筛选三行统一 `h-10` 且剧集条无纵向滚动；两枚按钮下沉 `TgDomainActions`（`tg-actions-row`），计数封顶 `999+`（精确值保留 `data-exact` / `title`）。
 
 2026-12-18 20:37 出 bin：先停 dev 栈避免共数据根占用，`hub.py release stop` → `bash scripts/deliver.sh`（`check-delivery PASS`）→ 从新 bin 正规拉起 release。新 `bin/orig-hub.exe` sha256 `f4e60e231c2acd90af7ff66b0ec4c02e58a5eac714e625eabe5b03a905da8b61`；sidecar `orig-daemon.exe` = `d6a539353e1ade61409f7fcaef69f8070be268697de479f91dc39acd9fc6340f`、`orig-tg.exe` = `cfd24211ed9fa8215bbeb532506898a0150b1cf0f94b657e60bebff0de9d5e2a`（源码未变、哈希与交付前一致）。首次拉起后 TG `exit 5`（stderr `<empty>`）；受控复现证明同一 DB/会话/端口可被 orig-tg 打开并监听，随后经 daemon 唯一入口 `POST /api/tg/restart` 恢复。最终 `19786/api/config = 200`、`19787/health = 200`，`hub.py release status` 显示 daemon 与 app 均 UP。git-bug `f1f7242` 评论并回读，阶段 `stage:验证`。
+
+
+## 六十二、2026-12-18 BUG-1387 返工：按钮留在标题栏，只修面板容量（用户 NG 上一版方向）
+
+用户对 `37236e9e` NG 原话：「错误修复. 我说的是按钮功能, 结果布局完全被破坏了.」——第 3 条本意是「监控频道 / 收集规则历史」**点开面板在 1000+ 下卡顿/加载不全**，上一版却把按钮从标题栏下沉到 `TgDomainActions`、多出一整行次级工具栏并改了三行高度，属于改错对象。已用 `5b7cd3e2` 整体 revert 恢复布局，再按确认范围重做。
+
+本轮修复严格限定：① 按钮仍在 `ContextBar` 标题栏右槽（真栈断言 `context-bar-header` 子树含两枚按钮、TgPanel 无下沉组件）；② 监控面板列表容器加 `min-h-0 flex-1 overflow-y-auto`（旧实现只有 `p-1.5`，外层 `overflow-hidden` 把超出行直接裁掉）；③ 监控/历史列表都用 `windowRows(rows, visible)` 截断 + 「显示更多」按页追加（纯函数 `panelCapacity.ts`，首屏/步长 100），徽标 `formatTgHistoryCount` 封顶 `999+` 且 `data-exact` 保留精确值；④ 第 1/2 条行内修复保留：订阅节 `pb-1`/`pt-1`、筛选三行 `h-10`、剧集条 `overflow-y-hidden` 与作用域命中区 `-8px`。
+
+判据：`verify_bug1387_tg_panel_capacity.py` 静态 18/18（旧实现 6/18 红）、self 4/4、teeth 4/4；`verify_bug1387_tg_panel_capacity.cjs` 纯函数边界 10/10、teeth 5/5、真栈 L1 位置 2/2 + L3 几何 3/3（三行 40px、留白、剧集条无纵向滚动）；dev 栈 TG 数据未就绪（`tg_running=None`）时容量真栈项明示 SKIP，不假绿。S5：`windowRows→monitoredRows.map` 变异 exit 1、字节还原 sha256 一致、复绿 18/18。回归 BUG-1360 self 6/6 + teeth 18/18、BUG-1364 self 10/10 + teeth 34/34；`tsc --noEmit` 通过。证据 `tauri-shell/verify/evidence/BUG-1387/{red-baseline,s5-panel-capacity-evidence}.txt`。尚未出 bin。
