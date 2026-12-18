@@ -9,7 +9,7 @@ landed-in: 无（本次只做评审与方案，不改启动链代码）
 superseded-by: —
 scope: Tauri 壳 → orig-daemon → orig-tg → BootGate 的启动链，以及 hub.py dev/release 管理脚本的就绪判定、可观测性与冷启动性能；不含立即实施代码修复
 enforced-by: scripts/check-multi-review.py（五节 / 三视角 / 根因归一 / 实质选项）
-ref: docs/standards/multi-review.md；docs/design/specs/boot-stage-timing.md；docs/design/specs/daemon-keepalive.md；docs/bugs/CONFIRM.md §六十八/§六十九；tauri-shell/src-tauri/src/lib.rs；download-engine/crates/orig-daemon/src/main.rs；scripts/hub.py；scripts/dev_services.py
+ref: docs/standards/multi-review.md；docs/design/specs/boot-stage-timing.md；docs/design/specs/daemon-keepalive.md；docs/bugs/CONFIRM.md §六十八/§六十九；docs/design/decisions/startup-slowness-deep-dive-assessment-2026-12-19.md（深度归因）；tauri-shell/src-tauri/src/lib.rs；download-engine/crates/orig-daemon/src/main.rs；scripts/hub.py；scripts/dev_services.py
 created: 2026-12-19
 ---
 

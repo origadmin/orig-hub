@@ -403,6 +403,7 @@
 | `docs/design/decisions/share-core-boundary-2026-11-16.md` | governance | engine+shell | decided | 2026-11-16 | 否 | docs/design/specs/feature-share.md §1（不做什么 / 边界硬约束） |
 | `docs/design/decisions/sprite-frame-clarity-2026-12-08.md` | media-library | engine+shell | decided | 2026-12-08 | 否 | BUG-1301；单格背景百分比映射 + 单格长边 384 + JPEG 高质量编码 + SPRITE_REV v4 |
 | `docs/design/decisions/startup-flow-assessment-2026-12-19.md` | governance | engine+shell | draft | 2026-12-19 | 否 | 无（本次只做评审与方案，不改启动链代码） |
+| `docs/design/decisions/startup-slowness-deep-dive-assessment-2026-12-19.md` | governance | engine+shell | draft | 2026-12-19 | 否 | 无（本次只做多人评审与库副本实证，不改产品代码） |
 | `docs/design/decisions/stream-ingest-plugin-2026-11-19.md` | governance | engine+shell | decided | 2026-11-19 | 否 | projects/orig-hub-stream-ingest（独立插件项目）；hub 侧零改动（复用 `/api/media/ohc`、`/ohc/meta`、`/ohc/segment` 与声明式 `PluginPage`） |
 | `docs/design/decisions/studio-upload-orchestration-2026-12-16.md` | delivery | engine+shell | decided | 2026-12-16 | 否 | BUG-1379（7c86f7e）G6 |
 | `docs/design/decisions/tg-card-meta-layout-assessment-2026-12-19.md` | ux | shell | implemented | 2026-12-19 | 是 | d7ae42fe（布局根治 + 判据重写）；FCL 布局契约与多人评审规则见 3daf901f；bin e9a8d1fc 已交付，用户双击验证 config/health/tg_health 全 200（CONFIRM §六十九） |
