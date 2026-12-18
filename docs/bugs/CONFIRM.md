@@ -1277,3 +1277,8 @@ BUG-1386 A1= A2= A3=
 用户给两张命中列表截图：「内容位置的不确定性，『已缓存』位置两个不一致」。第一张（相册行）「已缓存」独占下一行，第二张（单条命中行）「已缓存」收在元信息行尾。根因：`TgCard.tsx::TG_META_LINE_CLASS` 是 `flex flex-wrap`，状态段是 `TG_META_ORDER` 末位平铺字段，窄容器 / 长标题下被 flex-wrap 单独挤到下一行。用户裁定基础规则＝内容固定位置；允许「整体显示排他」（标签行顶替、原本整体换到第二行），但不允许单个状态字段拆散漂移。
 
 修复（只改共享模板，不动三面结构）：`TG_META_LINE_CLASS` 改 `flex flex-nowrap`；`TgMetaLine` 内 `status` 段固定 `shrink-0 whitespace-nowrap` 尾槽；`cardMetaFields` 的频道名加 `min-w-0` 与既有 `max-w-[45%] truncate` 一起承担收缩。真栈几何（app 编译 Tailwind class + 等价 DOM）：nowrap 在 320/190px 下 status 与 date 恒同行、行高 18px；旧 flex-wrap 在 190px 下 dTop=20px、行高 58px，精确复现漂移。判据静态 11/11（旧 6/11 红）+ self 5/5 + teeth 3/3 + live 6/6；S5 flex-nowrap→flex-wrap 变异 exit 1、字节还原 sha256 一致、复绿。卡片契约 21/21、标准三面零差异、tsc 通过；face_identity/unified_card 的未过项是 dev TG 无数据导致的既有 live 跳过，与本次无关。未出 bin。
+
+
+## 六十五、2026-12-19 BUG-1388 出 bin（已缓存状态固定尾槽）
+
+用户「出bin」。停 dev + release → `bash scripts/deliver.sh`（`check-delivery PASS`，verify_status_slot_rules PASS、模块边界 PASS）→ 新 `bin/orig-hub.exe` sha256 `8b9b972f33e9c7c8451de9e543a24f442241f2f6973d22dcc9dea8ccbb1eb833`（旧包 `e6dabb29...`）；sidecar 未变（daemon `d6a53935...`、tg `cfd24211...`）。首次拉起再遇 TG `exit 5`（stderr `<empty>`），完整 `release stop` + `release run` 后恢复：config 200 / tg health 200，daemon 39160 + app 14088 UP，TG lastError 清空。前端产物随本次源码重建。
