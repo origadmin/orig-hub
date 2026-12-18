@@ -792,6 +792,8 @@
 | `plugin-card` | 打开/操作这一部剧（卡片承载者） | 插件页 · 卡片 | 九点第1点：卡片是内容承载者，动作挂卡片底部（P8）；受体是这条内容的字节 ⇒ 只能在这里，不在清单外 |
 | `plugin-card-cover` | 该剧海报（读数，非入口） | 插件页 · 卡片 · 海报 | 九点第1点：只接受 `/api/plugin/` 代理路径（BUG-1116），外链不渲染成宿主代理 |
 | `plugin-card-cover-slot` | 卡片封面位（容器，非入口） | 插件页 · 卡片 · 封面 | BUG-1245 C1：仅在列声明含 `type=image` 时渲染；无 image 列不得留固定高度空洞 |
+| `plugin-top-search` | 顶栏全局搜索容器（非入口） | 插件页 · tree-stream · 顶栏 | BUG-1385 续报：跨三栏搜索行，仅当 treeStream.topSearch 声明存在时渲染 |
+| `plugin-top-search-input` | 顶栏全局搜索框 | 插件页 · tree-stream · 顶栏 | BUG-1385 续报：回车把 keyword 注入 topSearch.path 走源站 /search，受体是当前频道的消息清单 |
 | `plugin-card-cover-fallback` | 封面加载失败占位（读数，非入口） | 插件页 · 卡片 · 封面 | BUG-1245 C8：`img.onError` 统一切到占位，零原始破图/外链兜底 |
 | `plugin-card-title` | 该剧标题（读数，非入口） | 插件页 · 卡片 | 九点第1点：标题截断给 `title` 属性全量，符合节头预算规则 |
 | `plugin-card-empty` | 空列表提示（非入口） | 插件页 · 卡片布局 | 九点第1点：无数据时明确说「暂无数据」，不留空白墙 |

@@ -476,9 +476,11 @@ export function TemplateRenderer({ pluginId, template, pageTitle, onAfterSave, c
         return
       }
       // BUG-1143：ingest 必须先进入流程容器，绝不在这里 POST、绝不弹一行结果。
-      if (a.intent === 'ingest') {
+      // BUG-1385 L4：backfill（历史回溯）沿用同一流程容器——它同样是「先填目标再提交」
+      // 的多步骤写流程，宿主零插件业务分支，只按 intent 决定用流程容器而非即时 toast。
+      if (a.intent === 'ingest' || a.intent === 'backfill') {
         if (!a.flow?.submitPath || !Array.isArray(a.flow.fields)) {
-          setError(`${label}: ingest intent needs flow.submitPath and flow.fields`)
+          setError(`${label}: ${a.intent} intent needs flow.submitPath and flow.fields`)
           return
         }
         setIngest({ action: a, row, label })
@@ -1728,6 +1730,12 @@ function TreeStreamLayout({
   const [treeError, setTreeError] = useState<string | null>(null)
   const [node, setNode] = useState<Record<string, unknown> | null>(null)
 
+  // BUG-1385 分组轨：groups 数据来自声明端点；activeGroupId=null 表示「全部订阅」。
+  const [groups, setGroups] = useState<Record<string, unknown>[]>([])
+  const [activeGroupId, setActiveGroupId] = useState<string | null>(null)
+  // BUG-1385 顶栏全局搜索：keyword 走源站筛选，注入 config.topSearch.path。
+  const [topKeyword, setTopKeyword] = useState('')
+
   const [streamRows, setStreamRows] = useState<Record<string, unknown>[]>([])
   const [streamLoading, setStreamLoading] = useState(false)
   const [streamError, setStreamError] = useState<string | null>(null)
@@ -1771,6 +1779,47 @@ function TreeStreamLayout({
     return () => { alive = false }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pluginId, config.tree.path, filters])
+
+  // BUG-1385 分组轨：声明存在才拉；失败静默降级为空（内置 TG folders 也降级 []），
+  // 不让分组轨的一次失败拖垮整棵树。
+  useEffect(() => {
+    const g = config.groups
+    if (!g) return
+    let alive = true
+    void pluginRequest<unknown>(pluginId, g.path)
+      .then((body) => {
+        if (!alive) return
+        const key = g.itemsKey ?? 'items'
+        const items = (body && typeof body === 'object')
+          ? (body as Record<string, unknown>)[key]
+          : body
+        setGroups(Array.isArray(items) ? (items as Record<string, unknown>[]) : [])
+      })
+      .catch(() => { if (alive) setGroups([]) })
+    return () => { alive = false }
+  }, [pluginId, config.groups])
+
+  // 选中的分组决定树显示哪些频道：channelIdsKey 是分组到频道的真桥（内置 TG folder.channelIds）。
+  const visibleTree = useMemo(() => {
+    if (!activeGroupId || !config.groups) return tree
+    const g = groups.find((x) => String(x[config.groups!.idKey ?? 'id'] ?? '') === activeGroupId)
+    if (!g) return tree
+    const idsKey = config.groups.channelIdsKey ?? 'channelIds'
+    const raw = g[idsKey]
+    if (!Array.isArray(raw)) return tree
+    const idSet = new Set(raw.map(String))
+    const idKey = treeIdKey
+    const filterNodes = (nodes: Record<string, unknown>[]): Record<string, unknown>[] =>
+      nodes.flatMap((n) => {
+        const kids = Array.isArray(n[treeChildrenKey])
+          ? filterNodes(n[treeChildrenKey] as Record<string, unknown>[])
+          : []
+        return idSet.has(String(n[idKey] ?? '')) || kids.length > 0
+          ? [{ ...n, [treeChildrenKey]: kids }]
+          : []
+      })
+    return filterNodes(tree)
+  }, [activeGroupId, config.groups, groups, tree, treeIdKey, treeChildrenKey])
 
   const streamBase = applyFilterPath(config.stream.path, filters, node ?? undefined)
   const streamReady = node !== null || !/\{[A-Za-z_][A-Za-z0-9_]*\}/.test(streamBase)
@@ -1893,7 +1942,39 @@ function TreeStreamLayout({
             >
               <span className="truncate">{label}</span>
               {typeof n.unread === 'number' && n.unread > 0 ? (
-                <span className="ml-auto shrink-0 text-[11px] text-accent">{String(n.unread)}</span>
+                <span className="text-[11px] text-accent">{String(n.unread)}</span>
+              ) : null}
+              {/* BUG-1385 监控开关：按 tree.switch 声明通用渲染，零插件业务分支。 */}
+              {config.tree.switch ? (
+                <span
+                  role="switch"
+                  aria-checked={!Boolean(n[config.tree.switch.field])}
+                  aria-label={config.tree.switch.label ?? 'switch'}
+                  title={Boolean(n[config.tree.switch.field])
+                    ? (config.tree.switch.offLabel ?? 'off')
+                    : (config.tree.switch.onLabel ?? 'on')}
+                  data-testid={`plugin-tree-switch-${id}`}
+                  className={`ml-auto inline-flex h-4 w-7 shrink-0 items-center rounded-full transition-colors ${
+                    !Boolean(n[config.tree.switch.field]) ? 'bg-accent' : 'bg-surface-2'
+                  }`}
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    const sw = config.tree.switch!
+                    const chatId = n.chatId ?? n[treeIdKey]
+                    const a: PluginTemplateAction = {
+                      id: `switch-${id}`,
+                      intent: sw.intent,
+                      method: sw.method,
+                      path: sw.path.replace(/\{chatId\}/g, String(chatId)),
+                      body: {},
+                    }
+                    onAction(a, `switch:${id}`, `${sw.label ?? 'switch'} · ${label}`, n)
+                  }}
+                >
+                  <span className={`h-3 w-3 rounded-full bg-background transition-transform ${
+                    !Boolean(n[config.tree.switch.field]) ? 'translate-x-3.5' : 'translate-x-0.5'
+                  }`} />
+                </span>
               ) : null}
             </button>
             {children.length > 0 ? renderTree(children, depth + 1) : null}
@@ -1912,6 +1993,32 @@ function TreeStreamLayout({
       className="grid min-h-0 flex-1 grid-cols-[minmax(11rem,18%)_minmax(0,1fr)_minmax(13rem,26%)] gap-3"
       data-testid="plugin-tree-stream"
     >
+      {/* BUG-1385 顶栏全局搜索：跨三栏，keyword 注入 topSearch.path 走源站查询。 */}
+      {config.topSearch ? (
+        <div className="col-span-3 flex shrink-0 items-center gap-2" data-testid="plugin-top-search">
+          <input
+            type="search"
+            value={topKeyword}
+            data-testid="plugin-top-search-input"
+            placeholder={config.topSearch.placeholder ?? '搜索'}
+            onChange={(e) => setTopKeyword(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key !== 'Enter' || !topKeyword.trim()) return
+              const param = config.topSearch!.keywordParam ?? 'keyword'
+              const sep = config.topSearch!.path.includes('?') ? '&' : '?'
+              const path = `${config.topSearch!.path}${sep}${param}=${encodeURIComponent(topKeyword.trim())}`
+              void pluginRequest<unknown>(pluginId, path)
+                .then((body) => {
+                  const items = Array.isArray(body) ? body : (body as { items?: unknown } | null)?.items
+                  setStreamRows(Array.isArray(items) ? (items as Record<string, unknown>[]) : [])
+                  setActiveRow(null)
+                })
+                .catch(() => setStreamRows([]))
+            }}
+            className="w-full rounded-md border border-border-subtle bg-surface-2 px-3 py-1.5 text-xs text-fg-strong placeholder:text-fg-soft focus:border-accent focus:outline-none"
+          />
+        </div>
+      ) : null}
       <div className="flex min-h-0 flex-col overflow-hidden rounded-md border border-border-subtle" data-testid="plugin-tree-pane">
         <div className="flex shrink-0 items-center gap-1 border-b border-border-subtle px-2 py-1.5">
           <span className="text-[12px] font-medium text-fg-strong">频道</span>
@@ -1937,13 +2044,47 @@ function TreeStreamLayout({
             )
           })}
         </div>
+        {/* BUG-1385 订阅分组轨：分组来自 groups.path 真源；点击按 channelIds 过滤树。 */}
+        {config.groups ? (
+          <div className="flex shrink-0 flex-wrap gap-1 border-b border-border-subtle px-2 py-1.5" data-testid="plugin-group-rail">
+            <button
+              type="button"
+              data-testid="plugin-group-all"
+              onClick={() => setActiveGroupId(null)}
+              className={`rounded px-1.5 py-0.5 text-[11px] ${
+                activeGroupId === null ? 'bg-accent/15 text-fg-strong' : 'text-fg-soft hover:bg-surface-2'
+              }`}
+            >
+              全部订阅
+            </button>
+            {groups.map((g) => {
+              const gid = String(g[config.groups!.idKey ?? 'id'] ?? '')
+              const label = String(g[config.groups!.labelKey ?? 'title'] ?? gid)
+              const ids = g[config.groups!.channelIdsKey ?? 'channelIds']
+              const count = Array.isArray(ids) ? ids.length : 0
+              return (
+                <button
+                  key={gid}
+                  type="button"
+                  data-testid={`plugin-group-${gid}`}
+                  onClick={() => setActiveGroupId(gid)}
+                  className={`rounded px-1.5 py-0.5 text-[11px] ${
+                    activeGroupId === gid ? 'bg-accent/15 text-fg-strong' : 'text-fg-soft hover:bg-surface-2'
+                  }`}
+                >
+                  {label} <span className="text-fg-soft">{count}</span>
+                </button>
+              )
+            })}
+          </div>
+        ) : null}
         <div className="min-h-0 flex-1 overflow-auto p-1.5">
           {treeLoading ? <div className="text-xs text-fg-soft" data-testid="plugin-tree-loading">加载中…</div> : null}
           {treeError ? <div className="text-xs text-danger" data-testid="plugin-tree-error">{treeError}</div> : null}
           {!treeLoading && !treeError && tree.length === 0 ? (
             <div className="text-xs text-fg-soft" data-testid="plugin-tree-empty">暂无频道</div>
           ) : null}
-          {tree.length > 0 ? renderTree(tree, 0) : null}
+          {visibleTree.length > 0 ? renderTree(visibleTree, 0) : null}
         </div>
       </div>
 

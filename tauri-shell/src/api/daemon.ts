@@ -1102,7 +1102,7 @@ export interface PluginTemplateAction {
    * `preview` = 响应带 `viewer`，宿主打开唯一播放器；`notify` = 展示响应 message；
    * `drill` = 声明式下钻到插件的另一页（BUG-1142）；`ingest` = 标准入库流程容器（BUG-1143）。
    */
-  intent?: 'preview' | 'notify' | 'drill' | 'ingest' | 'probe'
+  intent?: 'preview' | 'notify' | 'drill' | 'ingest' | 'probe' | 'backfill'
   method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'
   path: string
   body?: Record<string, unknown>
@@ -1131,6 +1131,30 @@ export interface PluginTreeStream {
     idKey?: string
     labelKey?: string
     childrenKey?: string
+    /** BUG-1385：频道节点的通用开关（如监控开/关）；宿主只按声明渲染，零插件业务分支。 */
+    switch?: {
+      field: string
+      label?: string
+      intent: 'notify'
+      method: 'POST' | 'PATCH'
+      path: string
+      onLabel?: string
+      offLabel?: string
+    }
+  }
+  /** BUG-1385：订阅分组轨（内置 TG「全部订阅/自定义 folder」对等）；数据来自插件声明端点。 */
+  groups?: {
+    path: string
+    itemsKey?: string
+    idKey?: string
+    labelKey?: string
+    channelIdsKey?: string
+  }
+  /** BUG-1385：顶栏全局搜索；宿主渲染搜索框并把 keyword 注入声明 path。 */
+  topSearch?: {
+    path: string
+    keywordParam?: string
+    placeholder?: string
   }
   stream: {
     path: string

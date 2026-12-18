@@ -123,6 +123,17 @@
       "result": "转发到插件自带服务并返回响应",
       "error": "插件不可用/上游错误按统一错误体返回",
       "status": "wired"
+    },
+    {
+      "id": "A7",
+      "label": "插件通用 backfill 意图（历史回溯）",
+      "position": "plugin-page",
+      "precondition": "插件 action 声明 intent=backfill 且带 flow.fields/submitPath",
+      "endpoint": "/api/plugin/:id/*rest（由插件 flow.submitPath 声明）",
+      "impl": "tauri-shell/src/shell/TemplateRenderer.tsx:459",
+      "result": "宿主按通用流程容器先收集目标日期/天数再提交，零插件业务分支",
+      "error": "缺 flow.submitPath/fields 时显式结构错误，不即时 POST",
+      "status": "wired"
     }
   ],
   "data_sources": [
@@ -162,11 +173,36 @@
   ],
   "flow": {
     "steps": [
-      {"n": 1, "actor": "前端", "action": "设置页读取 S1 插件清单与 S2 可安装目录", "async": false},
-      {"n": 2, "actor": "用户", "action": "安装/启用/重启/卸载插件", "async": false},
-      {"n": 3, "actor": "前端", "action": "调用对应 /api/plugins/* 端点并刷新配置", "async": true},
-      {"n": 4, "actor": "用户", "action": "打开插件页，宿主请求 /api/plugins/:id/ui 取模板", "async": true},
-      {"n": 5, "actor": "前端", "action": "插件页数据请求走 /api/plugin/:id/*rest 代理", "async": true}
+      {
+        "n": 1,
+        "actor": "前端",
+        "action": "设置页读取 S1 插件清单与 S2 可安装目录",
+        "async": false
+      },
+      {
+        "n": 2,
+        "actor": "用户",
+        "action": "安装/启用/重启/卸载插件",
+        "async": false
+      },
+      {
+        "n": 3,
+        "actor": "前端",
+        "action": "调用对应 /api/plugins/* 端点并刷新配置",
+        "async": true
+      },
+      {
+        "n": 4,
+        "actor": "用户",
+        "action": "打开插件页，宿主请求 /api/plugins/:id/ui 取模板",
+        "async": true
+      },
+      {
+        "n": 5,
+        "actor": "前端",
+        "action": "插件页数据请求走 /api/plugin/:id/*rest 代理",
+        "async": true
+      }
     ],
     "state_machine": "插件态: 未安装 → 已安装(disabled) → enabled(running/stopped/failed)",
     "error_branches": [
