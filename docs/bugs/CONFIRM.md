@@ -1248,3 +1248,9 @@ BUG-1385 P2=
 ```text
 BUG-1386 A1= A2= A3=
 ```
+
+## 六十一、2026-12-18 TG 三处布局回归修复后出 bin（BUG-1387）
+
+用户三张截图首报：①订阅分组节头分隔线上下挤压；②筛选命中工作台第一行高于第二、三行且剧集条出现上下箭头；③「监控频道 / 收集规则历史」两枚可变按钮占标题栏右槽，1000+ 历史计数会继续膨胀。已按 BUG-1387 修复并提交 `37236e9e`：节头上下各留 4px；筛选三行统一 `h-10` 且剧集条无纵向滚动；两枚按钮下沉 `TgDomainActions`（`tg-actions-row`），计数封顶 `999+`（精确值保留 `data-exact` / `title`）。
+
+2026-12-18 20:37 出 bin：先停 dev 栈避免共数据根占用，`hub.py release stop` → `bash scripts/deliver.sh`（`check-delivery PASS`）→ 从新 bin 正规拉起 release。新 `bin/orig-hub.exe` sha256 `f4e60e231c2acd90af7ff66b0ec4c02e58a5eac714e625eabe5b03a905da8b61`；sidecar `orig-daemon.exe` = `d6a539353e1ade61409f7fcaef69f8070be268697de479f91dc39acd9fc6340f`、`orig-tg.exe` = `cfd24211ed9fa8215bbeb532506898a0150b1cf0f94b657e60bebff0de9d5e2a`（源码未变、哈希与交付前一致）。首次拉起后 TG `exit 5`（stderr `<empty>`）；受控复现证明同一 DB/会话/端口可被 orig-tg 打开并监听，随后经 daemon 唯一入口 `POST /api/tg/restart` 恢复。最终 `19786/api/config = 200`、`19787/health = 200`，`hub.py release status` 显示 daemon 与 app 均 UP。git-bug `f1f7242` 评论并回读，阶段 `stage:验证`。
