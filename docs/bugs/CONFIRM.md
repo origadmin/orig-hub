@@ -1297,7 +1297,7 @@ BUG-1386 A1= A2= A3=
 
 根治实现 `d7ae42fe`：`TG_META_LINE_CLASS = flex w-fit flex-nowrap`（不写 `max-w-full`，否则 status 被钳到块外）、`TG_META_ATOM_CLASS = shrink-0 whitespace-nowrap` 包住所有非 channel 事实字段、`TG_META_CHANNEL_CLASS = inline-block min-w-0 max-w-[180px] truncate` 作为唯一收缩点（固定 px，不用百分比，避免与 `w-fit` 循环依赖留下 32px 尾隙）；`TgCardDetail` 改用同一 `TgMetaLine(cardMetaFields(... includeMessageId))`，不再手写第二套 meta p。
 
-验收实数：静态 `23/23`、self `8/8`、teeth `7/7`；真 DOM `self 7/7`、`teeth 4/4`、`live 77/77`（900/375/320/190 四宽度逐字段单行、top 一致、块高 18px、status 末位贴块尾、channel 窄容器真截断）；卡片标准三面零差异、契约 21/21、BUG-1387 静态 18/18 + 纯函数 10/10、`tsc --noEmit` 通过。规则文档 `docs/rules/tg-card-standard.md`、决策档与 `tauri-shell/verify/MANIFEST.md` 已同步。尚未出 bin，下一步按交付链更新 `bin/orig-hub.exe` 后交用户双击验收。
+验收实数：静态 `23/23`、self `8/8`、teeth `7/7`；真 DOM `self 7/7`、`teeth 4/4`、`live 77/77`（900/375/320/190 四宽度逐字段单行、top 一致、块高 18px、status 末位贴块尾、channel 窄容器真截断）；卡片标准三面零差异、契约 21/21、BUG-1387 静态 18/18 + 纯函数 10/10、`tsc --noEmit` 通过；`cargo test -p orig-media --lib -- --test-threads=2` 为 576 passed / 0 failed。规则文档 `docs/rules/tg-card-standard.md`、决策档与 `tauri-shell/verify/MANIFEST.md` 已同步。尚未出 bin，下一步按交付链更新 `bin/orig-hub.exe` 后交用户双击验收。
 
 
 ## 六十八、2026-12-19 BUG-1388 A 方案出 bin 与 release 启动故障记录
