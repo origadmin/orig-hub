@@ -1298,3 +1298,12 @@ BUG-1386 A1= A2= A3=
 根治实现 `d7ae42fe`：`TG_META_LINE_CLASS = flex w-fit flex-nowrap`（不写 `max-w-full`，否则 status 被钳到块外）、`TG_META_ATOM_CLASS = shrink-0 whitespace-nowrap` 包住所有非 channel 事实字段、`TG_META_CHANNEL_CLASS = inline-block min-w-0 max-w-[180px] truncate` 作为唯一收缩点（固定 px，不用百分比，避免与 `w-fit` 循环依赖留下 32px 尾隙）；`TgCardDetail` 改用同一 `TgMetaLine(cardMetaFields(... includeMessageId))`，不再手写第二套 meta p。
 
 验收实数：静态 `23/23`、self `8/8`、teeth `7/7`；真 DOM `self 7/7`、`teeth 4/4`、`live 77/77`（900/375/320/190 四宽度逐字段单行、top 一致、块高 18px、status 末位贴块尾、channel 窄容器真截断）；卡片标准三面零差异、契约 21/21、BUG-1387 静态 18/18 + 纯函数 10/10、`tsc --noEmit` 通过。规则文档 `docs/rules/tg-card-standard.md`、决策档与 `tauri-shell/verify/MANIFEST.md` 已同步。尚未出 bin，下一步按交付链更新 `bin/orig-hub.exe` 后交用户双击验收。
+
+
+## 六十八、2026-12-19 BUG-1388 A 方案出 bin 与 release 启动故障记录
+
+按 A 方案完成交付链：`bin-update.py probe` 显示 bin 未占用；停 dev + release；`bash scripts/deliver.sh` 重建前端与 Tauri 壳，`check-delivery PASS`。新 `bin/orig-hub.exe` sha256 `e9a8d1fc142e63965a23a92f3597959577cc2eec52291b7b26fb5dea03c579c3`（旧包 `8b9b972f33e9c7c8451de9e543a24f442241f2f6973d22dcc9dea8ccbb1eb833`）；sidecar 未变（daemon `d6a539353e1ade61409f7fcaef69f8070be268697de479f91dc39acd9fc6340f`、tg `cfd24211ed9fa8215bbeb532506898a0150b1cf0f94b657e60bebff0de9d5e2a`），前端产物 `main-NcRncnzs.js`。
+
+release 自动拉起未完成健康验证：壳进程 UP，但 `/api/config` 与 `/api/tg/health` 均 000；`orighub-release.log` 连续记录 `[spawn_daemon] pid=... exited early: exit code: 5 after ~930ms`，`daemon.console.log` 没有新增启动记录。按既有流程完整 `release stop` + `release run` 两次仍未恢复；没有手工 `taskkill`，没有绕过 `scripts/hub.py` 管理进程。
+
+对照取证：同一份 daemon 二进制经 `scripts/hub.py dev start --no-vite` 可在 dev 端口 29786 正常启动并自愈 orig-tg；release 内嵌 daemon 与 bin 副本 sha256 完全一致。由此把故障限定在 **release 壳拉起 daemon 的启动路径/运行环境**，不是本次 TG 卡片布局改动，也不是 exe 哈希漂移。已停止反复重试的 release 壳，避免残留孤儿进程。下一步：用户双击新 `bin/orig-hub.exe` 做桌面态验收；若仍无后端，取 `daemon.console.log`/`daemon.endpoint` 与 `orighub-release.log` 的 exit 5 段做 release 启动链专项修复（独立编号，不并入 BUG-1388 的布局判据）。

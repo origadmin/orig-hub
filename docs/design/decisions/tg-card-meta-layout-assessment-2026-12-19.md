@@ -5,7 +5,7 @@ module: shell
 date: 2026-12-19
 decided-by: 用户（2026-12-19 明确选择 A：全套实施）
 decided-at: 2026-12-19
-landed-in: d7ae42fe（布局根治 + 判据重写）；FCL 布局契约与多人评审规则见 3daf901f；bin 待交付验收
+landed-in: d7ae42fe（布局根治 + 判据重写）；FCL 布局契约与多人评审规则见 3daf901f；bin e9a8d1fc 已交付，release 启动链 exit 5 另记 CONFIRM §六十八
 scope: TG 卡片元信息行排布（status「已缓存」位置一致性）；含 FCL 契约化与判据防假绿；不含按钮位置/三面结构重写
 enforced-by: scripts/verify_bug1388_status_slot.py、tauri-shell/verify/verify_bug1388_status_slot.cjs、scripts/check-fcs.py、scripts/check-multi-review.py
 ref: git-bug BUG-1388 (d7af241) NG；docs/standards/feature-contract/00-STANDARD.md (FCL R1/R2/R3)；docs/rules/tg-card-standard.md meta 行；commit e9cecf25（被判 NG 的 nowrap 修复）
