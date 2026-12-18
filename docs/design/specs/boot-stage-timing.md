@@ -5,7 +5,7 @@ module: engine
 date: 2026-12-02
 decided-by: AI（BUG-1217 分析档 §5 P0 推荐；用户 2026-12-02「继续处理你的任务」授权推进）
 decided-at: 2026-12-02
-landed-in: download-engine/crates/orig-daemon/src/main.rs；download-engine/crates/orig-media/src/store.rs
+landed-in: download-engine/crates/orig-daemon/src/main.rs；download-engine/crates/orig-media/src/store.rs；download-engine/crates/orig-media/src/media.rs；tauri-shell/verify/verify_startup_migration_gate.cjs
 superseded-by: —
 scope: BUG-1217 P0：daemon 启动分段计时日志；2026-12-19 增一次性迁移收口与超预算慢检测规则，不改业务数据语义
 enforced-by: 规格先行于代码；判据必须反向证伪（删任一 stage 打点必 FAIL + exit 1）；warm 启动跳过已完成迁移；超预算必须 SLOW 留痕
@@ -91,6 +91,14 @@ ref: BUG-1217(4a26029)；docs/design/decisions/boot-time-regression-analysis-202
 `conn opened` / `schema migrations done` / `BUG-304 reconcile done` /
 `BUG-1076 index reconcile done` / `BUG-309 recount done`。
 
+### 4.4 M4 迁移子阶段契约（唯一口径）
+
+- 子阶段在 `media::migrate()` 内打点，日志前缀 `[store][boot][stage]`，基准字段固定 `baseline=migrate`；与 `Store::open` 的 `[store][boot] +NNNms`（基准 `t_open`）**不混算差值**。
+- 执行顺序固定：`core_ddl` → `media_migrate_rebuild` → `legacy_alter_chain` → `album_group_backfill` → `marker_backfills` → `dims_backfill`。`expected_budget_ms` 唯一真源是 `BOOT_STAGE_BUDGETS`。
+- 常规行字段：`stage / elapsed_ms / budget_ms / baseline`，可附子阶段事实（如 `filled`）；SLOW 行字段：`stage / actual_ms / budget_ms / baseline`，前缀 `[store][boot][SLOW]`，只留痕不改控制流。
+- `album_group_backfill` 行必须带 `skipped=<0|1> changed=<n>`；warm 库命中一次性标记时 `skipped=1`、`changed=0`，预算 200ms。
+- 原有外层 `boot("schema migrations done")` 保留，代表整个 `crate::media::migrate()` 桶；子阶段不是它的同义替代。
+
 ## 5. 更新频率与刷新模型
 
 - 每个 daemon 进程**启动一次**，日志一次性输出，不轮询、不持久化到 DB。
@@ -112,7 +120,8 @@ ref: BUG-1217(4a26029)；docs/design/decisions/boot-time-regression-analysis-202
   - 既有 4 个 stage 名未被改名；
   - stage 只出现在 `eprintln!`/闭包内，不在 `if`/`await` 控制分支里。
 - 反向证伪（teeth）：删任一新增 stage 打点、把 `[store][boot]` 改成别的 prefix、把 `stage` 变成同步等待 ⇒ 各自 FAIL + exit 1。
-- M4 判据：warm 库二次启动时 `album_group_backfill` 子 stage 必须 `skipped=1` 且 `<200ms`；删除一次性标记守卫必须 FAIL；stage 超预算必须出现 SLOW 行且字段齐全。
+- M4 判据 `tauri-shell/verify/verify_startup_migration_gate.cjs`：静态核一次性标记、旧相关子查询消失、六子 stage 与正预算、SLOW 字段、warm `skipped=1` 明细；`--self-test` 与 `--teeth` 反向证伪。
+- warm 库二次启动时 `album_group_backfill` 子 stage 必须 `skipped=1` 且 `<200ms`；删除一次性标记守卫必须 FAIL；stage 超预算必须出现 SLOW 行且字段齐全。
 - `cargo check --manifest-path download-engine/Cargo.toml -p orig-daemon -p orig-media` PASS。
 - 真机冷启动日志取样交用户 dev 栈；沙箱不代起 daemon。
 
@@ -122,3 +131,4 @@ ref: BUG-1217(4a26029)；docs/design/decisions/boot-time-regression-analysis-202
 |---|---|---|
 | 2026-12-02 | 初版：按 BUG-1217 P0 定义 11+5 个分段打点与反向证伪 | 本文件；`verify_bug1217_boot_stage_timing.cjs` |
 | 2026-12-02 | 落地：main.rs 补 6 个 daemon stage；store.rs 补 5 个 `[store][boot]` 计时；判据 15/15 PASS | `verify_bug1217_boot_stage_timing.cjs --teeth`；`cargo check -p orig-daemon -p orig-media` PASS |
+| 2026-12-19 | M4：新增一次性迁移收口、六子 stage、SLOW 预算与 verifier-first 判据 | `docs/design/decisions/startup-slowness-deep-dive-assessment-2026-12-19.md`；`verify_startup_migration_gate.cjs` |

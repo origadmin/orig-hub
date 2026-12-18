@@ -403,7 +403,7 @@
 | `docs/design/decisions/share-core-boundary-2026-11-16.md` | governance | engine+shell | decided | 2026-11-16 | 否 | docs/design/specs/feature-share.md §1（不做什么 / 边界硬约束） |
 | `docs/design/decisions/sprite-frame-clarity-2026-12-08.md` | media-library | engine+shell | decided | 2026-12-08 | 否 | BUG-1301；单格背景百分比映射 + 单格长边 384 + JPEG 高质量编码 + SPRITE_REV v4 |
 | `docs/design/decisions/startup-flow-assessment-2026-12-19.md` | governance | engine+shell | draft | 2026-12-19 | 否 | 无（本次只做评审与方案，不改启动链代码） |
-| `docs/design/decisions/startup-slowness-deep-dive-assessment-2026-12-19.md` | governance | engine+shell | draft | 2026-12-19 | 否 | 无（本次只做多人评审与库副本实证，不改产品代码） |
+| `docs/design/decisions/startup-slowness-deep-dive-assessment-2026-12-19.md` | governance | engine+shell | implemented | 2026-12-19 | 是 | download-engine/crates/orig-media/src/media.rs；tauri-shell/verify/verify_startup_migration_gate.cjs；tauri-shell/verify/MANIFEST.md；docs/design/specs/boot-stage-timing.md |
 | `docs/design/decisions/stream-ingest-plugin-2026-11-19.md` | governance | engine+shell | decided | 2026-11-19 | 否 | projects/orig-hub-stream-ingest（独立插件项目）；hub 侧零改动（复用 `/api/media/ohc`、`/ohc/meta`、`/ohc/segment` 与声明式 `PluginPage`） |
 | `docs/design/decisions/studio-upload-orchestration-2026-12-16.md` | delivery | engine+shell | decided | 2026-12-16 | 否 | BUG-1379（7c86f7e）G6 |
 | `docs/design/decisions/tg-card-meta-layout-assessment-2026-12-19.md` | ux | shell | implemented | 2026-12-19 | 是 | d7ae42fe（布局根治 + 判据重写）；FCL 布局契约与多人评审规则见 3daf901f；bin e9a8d1fc 已交付，用户双击验证 config/health/tg_health 全 200（CONFIRM §六十九） |
@@ -442,7 +442,7 @@
 | `docs/design/prd/media-library-layout-prd-2026-09-28.md` | media-library | engine+shell | draft | 2026-09-28 | 否 | 无 |
 | `docs/design/prd/media-library-management-prd-2026-09-22.md` | media-library | engine+shell | draft | 2026-09-22 | 否 | 无 |
 | `docs/design/prd/tg-ux-requirements.md` | tg | engine+shell | draft | — | 否 | 无 |
-| `docs/design/specs/boot-stage-timing.md` | governance | engine | implemented | 2026-12-02 | 是 | download-engine/crates/orig-daemon/src/main.rs；download-engine/crates/orig-media/src/store.rs |
+| `docs/design/specs/boot-stage-timing.md` | governance | engine | implemented | 2026-12-02 | 是 | download-engine/crates/orig-daemon/src/main.rs；download-engine/crates/orig-media/src/store.rs；download-engine/crates/orig-media/src/media.rs；tauri-shell/verify/verify_startup_migration_gate.cjs |
 | `docs/design/specs/config-layering-release-artifacts.md` | storage | engine+shell | decided | 2026-12-01 | 否 | tauri-shell/src-tauri/src/lib.rs,download-engine/crates/orig-daemon/src/main.rs,download-engine/crates/orig-daemon/src/config.rs,download-engine/crates/orig-daemon/src/routes.rs |
 | `docs/design/specs/daemon-keepalive.md` | ux | shell | implemented | 2026-11-16 | 是 | tauri-shell/src-tauri/src/lib.rs（DaemonState.watchdog_pause_until、spawn_daemon_watchdog、watchdog_should_recover、stop/restart 暂停）；tauri-shell/src/api/useDaemonWatchdog.ts；i18n daemon.autoRestarted |
 | `docs/design/specs/download-path-lifecycle.md` | — | — | draft | — | 否 | 无 |

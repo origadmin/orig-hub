@@ -9,7 +9,7 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use libsql::{params, Connection, Row};
 use serde::{Deserialize, Serialize};
@@ -358,6 +358,46 @@ const GROUP_TITLE_SPLIT_MIG: &str = "mig.group_title_split_v4";
 /// 与 [`ITEM_TEXT_SPLIT_MIG`] / [`RAW_TITLE_BACKFILL_MIG`] 同一套机制：存量库
 /// 修一次即收口，此后用户的显式清空（BUG-054 三态）不被反复复活。
 const EPISODE_DESC_INHERIT_MIG: &str = "mig.episode_desc_inherit_v1";
+
+/// `album_group` 存量回填的一次性标记（`app_setting`，M4）。
+///
+/// 没有这个标记时，旧 SQL 每次启动都把 `media_item.ref` 拼成字符串，
+/// 再对 127266 行 `media_message` 做两次相关全表扫；库副本实测空转 17139.7ms。
+/// 首次迁移可慢，warm 启动必须靠这个标记跳过。
+const ALBUM_GROUP_BACKFILL_MIG: &str = "mig.album_group_backfill_v1";
+
+/// 迁移子阶段的预算（毫秒）。只用于 SLOW 可观测信号，不改控制流。
+const BOOT_STAGE_BUDGETS: &[(&str, u64)] = &[
+    ("core_ddl", 200),
+    ("album_group_backfill", 200),
+    ("dims_backfill", 200),
+    ("legacy_alter_chain", 200),
+    ("media_migrate_rebuild", 200),
+    ("marker_backfills", 200),
+];
+
+fn boot_stage_budget_ms(stage: &str) -> u64 {
+    BOOT_STAGE_BUDGETS
+        .iter()
+        .find(|(name, _)| *name == stage)
+        .map(|(_, ms)| *ms)
+        .unwrap_or(200)
+}
+
+/// 打一个迁移子阶段。SLOW 只留痕，不吞掉成功启动。
+fn boot_migrate_stage(stage: &str, started: Instant, detail: String) -> u64 {
+    let actual_ms = started.elapsed().as_millis() as u64;
+    let budget_ms = boot_stage_budget_ms(stage);
+    eprintln!(
+        "[store][boot][stage] stage={stage} elapsed_ms={actual_ms} budget_ms={budget_ms} baseline=migrate {detail}"
+    );
+    if actual_ms > budget_ms {
+        eprintln!(
+            "[store][boot][SLOW] stage={stage} actual_ms={actual_ms} budget_ms={budget_ms} baseline=migrate"
+        );
+    }
+    actual_ms
+}
 
 /// `media_series.kind` 的**合法取值全集**。
 ///
@@ -1572,13 +1612,112 @@ async fn converge_duplicate_slots(conn: &Connection) -> libsql::Result<usize> {
     Ok(removed)
 }
 
+async fn mig_flag_done(conn: &Connection, key: &str) -> libsql::Result<bool> {
+    let stmt = conn
+        .prepare("SELECT value FROM app_setting WHERE key = ?1")
+        .await?;
+    let mut rows = stmt.query(params![key]).await?;
+    let done = rows.next().await?.is_some();
+    drop(rows);
+    drop(stmt);
+    Ok(done)
+}
+
+async fn mark_mig_flag_done(conn: &Connection, key: &str) -> libsql::Result<()> {
+    conn.execute(
+        "INSERT OR REPLACE INTO app_setting (key, value) VALUES (?1, '1')",
+        params![key],
+    )
+    .await?;
+    Ok(())
+}
+
+/// 存量 `media_item.album_group` 回填：一次性标记 + 索引友好的两步映射。
+///
+/// 返回 `(skipped, changed)`：`skipped=true` 表示标记已存在、warm 启动整段跳过。
+/// 保持「只填空、不覆盖」；没有匹配流水时不赋值，也不把 `NULL` 误当 0。
+async fn backfill_item_album_group_once(conn: &Connection) -> libsql::Result<(bool, u64)> {
+    if mig_flag_done(conn, ALBUM_GROUP_BACKFILL_MIG).await? {
+        return Ok((true, 0))
+    }
+
+    let pending: Vec<(i64, String)> = {
+        let stmt = conn
+            .prepare("SELECT id, ref FROM media_item WHERE source = 'tg' AND album_group IS NULL")
+            .await?;
+        let mut rows = stmt.query(()).await?;
+        let mut out = Vec::new();
+        while let Some(r) = rows.next().await? {
+            out.push((r.get(0)?, r.get(1)?));
+        }
+        out
+    };
+    if pending.is_empty() {
+        mark_mig_flag_done(conn, ALBUM_GROUP_BACKFILL_MIG).await?;
+        return Ok((false, 0))
+    }
+
+    // 一次扫描流水建 `ref -> group_id`，不让 `||` 拼接表达式废掉主键索引。
+    // 同一 ref 多行时保留先出现者，与原 SQL 的 `LIMIT 1`（无 ORDER BY）语义一致。
+    let mut ref_groups: HashMap<String, i64> = HashMap::new();
+    {
+        let stmt = conn
+            .prepare(
+                "SELECT channel_id, message_id, group_id FROM media_message
+                  WHERE group_id IS NOT NULL",
+            )
+            .await?;
+        let mut rows = stmt.query(()).await?;
+        while let Some(r) = rows.next().await? {
+            let channel_id: i64 = r.get(0)?;
+            let message_id: i64 = r.get(1)?;
+            let group_id: i64 = r.get(2)?;
+            ref_groups
+                .entry(format!("{channel_id}:{message_id}"))
+                .or_insert(group_id);
+        }
+    }
+
+    conn.execute("BEGIN IMMEDIATE", ()).await?;
+    let result: libsql::Result<u64> = async {
+        let mut changed = 0u64;
+        for (id, item_ref) in pending {
+            if let Some(&group_id) = ref_groups.get(&item_ref) {
+                changed += conn
+                    .execute(
+                        "UPDATE media_item SET album_group = ?2
+                          WHERE id = ?1 AND album_group IS NULL",
+                        params![id, group_id],
+                    )
+                    .await? as u64;
+            }
+        }
+        Ok(changed)
+    }
+    .await;
+    match result {
+        Ok(changed) => {
+            conn.execute("COMMIT", ()).await?;
+            mark_mig_flag_done(conn, ALBUM_GROUP_BACKFILL_MIG).await?;
+            Ok((false, changed))
+        }
+        Err(e) => {
+            let _ = conn.execute("ROLLBACK", ()).await;
+            Err(e)
+        }
+    }
+}
+
 /// 建表（幂等）。与 TG 流水表同库，表名统一 `media_*` 前缀但语义独立。
 pub async fn migrate(conn: &Connection) -> libsql::Result<()> {
     // BUG-805 / D2-A：媒体库表定义的**唯一真源**已迁到 `orig-media` crate。
     // 逐字搬运，行为不变（含 media_episode 的 UNIQUE(series_id, season, episode_no)）。
     // 后续增量迁移链（BUG-720 重建表 / ALTER 补列 / 触发器）仍留在本函数，
     // 下一批连同 `/api/media/*` 路由一起收口。
+    let t_stage = Instant::now();
     crate::schema::migrate(conn).await?;
+    boot_migrate_stage("core_ddl", t_stage, String::new());
+    let t_stage = Instant::now();
     // ── BUG-1051：分集切分子号 episode_part + 唯一键四元组 ──
     //
     // 紧跟建表批、在任何其它迁移的探测语句之前：重建要 DROP 旧表，libsql 上同连接
@@ -1813,6 +1952,8 @@ pub async fn migrate(conn: &Connection) -> libsql::Result<()> {
             }
         }
     }
+    boot_migrate_stage("media_migrate_rebuild", t_stage, String::new());
+    let t_stage = Instant::now();
     // 旧库兼容：media_item 补 content_hash 列（D24-A / BUG-309）。
     //
     // **必须**走 pragma 探查 + ALTER，不得写进上面的 CREATE —— 旧库里 media_item 已存在，
@@ -1925,24 +2066,30 @@ pub async fn migrate(conn: &Connection) -> libsql::Result<()> {
         conn.execute("ALTER TABLE media_item ADD COLUMN format_json TEXT", ())
             .await?;
     }
-    // 回填：只写 `album_group IS NULL` 的行（幂等；不覆盖已写入的值）。
-    conn.execute(
-        "UPDATE media_item AS i SET album_group = (
-             SELECT m.group_id FROM media_message m
-              WHERE m.channel_id || ':' || m.message_id = i.ref AND m.group_id IS NOT NULL
-              LIMIT 1)
-          WHERE i.source = 'tg' AND i.album_group IS NULL
-            AND EXISTS (SELECT 1 FROM media_message m
-                         WHERE m.channel_id || ':' || m.message_id = i.ref
-                           AND m.group_id IS NOT NULL)",
-        (),
-    )
-    .await?;
+    boot_migrate_stage("legacy_alter_chain", t_stage, String::new());
+    let t_stage = Instant::now();
+    let (album_skipped, album_changed) = match backfill_item_album_group_once(conn).await {
+        Ok(result) => result,
+        Err(e) => {
+            eprintln!("[media] album_group backfill failed (non-fatal): {e}");
+            (false, 0)
+        }
+    };
+    boot_migrate_stage(
+        "album_group_backfill",
+        t_stage,
+        format!(
+            "skipped={} changed={}",
+            if album_skipped { 1 } else { 0 },
+            album_changed
+        ),
+    );
     conn.execute(
         "CREATE INDEX IF NOT EXISTS idx_media_item_album_group ON media_item(album_group)",
         (),
     )
     .await?;
+    let t_stage = Instant::now();
     // 旧库兼容：media_item 补 source_title 列（D24-A / BUG-310）。
     //
     // `source_title` 是**只读的来源事实字段**：记录这条内容**第一次**被写下的名字
@@ -2745,6 +2892,8 @@ pub async fn migrate(conn: &Connection) -> libsql::Result<()> {
     )
     .await?;
 
+    boot_migrate_stage("marker_backfills", t_stage, String::new());
+    let t_stage = Instant::now();
     // ── BUG-113 ①：条目尺寸回填（一次性，幂等）──
     //
     // `media_item.width/height` 列存在但**从未被写**（活库 715/715 为 NULL）。
@@ -2757,6 +2906,7 @@ pub async fn migrate(conn: &Connection) -> libsql::Result<()> {
     // 迁移「执行成功但什么也没做」是最难发现的一类空转。改成 Rust 侧显式两步：
     // 先取待补行，再逐条点查（本地 sqlite，715 行 <100ms，启动时一次）。
     let dims_filled = backfill_item_dims_from_messages(conn).await?;
+    boot_migrate_stage("dims_backfill", t_stage, format!("filled={dims_filled}"));
     if dims_filled > 0 {
         eprintln!("[media] BUG-113: backfilled item dimensions for {dims_filled} row(s)");
     }
@@ -13668,6 +13818,111 @@ pub fn top_level_dirs(root: &Path) -> Vec<(PathBuf, String)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// M4：album_group 回填只填空、不覆盖；完成后标记收口，warm 启动整段跳过。
+    #[tokio::test]
+    async fn album_group_backfill_is_one_shot_and_only_fills_blanks_m4() {
+        let s = Store::open(tmp_db("album_group_backfill_one_shot_m4")).await.unwrap();
+        let conn = &s.conn;
+        conn.execute(
+            "DELETE FROM app_setting WHERE key = ?1",
+            params![ALBUM_GROUP_BACKFILL_MIG],
+        )
+        .await
+        .unwrap();
+        conn.execute("DELETE FROM media_item", ()).await.unwrap();
+        conn.execute("DELETE FROM media_message", ()).await.unwrap();
+        conn.execute(
+            "INSERT INTO media_message (channel_id, message_id, caption, created_at, group_id)
+             VALUES (-100, 1, 'caption', 0, 9001)",
+            (),
+        )
+        .await
+        .unwrap();
+        conn.execute(
+            "INSERT INTO media_item (source, ref, title, kind, added_at)
+             VALUES ('tg', '-100:1', 'blank', 'video', 0)",
+            (),
+        )
+        .await
+        .unwrap();
+        conn.execute(
+            "INSERT INTO media_item (source, ref, title, kind, added_at, album_group)
+             VALUES ('tg', '-100:2', 'already', 'video', 0, 777)",
+            (),
+        )
+        .await
+        .unwrap();
+
+        let (skipped, changed) = backfill_item_album_group_once(conn).await.unwrap();
+        assert_eq!((skipped, changed), (false, 1), "首次只补一行空值");
+
+        let rows = {
+            let stmt = conn
+                .prepare("SELECT ref, album_group FROM media_item ORDER BY ref")
+                .await
+                .unwrap();
+            let mut rows = stmt.query(()).await.unwrap();
+            let mut out = Vec::new();
+            while let Some(r) = rows.next().await.unwrap() {
+                out.push((r.get::<String>(0).unwrap(), r.get::<Option<i64>>(1).unwrap()));
+            }
+            out
+        };
+        assert_eq!(rows, vec![
+            ("-100:1".to_string(), Some(9001)),
+            ("-100:2".to_string(), Some(777)),
+        ], "只填空值，用户/入库已写的组号不被覆盖");
+
+        let (skipped2, changed2) = backfill_item_album_group_once(conn).await.unwrap();
+        assert_eq!((skipped2, changed2), (true, 0), "标记存在后 warm 启动必须整段跳过");
+    }
+
+    /// M4：没有待回填行时也要写标记；warm 启动不得再次扫描流水表。
+    #[tokio::test]
+    async fn album_group_backfill_marks_done_without_pending_rows_m4() {
+        let s = Store::open(tmp_db("album_group_backfill_no_pending_m4")).await.unwrap();
+        let conn = &s.conn;
+        conn.execute(
+            "DELETE FROM app_setting WHERE key = ?1",
+            params![ALBUM_GROUP_BACKFILL_MIG],
+        )
+        .await
+        .unwrap();
+        conn.execute("DELETE FROM media_item", ()).await.unwrap();
+        conn.execute(
+            "INSERT INTO media_message (channel_id, message_id, caption, created_at, group_id)
+             VALUES (-100, 99, 'caption', 0, 12345)",
+            (),
+        )
+        .await
+        .unwrap();
+
+        let (skipped, changed) = backfill_item_album_group_once(conn).await.unwrap();
+        assert_eq!((skipped, changed), (false, 0));
+        assert!(mig_flag_done(conn, ALBUM_GROUP_BACKFILL_MIG).await.unwrap());
+    }
+
+    /// M4 库副本验收：`ORIG_BOOT_PROFILE_DB` 指向可写的媒体库副本时，
+    /// warm 启动必须已收口，再调一次回填也必须 `skipped=1` 且在预算内。
+    #[tokio::test]
+    #[ignore = "set ORIG_BOOT_PROFILE_DB to a disposable media library copy"]
+    async fn album_group_backfill_warm_profile_is_under_budget_m4() {
+        let Ok(path) = std::env::var("ORIG_BOOT_PROFILE_DB") else {
+            eprintln!("SKIP album_group_backfill_warm_profile_is_under_budget_m4: no profile db");
+            return
+        };
+        let s = Store::open(path).await.unwrap();
+        assert!(mig_flag_done(&s.conn, ALBUM_GROUP_BACKFILL_MIG).await.unwrap());
+        let started = Instant::now();
+        let (skipped, changed) = backfill_item_album_group_once(&s.conn).await.unwrap();
+        let elapsed_ms = started.elapsed().as_millis() as u64;
+        assert_eq!((skipped, changed), (true, 0), "warm 库不得再次回填");
+        assert!(
+            elapsed_ms < boot_stage_budget_ms("album_group_backfill"),
+            "warm album_group 回填 {elapsed_ms}ms 超出预算"
+        );
+    }
 
     /// 2026-12-11：名单只有黑/白/中间三态，非法值归 black，绝不建第四态。
     #[test]

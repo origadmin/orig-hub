@@ -1,11 +1,11 @@
 ---
-status: draft
+status: implemented
 topic: governance
 module: engine+shell
 date: 2026-12-19
-decided-by: —
-decided-at: —
-landed-in: 无（本次只做多人评审与库副本实证，不改产品代码）
+decided-by: 用户裁定 M1–M4；AI 按 A 方案实施
+decided-at: 2026-12-19
+landed-in: download-engine/crates/orig-media/src/media.rs；tauri-shell/verify/verify_startup_migration_gate.cjs；tauri-shell/verify/MANIFEST.md；docs/design/specs/boot-stage-timing.md
 superseded-by: —
 scope: daemon 冷启动 30.464s 的具体归因、可拆/可移/可改边界与判据；承接 `startup-flow-assessment-2026-12-19.md`，不改 TG/ffmpeg 启动语义
 enforced-by: scripts/check-multi-review.py；后续实施须由 boot-stage-timing 规格与 verifier-first 判据守卫
@@ -100,3 +100,16 @@ created: 2026-12-19
 | `M2` | 用户裁定：首次迁移可慢，后续必须快；超预算必须被检测，不能静默等 30s | `boot-stage-timing.md` M4 / I3 / I4 / §7；本文 §4/§5 A | 2026-12-19 用户「第一次慢->后续不需要快,这样不行吗? 出问题检测慢.」 |
 | `M3` | 项目已有 `app_setting.mig.*` 收口范式（`media.rs:420-427/477-479`），9 个标记已生效；缺标记的是 `album_group`（`media.rs:1928-1940`），所以修法是补标记而不是改“幂等”定义 | 本文 §2.1/§4；`media.rs:319-356` | 2026-12-19 库副本实证与标记查询 |
 | `M4` | 建议 A 执行顺序：一次性标记 + 映射改写 + 六子 stage + SLOW 预算；BUG-304/1076/309 后台化单列后续 | 本文 §5；`boot-stage-timing.md §7` | 三视角评审合并 |
+
+## 7. 实施结果与实证
+
+| 层 | 结果 | 证据 |
+|---|---|---|
+| 一次性收口 | `mig.album_group_backfill_v1` 写入 `app_setting`；pending 为空也写标记；二次调用直接 `skipped=1` | `media.rs::backfill_item_album_group_once`；单测 `album_group_backfill_is_one_shot_and_only_fills_blanks_m4` / `album_group_backfill_marks_done_without_pending_rows_m4` |
+| 索引友好 | 去掉 `channel_id || ':' || message_id` 相关子查询，改为「待填 id/ref → 一次扫流水建映射 → 按 id 只填空」 | `verify_startup_migration_gate.cjs` A4/A5/A6；`--teeth` T2 装回旧 SQL 必红 |
+| 子 stage / SLOW | 六个具名 stage 各有 200ms 预算；超预算打 `[store][boot][SLOW] stage/actual_ms/budget_ms/baseline` | `verify_startup_migration_gate.cjs` 常态 15/15 + teeth 6/6；旧 `verify_bug1217_boot_stage_timing.cjs --teeth` 15/15 |
+| 编译 / 单测 | `cargo check -p orig-daemon -p orig-media` PASS；`cargo test -p orig-media --lib -- --test-threads=4` 578 passed / 0 failed / 1 ignored | `.workbuddy-ai/evidence/orig-media-full-tests-final-2026-12-19.txt` |
+| 库副本首次打开 | `album_group_backfill elapsed_ms=423 budget_ms=200 skipped=0 changed=0`，SLOW 行实际出现，证明预算检测有牙 | `.workbuddy-ai/evidence/startup-warm-profile-2026-12-19.txt` |
+| 库副本 warm 复开 | `album_group_backfill elapsed_ms=0 skipped=1 changed=0`；`schema migrations done` 从 30464ms 降到 86ms，无 SLOW | `.workbuddy-ai/evidence/startup-warm-profile-second-open-2026-12-19.txt` |
+
+首次打开 423ms 属「一次性迁移可慢」，SLOW 是预期信号；warm 复开 0ms 是本次用户裁定的硬判据。BUG-304/1076/309 仍保持原顺序，未与首修捆绑。
