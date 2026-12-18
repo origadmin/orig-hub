@@ -14,7 +14,7 @@
  *   2. 所有请求路径必须落在 `/api/plugin/<id>/`（`pluginRequest` 直接 reject 越界路径）；
  *   3. 未知 `type` / 未知 `layout` 一律**报错而不是猜**（猜出来的渲染 = 静默错误）。
  */
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { useTranslation } from '../i18n'
 import type {
@@ -703,60 +703,62 @@ export function TemplateRenderer({ pluginId, template, pageTitle, onAfterSave, c
           {actionResult}
         </div>
       ) : null}
-      {/* BUG-1150：列表查询筛选栏。card/table 通用能力，零逐插件分支；
-          对已加载行本地过滤，源站不需要搜索端点。 */}
-      {searchable && !error ? (
-        <div className="flex shrink-0 items-center gap-2" data-testid="plugin-search-bar">
-          <input
-            type="search"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder={template.search?.placeholder ?? t('plugin.searchPlaceholder')}
-            aria-label={t('plugin.searchPlaceholder')}
-            data-testid="plugin-search-input"
-            className={`${TOOLBAR_FIELD_HEIGHT} min-w-0 flex-1 rounded-md border border-border-subtle bg-surface-1 px-2.5 text-[12px] text-fg-strong outline-none placeholder:text-fg-soft focus:border-accent`}
-          />
-          {query.trim() ? (
-            <button
-              type="button"
-              onClick={() => setQuery('')}
-              data-testid="plugin-search-clear"
-              className="shrink-0 text-[12px] text-accent hover:underline"
-            >
-              {t('common.clear')}
-            </button>
-          ) : null}
-          <span className="shrink-0 text-[11px] text-fg-soft" data-testid="plugin-search-count">
-            {query.trim() ? `${filteredRows.length}/${rows.length}` : `${rows.length}`}
-          </span>
-        </div>
-      ) : null}
-      {/* BUG-1385 G3：filters 是源站筛选（写入数据源路径），search 仍只过滤已加载行。 */}
-      {template.filters?.length ? (
-        <form
-          className="flex shrink-0 flex-wrap items-end gap-2"
-          data-testid="plugin-filter-bar"
-          onSubmit={(e) => {
-            e.preventDefault()
-            setFilterValues({ ...filterDraft })
-            setPage(1)
-          }}
-        >
-          {template.filters.map((f) => (
-            <label key={f.key} className="flex min-w-[10rem] flex-1 flex-col gap-1">
-              <span className="text-[11px] text-fg-soft">{f.label ?? f.key}</span>
+      {/* BUG-1385 P3：筛选/搜索收进一条紧凑工具条，禁止各自独占整行把三栏挤到屏幕下半。 */}
+      {(searchable || template.filters?.length) && !error ? (
+        <div className="flex shrink-0 flex-wrap items-end gap-2" data-testid="plugin-toolbar-row">
+          {searchable ? (
+            <div className="flex min-w-[12rem] flex-1 items-center gap-2" data-testid="plugin-search-bar">
               <input
-                type="text"
-                value={filterDraft[f.key] ?? ''}
-                onChange={(e) => setFilterDraft((prev) => ({ ...prev, [f.key]: e.target.value }))}
-                placeholder={f.placeholder ?? ''}
-                data-testid={`plugin-filter-${f.key}`}
-                className={`${TOOLBAR_FIELD_HEIGHT} w-full rounded-md border border-border-subtle bg-surface-1 px-2.5 text-[12px] text-fg-strong outline-none placeholder:text-fg-soft focus:border-accent`}
+                type="search"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder={template.search?.placeholder ?? t('plugin.searchPlaceholder')}
+                aria-label={t('plugin.searchPlaceholder')}
+                data-testid="plugin-search-input"
+                className={`${TOOLBAR_FIELD_HEIGHT} min-w-0 flex-1 rounded-md border border-border-subtle bg-surface-1 px-2.5 text-[12px] text-fg-strong outline-none placeholder:text-fg-soft focus:border-accent`}
               />
-            </label>
-          ))}
-          <Button size="xs" variant="secondary" type="submit" data-testid="plugin-filter-apply">筛选</Button>
-        </form>
+              {query.trim() ? (
+                <button
+                  type="button"
+                  onClick={() => setQuery('')}
+                  data-testid="plugin-search-clear"
+                  className="shrink-0 text-[12px] text-accent hover:underline"
+                >
+                  {t('common.clear')}
+                </button>
+              ) : null}
+              <span className="shrink-0 text-[11px] text-fg-soft" data-testid="plugin-search-count">
+                {query.trim() ? `${filteredRows.length}/${rows.length}` : `${rows.length}`}
+              </span>
+            </div>
+          ) : null}
+          {template.filters?.length ? (
+            <form
+              className="flex min-w-[14rem] flex-1 flex-wrap items-end gap-2"
+              data-testid="plugin-filter-bar"
+              onSubmit={(e) => {
+                e.preventDefault()
+                setFilterValues({ ...filterDraft })
+                setPage(1)
+              }}
+            >
+              {template.filters.map((f) => (
+                <label key={f.key} className="flex min-w-[10rem] flex-1 flex-col gap-1">
+                  <span className="text-[11px] text-fg-soft">{f.label ?? f.key}</span>
+                  <input
+                    type="text"
+                    value={filterDraft[f.key] ?? ''}
+                    onChange={(e) => setFilterDraft((prev) => ({ ...prev, [f.key]: e.target.value }))}
+                    placeholder={f.placeholder ?? ''}
+                    data-testid={`plugin-filter-${f.key}`}
+                    className={`${TOOLBAR_FIELD_HEIGHT} w-full rounded-md border border-border-subtle bg-surface-1 px-2.5 text-[12px] text-fg-strong outline-none placeholder:text-fg-soft focus:border-accent`}
+                  />
+                </label>
+              ))}
+              <Button size="xs" variant="secondary" type="submit" data-testid="plugin-filter-apply">筛选</Button>
+            </form>
+          ) : null}
+        </div>
       ) : null}
       {template.layout === 'table' ? (
         <TableLayout
@@ -1090,15 +1092,19 @@ function IngestFlowDialog(props: {
               ? `${String(detailTitle)}${Array.isArray(episodeCount) ? ` · 共 ${episodeCount.length} 集` : ''}`
               : '请确认入库范围'}
         </p>
-        <div className="mt-4 flex flex-col gap-3">
+        {/* BUG-1385 P3：label 改 grid 两列 + min-w-0，长标签（如「回溯天数（1-3650）」）
+            不再被旧 w-24 固定宽挤压错位。 */}
+        <div className="mt-4 grid grid-cols-[minmax(7rem,auto)_minmax(0,1fr)] items-center gap-x-3 gap-y-3 text-xs text-fg-mid">
           {flow.fields.map((f) => {
             const opts = f.options ?? fieldOptions[f.key]
             return (
-              <label key={f.key} className="flex items-center gap-3 text-xs text-fg-mid">
-                <span className="w-24 shrink-0">{f.label ?? f.key}</span>
+              <Fragment key={f.key}>
+                <label className="min-w-0 break-words" data-testid="plugin-ingest-field-label" htmlFor={`plugin-ingest-field-${f.key}`}>
+                  {f.label ?? f.key}
+                </label>
                 {opts && opts.length > 0 ? (
                   <NativeSelect
-                    className="w-full"
+                    className="w-full min-w-0"
                     value={form[f.key] ?? ''}
                     disabled={submitting}
                     onChange={(val) => setForm((prev) => ({ ...prev, [f.key]: val }))}
@@ -1108,14 +1114,16 @@ function IngestFlowDialog(props: {
                   />
                 ) : (
                   <Input
+                    id={`plugin-ingest-field-${f.key}`}
                     type={f.type === 'number' ? 'number' : 'text'}
                     value={form[f.key] ?? ''}
                     disabled={submitting}
                     data-testid={`plugin-ingest-field-${f.key}`}
+                    className="min-w-0 w-full"
                     onChange={(e) => setForm((prev) => ({ ...prev, [f.key]: e.target.value }))}
                   />
                 )}
-              </label>
+              </Fragment>
             )
           })}
         </div>
@@ -1989,36 +1997,12 @@ function TreeStreamLayout({
   const detailSrc = (detail ?? {}) as Record<string, unknown>
 
   return (
-    <div
-      className="grid min-h-0 flex-1 grid-cols-[minmax(11rem,18%)_minmax(0,1fr)_minmax(13rem,26%)] gap-3"
-      data-testid="plugin-tree-stream"
-    >
-      {/* BUG-1385 顶栏全局搜索：跨三栏，keyword 注入 topSearch.path 走源站查询。 */}
-      {config.topSearch ? (
-        <div className="col-span-3 flex shrink-0 items-center gap-2" data-testid="plugin-top-search">
-          <input
-            type="search"
-            value={topKeyword}
-            data-testid="plugin-top-search-input"
-            placeholder={config.topSearch.placeholder ?? '搜索'}
-            onChange={(e) => setTopKeyword(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key !== 'Enter' || !topKeyword.trim()) return
-              const param = config.topSearch!.keywordParam ?? 'keyword'
-              const sep = config.topSearch!.path.includes('?') ? '&' : '?'
-              const path = `${config.topSearch!.path}${sep}${param}=${encodeURIComponent(topKeyword.trim())}`
-              void pluginRequest<unknown>(pluginId, path)
-                .then((body) => {
-                  const items = Array.isArray(body) ? body : (body as { items?: unknown } | null)?.items
-                  setStreamRows(Array.isArray(items) ? (items as Record<string, unknown>[]) : [])
-                  setActiveRow(null)
-                })
-                .catch(() => setStreamRows([]))
-            }}
-            className="w-full rounded-md border border-border-subtle bg-surface-2 px-3 py-1.5 text-xs text-fg-strong placeholder:text-fg-soft focus:border-accent focus:outline-none"
-          />
-        </div>
-      ) : null}
+    <div className="flex min-h-0 flex-1 flex-col gap-3" data-testid="plugin-tree-stream-root">
+      {/* BUG-1385 P3：三栏占满高度；全局搜索收进内容栏头部下的一行，不再全宽独占。 */}
+      <div
+        className="grid min-h-0 flex-1 grid-cols-[minmax(12rem,20%)_minmax(0,1fr)_minmax(14rem,24%)] gap-3"
+        data-testid="plugin-tree-stream"
+      >
       <div className="flex min-h-0 flex-col overflow-hidden rounded-md border border-border-subtle" data-testid="plugin-tree-pane">
         <div className="flex shrink-0 items-center gap-1 border-b border-border-subtle px-2 py-1.5">
           <span className="text-[12px] font-medium text-fg-strong">频道</span>
@@ -2116,6 +2100,32 @@ function TreeStreamLayout({
             })}
           </div>
         </div>
+        {/* BUG-1385 P3：全局搜索从整行挪进内容栏，紧凑单行，不再全宽独占。 */}
+        {config.topSearch ? (
+          <div className="flex shrink-0 items-center gap-2 border-b border-border-subtle px-2 py-1.5" data-testid="plugin-top-search">
+            <input
+              type="search"
+              value={topKeyword}
+              data-testid="plugin-top-search-input"
+              placeholder={config.topSearch.placeholder ?? '搜索'}
+              onChange={(e) => setTopKeyword(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key !== 'Enter' || !topKeyword.trim()) return
+                const param = config.topSearch!.keywordParam ?? 'keyword'
+                const sep = config.topSearch!.path.includes('?') ? '&' : '?'
+                const path = `${config.topSearch!.path}${sep}${param}=${encodeURIComponent(topKeyword.trim())}`
+                void pluginRequest<unknown>(pluginId, path)
+                  .then((body) => {
+                    const items = Array.isArray(body) ? body : (body as { items?: unknown } | null)?.items
+                    setStreamRows(Array.isArray(items) ? (items as Record<string, unknown>[]) : [])
+                    setActiveRow(null)
+                  })
+                  .catch(() => setStreamRows([]))
+              }}
+              className="min-w-0 flex-1 rounded-md border border-border-subtle bg-surface-2 px-2.5 py-1 text-xs text-fg-strong placeholder:text-fg-soft focus:border-accent focus:outline-none"
+            />
+          </div>
+        ) : null}
         <div className="min-h-0 flex-1 overflow-auto p-1.5">
           {!streamReady ? (
             <div className="py-10 text-center text-xs text-fg-soft" data-testid="plugin-stream-hint">请选择左侧频道</div>
@@ -2163,58 +2173,73 @@ function TreeStreamLayout({
                       key={rid}
                       data-testid="plugin-stream-row"
                       onClick={() => setActiveRow(row)}
-                      className={`mb-1 flex cursor-pointer items-center gap-2 rounded px-2 py-1.5 text-xs ${
+                      className={`mb-1 flex cursor-pointer flex-col gap-1 rounded px-2 py-1.5 text-xs ${
                         active ? 'bg-accent/10' : 'hover:bg-surface-2'
                       }`}
                     >
-                      {selection ? (
-                        <input
-                          type="checkbox"
-                          className="h-4 w-4 shrink-0"
-                          data-testid="plugin-selection-checkbox"
-                          checked={Boolean(selectedRows[rid])}
-                          onClick={(e) => e.stopPropagation()}
-                          onChange={() => onToggleSelected(row)}
-                        />
-                      ) : null}
-                      <div className="min-w-0 flex-1">
-                        {streamCols.length > 0 ? (
-                          <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
-                            {streamCols.map((c) => (
-                              <span
-                                key={c.key}
-                                className={c.type === 'title' ? 'truncate text-fg-strong' : 'text-fg-soft'}
-                                data-testid={`plugin-stream-cell-${c.key}`}
-                                title={String(row[c.key] ?? '')}
-                              >
-                                {c.label ? `${c.label} ` : ''}{renderValue(c.type ?? 'text', row[c.key])}
-                              </span>
-                            ))}
-                          </div>
-                        ) : (
-                          <span className="truncate text-fg-strong" title={title}>{title}</span>
-                        )}
-                      </div>
-                      {(config.stream.actions ?? []).map((a) => {
-                        const key = `${rid}:${a.id}`
-                        const busy = busyKeys.has(key)
-                        return (
-                          <Button
-                            key={a.id}
-                            data-testid={`plugin-action-${a.id}`}
-                            disabled={busy}
-                            aria-busy={busy}
-                            size="xs"
-                            variant="secondary"
-                            onClick={(e) => {
-                              e.stopPropagation()
-                              onAction(resolveRowAction(a, row), key, `${a.label ?? a.id} · ${title}`, row, selectedRefs)
-                            }}
+                      {/* BUG-1385 P3 主行：勾选 + 标题 + 类型徽标，标题独占剩余宽度。 */}
+                      <div className="flex min-w-0 items-center gap-2" data-testid="plugin-stream-row-main">
+                        {selection ? (
+                          <input
+                            type="checkbox"
+                            className="h-4 w-4 shrink-0"
+                            data-testid="plugin-selection-checkbox"
+                            checked={Boolean(selectedRows[rid])}
+                            onClick={(e) => e.stopPropagation()}
+                            onChange={() => onToggleSelected(row)}
+                          />
+                        ) : null}
+                        <span className="min-w-0 flex-1 truncate text-fg-strong" title={title} data-testid="plugin-stream-cell-title">
+                          {title}
+                        </span>
+                        {streamCols.filter((c) => c.type === 'badge').map((c) => (
+                          <span
+                            key={c.key}
+                            className="shrink-0 text-fg-soft"
+                            data-testid={`plugin-stream-cell-${c.key}`}
+                            title={String(row[c.key] ?? '')}
                           >
-                            {a.label ?? a.id}{busy ? '…' : ''}
-                          </Button>
-                        )
-                      })}
+                            {renderValue(c.type ?? 'text', row[c.key])}
+                          </span>
+                        ))}
+                      </div>
+                      {/* BUG-1385 P3 次行：元信息居左、动作居右，不再与主行挤成乱麻。 */}
+                      <div className="flex min-w-0 flex-wrap items-center justify-between gap-2" data-testid="plugin-stream-row-meta">
+                        <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-0.5 text-fg-soft">
+                          {streamCols.filter((c) => c.type !== 'title' && c.type !== 'badge').map((c) => (
+                            <span
+                              key={c.key}
+                              className="truncate"
+                              data-testid={`plugin-stream-cell-${c.key}`}
+                              title={String(row[c.key] ?? '')}
+                            >
+                              {c.label ? `${c.label} ` : ''}{renderValue(c.type ?? 'text', row[c.key])}
+                            </span>
+                          ))}
+                        </div>
+                        <div className="flex shrink-0 items-center gap-1" data-testid="plugin-stream-row-actions">
+                          {(config.stream.actions ?? []).map((a) => {
+                            const key = `${rid}:${a.id}`
+                            const busy = busyKeys.has(key)
+                            return (
+                              <Button
+                                key={a.id}
+                                data-testid={`plugin-action-${a.id}`}
+                                disabled={busy}
+                                aria-busy={busy}
+                                size="xs"
+                                variant="secondary"
+                                onClick={(e) => {
+                                  e.stopPropagation()
+                                  onAction(resolveRowAction(a, row), key, `${a.label ?? a.id} · ${title}`, row, selectedRefs)
+                                }}
+                              >
+                                {a.label ?? a.id}{busy ? '…' : ''}
+                              </Button>
+                            )
+                          })}
+                        </div>
+                      </div>
                     </div>
                   )
                 })}
@@ -2271,6 +2296,7 @@ function TreeStreamLayout({
             )
           ) : null}
         </div>
+      </div>
       </div>
     </div>
   )
