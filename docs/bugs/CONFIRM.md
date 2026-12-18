@@ -1287,3 +1287,14 @@ BUG-1386 A1= A2= A3=
 ## 六十六、2026-12-19 BUG-1388 判 NG 退回 + 多人评估（EE 新规 FCL）
 
 用户对 bin `8b9b972f` 判 NG：`e9cecf25` 的 nowrap 修复引入新破坏——截图见 `239 MB` 压成上下两行、`12/17 08:56` 拆成两行。用户裁定为整体布局设计问题，要求学 EE 新规（FCL）并多人评估。按三视角独立评审（布局/FCL/判据），结论落 `docs/design/decisions/tg-card-meta-layout-assessment-2026-12-19.md`：① 布局根因＝nowrap 只禁 item 跨行、不禁 item 内文字断行，事实字段缺 shrink-0/whitespace-nowrap；② FCL 缺口＝display[] 无 order/slot/wrap/narrow，无机器布局契约（违反 R1），建议既有 tg 契约补四字段 + check_layout；③ 判据假绿（核心）＝`verify_bug1388_status_slot.cjs` harness 手工给每个字段加了 shrink-0，测的是不可能坏的替身，全绿却漏真破坏，须重写用真实字段 class + per-field 单行/nowrap/块高断言 + DOM 等价守卫。BUG-1388 已 NG 退回 OPEN / stage:分析 + WAIT:USER，待用户从决策档 §6 三选项（A 全套推荐 / B 仅布局+判据 / C 仅当前截图）拍板后重做。本轮未改代码、未再出 bin。
+
+
+## 六十七、2026-12-19 BUG-1388 用户选 A：布局根治 + 判据重写落地
+
+用户原话：「多人Review规则也一样使用. A」。已将多人独立评审制度化（`docs/standards/multi-review.md` + `scripts/check-multi-review.py`，self 5/5、真实档 9/9），FCL display 增 `layout` 四字段与 `check_layout()` 守卫（self PASS、真实 21 contracts PASS），两件先行提交 `3daf901f`。
+
+判据先行：`scripts/verify_bug1388_status_slot.py` 重写为 23 项静态判据，旧实现 `6/23` 红；`tauri-shell/verify/verify_bug1388_status_slot.cjs` 改为 dev Vite 页动态 import 真实 `TgCard.tsx`/`TgMediaCard.tsx`，React 渲染真实 `TgMetaLine` + `cardMetaFields`，不再手工给替身字段补类。判据提交 `1e265689`。
+
+根治实现 `d7ae42fe`：`TG_META_LINE_CLASS = flex w-fit flex-nowrap`（不写 `max-w-full`，否则 status 被钳到块外）、`TG_META_ATOM_CLASS = shrink-0 whitespace-nowrap` 包住所有非 channel 事实字段、`TG_META_CHANNEL_CLASS = inline-block min-w-0 max-w-[180px] truncate` 作为唯一收缩点（固定 px，不用百分比，避免与 `w-fit` 循环依赖留下 32px 尾隙）；`TgCardDetail` 改用同一 `TgMetaLine(cardMetaFields(... includeMessageId))`，不再手写第二套 meta p。
+
+验收实数：静态 `23/23`、self `8/8`、teeth `7/7`；真 DOM `self 7/7`、`teeth 4/4`、`live 77/77`（900/375/320/190 四宽度逐字段单行、top 一致、块高 18px、status 末位贴块尾、channel 窄容器真截断）；卡片标准三面零差异、契约 21/21、BUG-1387 静态 18/18 + 纯函数 10/10、`tsc --noEmit` 通过。规则文档 `docs/rules/tg-card-standard.md`、决策档与 `tauri-shell/verify/MANIFEST.md` 已同步。尚未出 bin，下一步按交付链更新 `bin/orig-hub.exe` 后交用户双击验收。

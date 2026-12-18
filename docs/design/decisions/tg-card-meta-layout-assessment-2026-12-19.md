@@ -1,13 +1,13 @@
 ---
-status: draft
+status: implemented
 topic: ux
 module: shell
 date: 2026-12-19
-decided-by: 待用户拍板（三选项见 §6）
-decided-at: 待定
-landed-in: 未落地——本档为多人评估交付物，代码改动待拍板；BUG-1388 判 NG 退回重做
+decided-by: 用户（2026-12-19 明确选择 A：全套实施）
+decided-at: 2026-12-19
+landed-in: d7ae42fe（布局根治 + 判据重写）；FCL 布局契约与多人评审规则见 3daf901f；bin 待交付验收
 scope: TG 卡片元信息行排布（status「已缓存」位置一致性）；含 FCL 契约化与判据防假绿；不含按钮位置/三面结构重写
-enforced-by: 待落地（见 §4 判据加固 + §5 FCL 最小契约）
+enforced-by: scripts/verify_bug1388_status_slot.py、tauri-shell/verify/verify_bug1388_status_slot.cjs、scripts/check-fcs.py、scripts/check-multi-review.py
 ref: git-bug BUG-1388 (d7af241) NG；docs/standards/feature-contract/00-STANDARD.md (FCL R1/R2/R3)；docs/rules/tg-card-standard.md meta 行；commit e9cecf25（被判 NG 的 nowrap 修复）
 created: 2026-12-19
 ---
@@ -60,7 +60,14 @@ created: 2026-12-19
 - 标签行整体下移（排他）不改变块内字段的上述判据。
 - 判据 harness 的字段 class 与真实 `cardMetaFields` 逐字一致；S5 变异覆盖「nowrap 下事实字段可断行」必红。
 
-## 6. 待拍板项（三选一）
+实施时按真栈几何细化两条手段（不改变上述可观察判据）：
+
+- meta 块用 `w-fit flex-nowrap`，**不写** `max-w-full`；写死容器上限会把 status 钳到块外，实测 status 右缘离块尾 32px。
+- channel 上限用固定 px（`max-w-[180px]`），**不用百分比**；百分比按未截断宽度参与 `w-fit` 计算，截断生效后同样留下尾部空隙。
+
+## 6. 待拍板项（三选一，用户已选 A）
+
+用户原话：「多人Review规则也一样使用. A」——multi-review 规则已独立落档并挂载门禁，本档按 A 全套实施。
 
 | 选项 | 内容 | 取舍 |
 |---|---|---|

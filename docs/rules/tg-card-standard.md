@@ -55,8 +55,10 @@ className、动作按钮的 `data-card-action` 序列与 className 必须**完�
 | `tile`（96×96）/ `w-40` 封面 / `min-h-32` / `aspect-square` 宫格 | **废除** |
 | 标题 | `TG_CARD_SPEC.titleClass` = `min-w-0 truncate text-[13px] font-medium text-fg-strong`，一律单行截断 |
 | 标签 | `TG_TAG_CHIP_CLASS`，一律彩色芯片；**禁止 `标签： #xxx` 纯文本** |
-| meta 行 | `TG_META_LINE_CLASS` = `flex flex-nowrap text-[12px] text-muted`，字段由 `cardMetaFields()` 构造；整块不拆散，可变长字段（频道名 `max-w-[45%] min-w-0 truncate`）承担收缩 |
-| 状态段（已缓存） | `TG_META_ORDER` 末位 `status`，在 `TgMetaLine` 内固定为 `shrink-0 whitespace-nowrap` 尾槽——不换行、不压缩消失；标签行整体下移（排他）由外层块承担，不视为状态漂移（BUG-1388） |
+| meta 行 | `TG_META_LINE_CLASS` = `flex w-fit flex-nowrap text-[12px] text-muted`，块宽由内容决定，块内不拆散；禁止 `max-w-full`（会把 status 钳到块外）。字段由 `cardMetaFields()` 构造，折叠行与详情都走 `TgMetaLine` |
+| 事实字段 | `TG_META_ATOM_CLASS` = `shrink-0 whitespace-nowrap`，由 `TgMetaLine` 包住所有非 channel 字段；size/duration/date/status 不得在空格处断行（BUG-1388 二次 NG 根治） |
+| channel 唯一收缩点 | `TG_META_CHANNEL_CLASS` = `inline-block min-w-0 max-w-[180px] truncate`；上限必须是固定 px，不能用百分比（百分比按未截断宽度参与 `w-fit`，留下尾部空隙） |
+| 状态段（已缓存） | `TG_META_ORDER` 末位 `status`，与其他事实字段同走原子槽，恒贴块尾；不再给 status 单独特判。标签行整体下移（排他）由外层块承担，不视为状态漂移 |
 | 正文 | `TG_CARD_SPEC.bodyClass`，**只在展开详情出现**，折叠行不显示 caption 全文 |
 | 按钮 | `TG_CARD_SPEC.actionClass` |
 
@@ -116,7 +118,8 @@ className、动作按钮的 `data-card-action` 序列与 className 必须**完�
 | `album-cover-count` 数字角标、`albumExpandHint` 通栏底条 | 相册数量只由 `TgAlbumChip` 表达 |
 | `album-grid` 宫格 + `tg-album-tile-*` 方片 + ▶/⬇ 覆盖角标（旧：**可点开的二级宫格**） | ★ 2026-11-24 M1：单层缩略图网格（点图看图）；A 面成员行为终止层 `expandable={false}`，不得再展开详情 |
 | 动作按钮塞进 `TgMetaLine`（长标题时随 `flex-wrap` 掉到第二行） | 动作只走 `primaryAction` / `tail` 固定槽，`shrink-0`，meta 行只放事实 |
-| 状态字段随 `flex-wrap` 单独掉到下一行（相册行「已缓存」独占一行，单条行却在行尾——BUG-1388） | meta 行改 `flex-nowrap` 整块不拆散；`status` 固定 `shrink-0 whitespace-nowrap` 尾槽；频道名先截断 |
+| 状态字段随 `flex-wrap` 单独掉到下一行（相册行「已缓存」独占一行，单条行却在行尾——BUG-1388） | meta 块改 `w-fit flex-nowrap` 自包含；所有事实字段统一 `shrink-0 whitespace-nowrap` 原子槽；channel 是唯一固定上限截断槽；status 恒末位贴块尾，不再单独特判 |
+| 只把 status 做成 `shrink-0 whitespace-nowrap`，事实字段仍可断行（`239 MB`、`12/17 08:56` 被拆行——BUG-1388 二次 NG） | 事实字段统一原子化；判据必须渲染真实 `TgMetaLine` + `cardMetaFields`，逐字段验 `getClientRects().length===1`、`white-space:nowrap`、块高恒定，禁用手工补类替身 |
 | 成员容器 / 展开详情再画 `rounded-md border bg-surface/… p-2` | 展开区改 inline 内容段（`data-card-variant="inline"` + 上分隔线 + 间距），实测不得有第二层带边框的 `[data-card-shell]` |
 | 折叠行直出 caption 全文 `whitespace-pre-wrap text-[13px] leading-snug` | 全文只在 `TgCardDetail` |
 | `CaptionText` 在气泡内直接渲染纯 `#` 文本 | 标签统一由 `TgTagChips` 产出 |
