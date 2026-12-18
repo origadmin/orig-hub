@@ -162,7 +162,19 @@ export function tgMetaOrderOf(fields: Partial<Record<TgMetaField, ReactNode>>): 
  * 不在此处 —— 那是 `messageId/channel/type/size/duration/progress/date/status` 之外的
  * 附加簇，调用方在 `<TgMetaLine>` 之后另行追加，不破坏簇内次序。
  */
-export const TG_META_LINE_CLASS = 'mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[12px] text-muted'
+/**
+ * BUG-1388：元信息行**不拆散**——`flex-nowrap` 让整块保持一行。
+ *
+ * 旧值 `flex flex-wrap`：状态段（`status`，`TG_META_ORDER` 末位）在窄容器 / 长标题下
+ * 被 flex-wrap 单独挤到下一行。相册行实测「已缓存」独占第二行，单条命中行却留在
+ * 元信息行尾——同一状态落在不同行，即用户报的「位置不确定」。
+ *
+ * 新口径：整块 nowrap（可变长字段由 `channel` 的 `max-w-[45%] min-w-0 truncate` 收缩），
+ * 状态段在 `TgMetaLine` 内固定为 `shrink-0 whitespace-nowrap` 尾槽——既不被压缩消失，
+ * 也不换行漂移。标签行整体下移（用户允许的「整体显示排他」）由外层块承担，
+ * 与本行内部排布无关，判据不把它误判为破坏。
+ */
+export const TG_META_LINE_CLASS = 'mt-1.5 flex flex-nowrap items-center gap-x-2 text-[12px] text-muted'
 
 export function TgMetaLine({ fields }: { fields: Partial<Record<TgMetaField, ReactNode>> }) {
   const order = tgMetaOrderOf(fields)
@@ -170,7 +182,13 @@ export function TgMetaLine({ fields }: { fields: Partial<Record<TgMetaField, Rea
   return (
     <p className={TG_META_LINE_CLASS}>
       {order.map((k) => (
-        <Fragment key={k}>{fields[k]}</Fragment>
+        <Fragment key={k}>
+          {k === 'status' ? (
+            <span className="shrink-0 whitespace-nowrap">{fields[k]}</span>
+          ) : (
+            fields[k]
+          )}
+        </Fragment>
       ))}
     </p>
   )

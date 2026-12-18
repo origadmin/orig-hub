@@ -1270,3 +1270,10 @@ BUG-1386 A1= A2= A3=
 用户对上一版 bin（`f4e60e231...`）连续 NG「仍然NG,破坏没被修复.」，并确认「破坏」指**按钮位置**——那一版把「监控频道 / 收集规则历史」从标题栏下沉到了内容区新行。根因不是代码：`6ee6d723` 的 rework 代码里按钮已回到 `ContextBar` 标题栏（dev 真栈 `headerMonitor/headerHistory=true`、`actionsRow=false`），但 rework 后未出 bin，用户双击的仍是旧包。
 
 2026-12-18 23:09 出 bin：停 dev + release → `bash scripts/deliver.sh`（`check-delivery PASS`）→ 新 `bin/orig-hub.exe` sha256 `e6dabb29186a7e8d8092b4c41e23132f52319442898eded8793ece5ca8624251`（旧包 `f4e60e231...`）；sidecar 未变（daemon `d6a53935...`、tg `cfd24211...`）。新前端产物 `main-CgyOedQI.js`。首次拉起 TG 再遇 `exit 5`（stderr `<empty>`，`/api/tg/restart` 返回 500），完整 `release stop` + `release run` 后恢复：config 200 / tg health 200，`hub.py release status` daemon 61652 + app 52104 均 UP。
+
+
+## 六十四、2026-12-19 BUG-1388「已缓存」状态位置固定尾槽（用户两图复报）
+
+用户给两张命中列表截图：「内容位置的不确定性，『已缓存』位置两个不一致」。第一张（相册行）「已缓存」独占下一行，第二张（单条命中行）「已缓存」收在元信息行尾。根因：`TgCard.tsx::TG_META_LINE_CLASS` 是 `flex flex-wrap`，状态段是 `TG_META_ORDER` 末位平铺字段，窄容器 / 长标题下被 flex-wrap 单独挤到下一行。用户裁定基础规则＝内容固定位置；允许「整体显示排他」（标签行顶替、原本整体换到第二行），但不允许单个状态字段拆散漂移。
+
+修复（只改共享模板，不动三面结构）：`TG_META_LINE_CLASS` 改 `flex flex-nowrap`；`TgMetaLine` 内 `status` 段固定 `shrink-0 whitespace-nowrap` 尾槽；`cardMetaFields` 的频道名加 `min-w-0` 与既有 `max-w-[45%] truncate` 一起承担收缩。真栈几何（app 编译 Tailwind class + 等价 DOM）：nowrap 在 320/190px 下 status 与 date 恒同行、行高 18px；旧 flex-wrap 在 190px 下 dTop=20px、行高 58px，精确复现漂移。判据静态 11/11（旧 6/11 红）+ self 5/5 + teeth 3/3 + live 6/6；S5 flex-nowrap→flex-wrap 变异 exit 1、字节还原 sha256 一致、复绿。卡片契约 21/21、标准三面零差异、tsc 通过；face_identity/unified_card 的未过项是 dev TG 无数据导致的既有 live 跳过，与本次无关。未出 bin。

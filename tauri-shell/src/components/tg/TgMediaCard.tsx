@@ -58,7 +58,9 @@ export function cardMetaFields(
   const { t, status, albumN } = opts
   return {
     channel: view.channelTitle ? (
-      <span className="max-w-[45%] truncate" title={view.channelTitle}>
+      /* BUG-1388：元信息行 nowrap 后由本字段承担收缩——max-w + min-w-0 + truncate，
+         固定字段（类型/体积/时长/日期）与状态尾槽不再被挤压或换行。 */
+      <span className="max-w-[45%] min-w-0 truncate" title={view.channelTitle}>
         {view.channelTitle}
       </span>
     ) : undefined,
