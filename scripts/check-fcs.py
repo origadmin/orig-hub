@@ -11,6 +11,9 @@ Checks every <contract_root>/**/*.contract.json against:
   D  - deviations are a ratchet: this script does not accept NEW deviations
        silently; baseline is the set recorded at adoption, any *new*
        what-string not in the baseline file fails.
+  L  - optional display[].layout (BUG-1388): meta_order subset of fields,
+       status_slot in meta_order, narrow_fallback subset of meta_order,
+       wrap_strategy in enum. Machine-readable layout contract (FCL R1/R3).
 
 Zero contracts => FAIL (deliberately different from check-page-contract.sh
 which SKIPs). A layer with no contracts is exactly the gap this guard closes.
@@ -97,6 +100,38 @@ def check_fields_provided(contract, label):
     return errs
 
 
+WRAP_STRATEGIES = {"nowrap-atomic", "wrap", "wrap-block"}
+
+
+def check_layout(contract, label):
+    """L: validate optional display[].layout internal consistency (BUG-1388 FCL)."""
+    errs = []
+    for i, d in enumerate(contract.get("display", [])):
+        layout = d.get("layout")
+        if not layout:
+            continue
+        fields = set(d.get("fields", []))
+        order = layout.get("meta_order", [])
+        order_set = set(order)
+        tag = f"[{label}] display[{i}].layout"
+        if not order:
+            errs.append(f"{tag}.meta_order missing/empty")
+        extra = order_set - fields
+        if extra:
+            errs.append(f"{tag}.meta_order has fields not in display.fields: {sorted(extra)}")
+        slot = layout.get("status_slot")
+        if slot and slot not in order_set:
+            errs.append(f"{tag}.status_slot '{slot}' not in meta_order (R1)")
+        fallback = layout.get("narrow_fallback", [])
+        extra_fb = set(fallback) - order_set
+        if extra_fb:
+            errs.append(f"{tag}.narrow_fallback not in meta_order: {sorted(extra_fb)}")
+        wrap = layout.get("wrap_strategy")
+        if wrap and wrap not in WRAP_STRATEGIES:
+            errs.append(f"{tag}.wrap_strategy '{wrap}' not in {sorted(WRAP_STRATEGIES)}")
+    return errs
+
+
 def check_paths(contract, label, root, path_base):
     errs = []
     base = root / path_base
@@ -170,6 +205,7 @@ def run(root, adapter_path):
     for label, c in contracts:
         errs += check_structure(c, label)
         errs += check_fields_provided(c, label)
+        errs += check_layout(c, label)
         errs += check_paths(c, label, root, adapter.get("path_base", "."))
 
     baseline = Path(adapter.get("deviation_baseline", "fcs.deviations.json"))
@@ -213,7 +249,34 @@ def self_test():
         bad["display"][0]["fields"].append("ghost")
         (t / "c" / "good.contract.json").write_text(json.dumps(bad), encoding="utf-8")
         assert run(t, t / "adapter.json") == 1, "self-test ghost field should fail"
-        print("PASS fcs self-test (good + ghost-field negative case).")
+
+        # L (BUG-1388): layout 反向证伪——status_slot 不在 meta_order 必红
+        bad_layout = json.loads(json.dumps(good))
+        bad_layout["display"][0]["layout"] = {
+            "meta_order": ["f1"], "status_slot": "ghost_status",
+            "wrap_strategy": "nowrap-atomic", "narrow_fallback": []
+        }
+        (t / "c" / "good.contract.json").write_text(json.dumps(bad_layout), encoding="utf-8")
+        assert run(t, t / "adapter.json") == 1, "self-test status_slot not in meta_order should fail"
+
+        # L: meta_order 含幽灵字段必红
+        bad_order = json.loads(json.dumps(good))
+        bad_order["display"][0]["layout"] = {
+            "meta_order": ["f1", "ghost"], "status_slot": "f1",
+            "wrap_strategy": "nowrap-atomic", "narrow_fallback": []
+        }
+        (t / "c" / "good.contract.json").write_text(json.dumps(bad_order), encoding="utf-8")
+        assert run(t, t / "adapter.json") == 1, "self-test meta_order ghost field should fail"
+
+        # L: 非法 wrap_strategy 必红
+        bad_wrap = json.loads(json.dumps(good))
+        bad_wrap["display"][0]["layout"] = {
+            "meta_order": ["f1"], "status_slot": "f1",
+            "wrap_strategy": "banana", "narrow_fallback": []
+        }
+        (t / "c" / "good.contract.json").write_text(json.dumps(bad_wrap), encoding="utf-8")
+        assert run(t, t / "adapter.json") == 1, "self-test invalid wrap_strategy should fail"
+        print("PASS fcs self-test (good + ghost-field + 3 layout negative cases).")
     return 0
 
 

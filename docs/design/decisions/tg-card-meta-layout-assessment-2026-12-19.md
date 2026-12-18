@@ -20,7 +20,7 @@ created: 2026-12-19
 
 按用户要求组织了**三个独立视角**（布局设计 / FCL 契约 / 验收判据），三者结论一致且互相印证。
 
-## 2. 三视角评估结论
+## 2. 多视角评估结论（三视角）
 
 ### 2.1 布局设计视角
 - **CSS 根因**：`flex-wrap: nowrap` 只禁止 **item 跨行**，不约束 **item 内部文字换行**。`size/date/duration`（`TgMediaCard.tsx:73-81`）只有 `tabular-nums`，仍是 `flex-shrink:1` + `min-width:auto`，其 min-content 是 `239` 而非 `239 MB`。nowrap 下空间不足，它们被压到 min-content，在空格处断成 `239/MB`、`12/17` + `08:56`。status 因 `shrink-0 whitespace-nowrap` 幸免——缺口正是这两个属性未普适到事实字段。

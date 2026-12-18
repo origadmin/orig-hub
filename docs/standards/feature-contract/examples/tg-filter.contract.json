@@ -58,7 +58,21 @@
         "height",
         "channelTitle"
       ],
-      "source": "S2"
+      "source": "S2",
+      "layout": {
+        "meta_order": [
+          "channelTitle",
+          "type",
+          "size",
+          "duration",
+          "downloaded"
+        ],
+        "status_slot": "downloaded",
+        "wrap_strategy": "nowrap-atomic",
+        "narrow_fallback": [
+          "channelTitle"
+        ]
+      }
     },
     {
       "id": "D3",
@@ -229,12 +243,42 @@
   ],
   "flow": {
     "steps": [
-      {"n": 1, "actor": "前端", "action": "读取 S1 规则列表，按 newHits 渲染 +N 徽标", "async": false},
-      {"n": 2, "actor": "用户", "action": "点开规则，前端 POST /read 并请求 S2 命中列表", "async": true},
-      {"n": 3, "actor": "用户", "action": "展开命中行点击预检，POST /api/tg/monitor/probe", "async": true},
-      {"n": 4, "actor": "引擎", "action": "取有界前缀字节、ffprobe 与抽帧 OCR，响应前删除临时字节", "async": true},
-      {"n": 5, "actor": "用户", "action": "停止监听或重新开始，POST /filters/:id/done", "async": true},
-      {"n": 6, "actor": "前端", "action": "规则在「监听中 / 历史」间分区，实体不消失", "async": false}
+      {
+        "n": 1,
+        "actor": "前端",
+        "action": "读取 S1 规则列表，按 newHits 渲染 +N 徽标",
+        "async": false
+      },
+      {
+        "n": 2,
+        "actor": "用户",
+        "action": "点开规则，前端 POST /read 并请求 S2 命中列表",
+        "async": true
+      },
+      {
+        "n": 3,
+        "actor": "用户",
+        "action": "展开命中行点击预检，POST /api/tg/monitor/probe",
+        "async": true
+      },
+      {
+        "n": 4,
+        "actor": "引擎",
+        "action": "取有界前缀字节、ffprobe 与抽帧 OCR，响应前删除临时字节",
+        "async": true
+      },
+      {
+        "n": 5,
+        "actor": "用户",
+        "action": "停止监听或重新开始，POST /filters/:id/done",
+        "async": true
+      },
+      {
+        "n": 6,
+        "actor": "前端",
+        "action": "规则在「监听中 / 历史」间分区，实体不消失",
+        "async": false
+      }
     ],
     "state_machine": "规则态: 监听中（doneAt=0）↔ 已停止（doneAt>0）；命中单元: 未入库（入库动作）↔ 已入库（修正归属）",
     "error_branches": [

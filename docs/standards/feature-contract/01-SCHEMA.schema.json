@@ -48,7 +48,18 @@
           "widget": {"type": "string", "description": "stat-card|chart|table|list|form|..."},
           "label": {"type": "string"},
           "fields": {"type": "array", "minItems": 1, "items": {"type": "string"}},
-          "source": {"type": "string", "description": "data_sources id that supplies these fields"}
+          "source": {"type": "string", "description": "data_sources id that supplies these fields"},
+          "layout": {
+            "type": "object",
+            "description": "Machine-readable layout contract (BUG-1388). Fields must be a subset of display[].fields; status_slot must be one of meta_order; checks enforced by check-fcs.py check_layout (R1/R3).",
+            "additionalProperties": false,
+            "properties": {
+              "meta_order": {"type": "array", "minItems": 1, "items": {"type": "string"}, "description": "Ordered field ids for the meta line; left-to-right visual order"},
+              "status_slot": {"type": "string", "description": "Field id pinned to a fixed tail slot; must appear in meta_order"},
+              "wrap_strategy": {"type": "string", "enum": ["nowrap-atomic", "wrap", "wrap-block"], "description": "nowrap-atomic = block reflows as a whole, fields inside never break"},
+              "narrow_fallback": {"type": "array", "items": {"type": "string"}, "description": "Fields allowed to truncate/hide under narrow containers; rest must stay visible"}
+            }
+          }
         }
       }
     },

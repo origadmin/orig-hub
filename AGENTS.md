@@ -122,6 +122,7 @@
 - 门禁清单（19 个脚本 → 作用域 → 钩子 → CI）、钩子分工、按变更范围选择门禁：[`docs/standards/gates.md`](docs/standards/gates.md)。
   新克隆必须 `bash scripts/install-hooks.sh`；任一必需依赖缺失即失败，不顺延、不静默跳过。
 - **功能契约层（FCL）**：规则 [`00-STANDARD.md`](docs/standards/feature-contract/00-STANDARD.md)；守卫 `scripts/check-fcs.py`、普查 `scripts/scan-features.py`（分诊见同目录 `ADAPTER-NOTES.md`）。
+- **多人独立评审**：二次 NG / 整体设计裁定 / 判据假绿时强制三视角评审（规则 [`multi-review.md`](docs/standards/multi-review.md)）；守卫 `scripts/check-multi-review.py`。
 
 ## 7. 汇报与待拍板
 

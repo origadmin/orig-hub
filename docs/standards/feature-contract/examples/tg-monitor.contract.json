@@ -57,7 +57,19 @@
         "registered",
         "groupId"
       ],
-      "source": "S2"
+      "source": "S2",
+      "layout": {
+        "meta_order": [
+          "type",
+          "size",
+          "duration",
+          "date",
+          "downloaded"
+        ],
+        "status_slot": "downloaded",
+        "wrap_strategy": "nowrap-atomic",
+        "narrow_fallback": []
+      }
     },
     {
       "id": "D3",
@@ -228,12 +240,42 @@
   ],
   "flow": {
     "steps": [
-      {"n": 1, "actor": "前端", "action": "挂载/刷新时读取 S1 监控频道与 S3 订阅分组", "async": false},
-      {"n": 2, "actor": "用户", "action": "点开频道，前端请求 S2 消息流并 POST /read 推已读游标", "async": true},
-      {"n": 3, "actor": "用户", "action": "点击「立即同步」触发 POST /api/tg/monitor/sync", "async": true},
-      {"n": 4, "actor": "引擎", "action": "sync_once 单飞拉取新消息并幂等 upsert_message，跳过 paused 频道", "async": true},
-      {"n": 5, "actor": "用户", "action": "对单频道设置回溯日期或取消回溯", "async": false},
-      {"n": 6, "actor": "引擎", "action": "回溯后台每轮每频道向旧翻一页并更新 backfillBeforeId", "async": true}
+      {
+        "n": 1,
+        "actor": "前端",
+        "action": "挂载/刷新时读取 S1 监控频道与 S3 订阅分组",
+        "async": false
+      },
+      {
+        "n": 2,
+        "actor": "用户",
+        "action": "点开频道，前端请求 S2 消息流并 POST /read 推已读游标",
+        "async": true
+      },
+      {
+        "n": 3,
+        "actor": "用户",
+        "action": "点击「立即同步」触发 POST /api/tg/monitor/sync",
+        "async": true
+      },
+      {
+        "n": 4,
+        "actor": "引擎",
+        "action": "sync_once 单飞拉取新消息并幂等 upsert_message，跳过 paused 频道",
+        "async": true
+      },
+      {
+        "n": 5,
+        "actor": "用户",
+        "action": "对单频道设置回溯日期或取消回溯",
+        "async": false
+      },
+      {
+        "n": 6,
+        "actor": "引擎",
+        "action": "回溯后台每轮每频道向旧翻一页并更新 backfillBeforeId",
+        "async": true
+      }
     ],
     "state_machine": "频道态: 监控中 ↔ 暂停（paused）；回溯态: 无 → backfillUntil>0（进行中）→ 完成/取消",
     "error_branches": [
