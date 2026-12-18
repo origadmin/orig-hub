@@ -9,7 +9,6 @@ import { TG_CARD_SPEC, TgCardOpenInAppButton, TgCardReingestButton } from './TgC
 import {
   tgCardShell,
   TgMetaLine,
-  TG_META_LINE_CLASS,
   TgTagChips,
   TgAlbumChip,
   TG_ALBUM_CHIP_CLASS,
@@ -53,16 +52,21 @@ export function cardTypeWord(type: string | undefined, t: (k: string) => string)
 /** meta 字段构造单一真源：两面同一套字段口径与相对次序（TG_META_ORDER 驱动）。 */
 export function cardMetaFields(
   view: TgCardView,
-  opts: { t: (k: string) => string; status?: ReactNode; albumN?: number },
+  opts: {
+    t: (k: string) => string
+    status?: ReactNode
+    albumN?: number
+    progress?: ReactNode
+    includeMessageId?: boolean
+  },
 ): Partial<Record<TgMetaField, ReactNode>> {
-  const { t, status, albumN } = opts
+  const { t, status, albumN, progress, includeMessageId } = opts
   return {
+    ...(includeMessageId ? { messageId: <span className="font-mono">#{view.messageId}</span> } : {}),
     channel: view.channelTitle ? (
-      /* BUG-1388：元信息行 nowrap 后由本字段承担收缩——max-w + min-w-0 + truncate，
-         固定字段（类型/体积/时长/日期）与状态尾槽不再被挤压或换行。 */
-      <span className="max-w-[45%] min-w-0 truncate" title={view.channelTitle}>
-        {view.channelTitle}
-      </span>
+      /* BUG-1388 根治：截断/收缩由 TgMetaLine 的 channel 槽统一持有；
+         本处只交原始文本与 title，避免第二个可漂移的收缩点。 */
+      <span title={view.channelTitle}>{view.channelTitle}</span>
     ) : undefined,
     type:
       albumN != null ? (
@@ -78,6 +82,7 @@ export function cardMetaFields(
       view.duration && view.duration > 0 ? (
         <span className="tabular-nums">{fmtDuration(view.duration)}</span>
       ) : undefined,
+    progress: progress ?? undefined,
     date: view.date != null ? <span className="tabular-nums">{fmtTime(view.date)}</span> : undefined,
     status:
       status ??
@@ -364,28 +369,7 @@ export function TgCardDetail(props: {
               {view.mimeType ? ` · ${view.mimeType}` : ''}
             </p>
           ) : null}
-          <p className={cn('mt-0.5', TG_META_LINE_CLASS)}>
-            <span className="font-mono">#{view.messageId}</span>
-            <span>{cardTypeWord(view.type, t)}</span>
-            {view.size && view.size > 0 ? (
-              <span className="tabular-nums">{fmtSize(view.size)}</span>
-            ) : null}
-            {view.duration && view.duration > 0 ? (
-              <span className="tabular-nums">{fmtDuration(view.duration)}</span>
-            ) : null}
-            {progress}
-            {status}
-            {view.channelTitle ? (
-              <span className="ml-auto min-w-0 max-w-[45%] truncate" title={view.channelTitle}>
-                {view.channelTitle}
-              </span>
-            ) : null}
-            {view.date != null ? (
-              <span className={cn('tabular-nums', view.channelTitle ? 'shrink-0' : 'ml-auto')}>
-                {fmtTime(view.date)}
-              </span>
-            ) : null}
-          </p>
+          <TgMetaLine fields={cardMetaFields(view, { t, status, progress, includeMessageId: true })} />
           {belowCaption}
         </div>
       </div>

@@ -163,30 +163,37 @@ export function tgMetaOrderOf(fields: Partial<Record<TgMetaField, ReactNode>>): 
  * 附加簇，调用方在 `<TgMetaLine>` 之后另行追加，不破坏簇内次序。
  */
 /**
- * BUG-1388：元信息行**不拆散**——`flex-nowrap` 让整块保持一行。
+ * BUG-1388 二次 NG 根治：meta 块**自包含**，块内**原子排布**，只有一个收缩点。
  *
- * 旧值 `flex flex-wrap`：状态段（`status`，`TG_META_ORDER` 末位）在窄容器 / 长标题下
- * 被 flex-wrap 单独挤到下一行。相册行实测「已缓存」独占第二行，单条命中行却留在
- * 元信息行尾——同一状态落在不同行，即用户报的「位置不确定」。
+ * 旧修复只给 status 加 `shrink-0 whitespace-nowrap`，但 `flex-nowrap` 只禁止 item
+ * 跨行，不禁止 item 内部断行；size/date/duration 仍是 `flex-shrink:1`，窄容器下
+ * `239 MB` / `12/17 08:56` 在空格处被拆成两行，整块高度随之膨胀。
  *
- * 新口径：整块 nowrap（可变长字段由 `channel` 的 `max-w-[45%] min-w-0 truncate` 收缩），
- * 状态段在 `TgMetaLine` 内固定为 `shrink-0 whitespace-nowrap` 尾槽——既不被压缩消失，
- * 也不换行漂移。标签行整体下移（用户允许的「整体显示排他」）由外层块承担，
- * 与本行内部排布无关，判据不把它误判为破坏。
+ * 新口径：
+ *   - `TG_META_LINE_CLASS` = `w-fit flex-nowrap`：块宽由内容决定，窄时整块参与
+ *     外层排布；不写 `max-w-full`，否则块被钳到容器宽而 status 跑到块外；
+ *   - `TG_META_ATOM_CLASS`：所有事实字段统一 `shrink-0 whitespace-nowrap`；
+ *   - `TG_META_CHANNEL_CLASS`：channel 是唯一可收缩 + 截断槽；上限用固定 px，
+ *     不用百分比——百分比会按未截断宽度参与 w-fit 计算，留下尾部空隙；
+ *   - status 仍在 `TG_META_ORDER` 末位，由同一原子槽收尾，不再单独特判。
+ *
+ * 标签行整体下移（用户允许的「整体显示排他」）由外层块承担，与本行内部排布无关。
  */
-export const TG_META_LINE_CLASS = 'mt-1.5 flex flex-nowrap items-center gap-x-2 text-[12px] text-muted'
+export const TG_META_LINE_CLASS = 'mt-1.5 flex w-fit flex-nowrap items-center gap-x-2 text-[12px] text-muted'
+export const TG_META_ATOM_CLASS = 'shrink-0 whitespace-nowrap'
+export const TG_META_CHANNEL_CLASS = 'inline-block min-w-0 max-w-[180px] truncate'
 
 export function TgMetaLine({ fields }: { fields: Partial<Record<TgMetaField, ReactNode>> }) {
   const order = tgMetaOrderOf(fields)
   if (order.length === 0) return null
   return (
-    <p className={TG_META_LINE_CLASS}>
+    <p data-testid="tg-meta-line" className={TG_META_LINE_CLASS}>
       {order.map((k) => (
         <Fragment key={k}>
-          {k === 'status' ? (
-            <span className="shrink-0 whitespace-nowrap">{fields[k]}</span>
+          {k === 'channel' ? (
+            <span className={TG_META_CHANNEL_CLASS}>{fields[k]}</span>
           ) : (
-            fields[k]
+            <span className={TG_META_ATOM_CLASS}>{fields[k]}</span>
           )}
         </Fragment>
       ))}

@@ -60,7 +60,7 @@ function fieldOk(f, isChannel) {
 function selfTest() {
   const c = sourceContract()
   ok('SELF 源码导出真实 meta 行契约',
-    c.line.includes('flex-nowrap') && c.line.includes('w-fit') && c.line.includes('max-w-full'),
+    c.line.includes('flex-nowrap') && c.line.includes('w-fit') && !c.line.includes('max-w-full'),
     JSON.stringify(c))
   ok('SELF 源码导出事实原子契约',
     c.atom.includes('shrink-0') && c.atom.includes('whitespace-nowrap'), c.atom)
@@ -82,8 +82,8 @@ function teeth() {
   const c = sourceContract()
   ok('TEETH 源码 atom 常量存在且有牙', hasTokens(c.atom, 'shrink-0 whitespace-nowrap'), c.atom)
   ok('TEETH 源码 channel 常量存在且有牙', hasTokens(c.channel, 'min-w-0 truncate'), c.channel)
-  ok('TEETH 源码 meta 块自包含且有牙',
-    hasTokens(c.line, 'w-fit max-w-full flex-nowrap'), c.line)
+  ok('TEETH 源码 meta 块自包含且不被钳制',
+    hasTokens(c.line, 'w-fit flex-nowrap') && !c.line.includes('max-w-full'), c.line)
   const mutated = { rects: 1, whiteSpace: 'nowrap', flexShrink: '0', clientHeight: 32, lineHeight: 16, scrollWidth: 48, clientWidth: 48, overflow: 'visible' }
   ok('TEETH 字段内部断行变异必红', fieldOk(mutated, false) === false, '')
 }
@@ -112,13 +112,15 @@ async function loadDeps(page) {
 
 async function live() {
   const cdp = require(path.join(ROOT, 'tauri-shell/verify/lib/cdp.cjs'))
-  const endpoints = require(path.join(ROOT, 'tauri-shell/verify/_lib_endpoints.cjs'))
-  const ep = await endpoints.resolve()
+  const c = sourceContract()
+  // 本判据只用 Vite 页面里的真实 React 组件，不读任何 TG 数据；
+  // 不走 _lib_endpoints.resolve()，避免无关 TG 探活失败挡住 DOM 几何验收。
+  const app = String(process.env.APP_URL || process.env.ORIG_APP_API || 'http://127.0.0.1:5180').replace(/\/+$/, '')
   const browser = await cdp.launch()
   try {
     const page = await browser.newPage()
     await page.setViewport({ width: 1280, height: 900 })
-    await page.goto(ep.app + '/', { waitUntil: 'domcontentloaded', settleMs: 1000, timeout: 90000, attempts: 3 })
+    await page.goto(app + '/', { waitUntil: 'domcontentloaded', settleMs: 1000, timeout: 90000, attempts: 3 })
     await loadDeps(page)
 
     const data = await page.evaluate(async ({ contract }) => {
@@ -183,6 +185,7 @@ async function live() {
           continue
         }
         const pr = p.getBoundingClientRect()
+        const pcs = getComputedStyle(p)
         const fieldNodes = [...p.children]
         const rows = fieldNodes.map((el) => {
           const cs = getComputedStyle(el)
@@ -190,6 +193,7 @@ async function live() {
           return {
             text: (el.textContent || '').trim(),
             cls: el.className,
+            left: +r.left.toFixed(1),
             rects: el.getClientRects().length,
             whiteSpace: cs.whiteSpace,
             flexShrink: cs.flexShrink,
@@ -204,6 +208,9 @@ async function live() {
         })
         out.widths[width] = {
           pClass: p.className,
+          pCss: { width: pcs.width, maxWidth: pcs.maxWidth, display: pcs.display, flexWrap: pcs.flexWrap },
+          pLeft: +pr.left.toFixed(1),
+          pWidth: +pr.width.toFixed(1),
           pHeight: +pr.height.toFixed(1),
           pRight: +pr.right.toFixed(1),
           fields: rows,
@@ -217,6 +224,7 @@ async function live() {
     }, { contract: c })
 
     ok('L0 真实组件模块加载', data.loaded === true, data.error || '')
+    if (process.env.BUG1388_DEBUG) console.log(JSON.stringify(data.widths, null, 2))
     if (!data.loaded) return
     const widths = [900, 375, 320, 190]
     for (const w of widths) {
@@ -241,7 +249,8 @@ async function live() {
       ok(`L5-${w} status 恒为末位`, m.lastIsStatus === true, JSON.stringify(m.fields.map((f) => f.text)))
       ok(`L6-${w} status 贴块尾 Δ<=1px`,
         Math.abs(m.pRight - m.fields[m.fields.length - 1].right) <= 1,
-        'pRight=' + m.pRight + ' statusRight=' + m.fields[m.fields.length - 1].right)
+        'p=' + JSON.stringify({ left: m.pLeft, right: m.pRight, width: m.pWidth, css: m.pCss }) +
+          ' status=' + JSON.stringify(m.fields[m.fields.length - 1]))
       ok(`L7-${w} 字段文本集合不随宽度漂移`,
         JSON.stringify(m.fields.map((f) => f.text)) === JSON.stringify(baseline.fields.map((f) => f.text)),
         JSON.stringify(m.fields.map((f) => f.text)))

@@ -5,9 +5,9 @@
 是可收缩且可断行的 flex item：整行 flex-nowrap 只禁止 item 跨行，不禁止 item
 内部在空格处断行。本判据钉死根因修复：
 
-  S1  meta 块自身是 w-fit/max-w-full 的自包含块，块内 flex-nowrap；
+  S1  meta 块自身是 w-fit 自包含块且不被 max-w-full 钳制，块内 flex-nowrap；
   S2  事实字段统一 TG_META_ATOM_CLASS = shrink-0 whitespace-nowrap；
-  S3  channel 是唯一收缩槽（inline-block min-w-0 max-w-[45%] truncate）；
+  S3  channel 是唯一收缩槽（固定 px 上限 + min-w-0 + truncate），不用百分比上限；
   S4  折叠行与详情都走 TgMetaLine(cardMetaFields(...))，不再手写第二套 meta p；
   T   逐项变异必须 FAIL，含真实失败模式「保留 nowrap 但事实字段可断行」。
 
@@ -77,7 +77,7 @@ def check(text_card: str, text_media: str) -> list[tuple[str, bool, str]]:
     r.append(('S1b meta 块 flex-nowrap', 'flex-nowrap' in line, line))
     r.append(('S1c 不再 flex-wrap 拆散 item', 'flex-wrap' not in line, line))
     r.append(('S1d meta 块 w-fit 自包含', 'w-fit' in line, line))
-    r.append(('S1e meta 块 max-w-full 有界', 'max-w-full' in line, line))
+    r.append(('S1e meta 块不被 max-w-full 钳制', 'max-w-full' not in line, line))
     r.append(('S1f meta 块有真 DOM 锚点', 'data-testid="tg-meta-line"' in meta_fn, ''))
 
     r.append(('S2a 事实原子常量存在', bool(atom), atom))
@@ -91,7 +91,8 @@ def check(text_card: str, text_media: str) -> list[tuple[str, bool, str]]:
     r.append(('S3a channel 收缩常量存在', bool(channel), channel))
     r.append(('S3b channel 槽 min-w-0', 'min-w-0' in channel, channel))
     r.append(('S3c channel 槽 truncate', 'truncate' in channel, channel))
-    r.append(('S3d channel 槽 max-w-[45%]', 'max-w-[45%]' in channel, channel))
+    r.append(('S3d channel 槽固定 px 上限（无百分比）',
+              'max-w-[' in channel and '%' not in channel, channel))
     r.append(('S3e TgMetaLine 使用 channel 槽', 'TG_META_CHANNEL_CLASS' in meta_fn, ''))
     r.append(('S3f channel 文本在 cardMetaFields 只带 title',
               'title={view.channelTitle}' in fields_fn and 'max-w-' not in fields_fn, fields_fn[:160]))
@@ -111,9 +112,9 @@ def self_test() -> list[tuple[str, bool, str]]:
     """自检：合法/变异样本验证判据谓词本身有牙。"""
     out: list[tuple[str, bool, str]] = []
     good_card = (
-        "export const TG_META_LINE_CLASS = 'mt-1.5 flex w-fit max-w-full flex-nowrap items-center gap-x-2 text-[12px] text-muted'\n"
+        "export const TG_META_LINE_CLASS = 'mt-1.5 flex w-fit flex-nowrap items-center gap-x-2 text-[12px] text-muted'\n"
         "export const TG_META_ATOM_CLASS = 'shrink-0 whitespace-nowrap'\n"
-        "export const TG_META_CHANNEL_CLASS = 'inline-block min-w-0 max-w-[45%] truncate'\n"
+        "export const TG_META_CHANNEL_CLASS = 'inline-block min-w-0 max-w-[180px] truncate'\n"
         "export const TG_META_ORDER = ['messageId','channel','type','size','duration','progress','date','status'] as const\n"
         "export function TgMetaLine({ fields }) {\n"
         "  return <p data-testid=\"tg-meta-line\" className={TG_META_LINE_CLASS}>\n"
@@ -144,8 +145,8 @@ def self_test() -> list[tuple[str, bool, str]]:
          good_card.replace("TG_META_ATOM_CLASS = 'shrink-0 whitespace-nowrap'", "TG_META_ATOM_CLASS = 'shrink-0'"),
          good_media, 'S2b 事实原子 whitespace-nowrap'),
         ('SELF-3 channel 不截断必红',
-         good_card.replace("TG_META_CHANNEL_CLASS = 'inline-block min-w-0 max-w-[45%] truncate'",
-                           "TG_META_CHANNEL_CLASS = 'inline-block min-w-0 max-w-[45%]'"),
+         good_card.replace("TG_META_CHANNEL_CLASS = 'inline-block min-w-0 max-w-[180px] truncate'",
+                           "TG_META_CHANNEL_CLASS = 'inline-block min-w-0 max-w-[180px]'"),
          good_media, 'S3c channel 槽 truncate'),
         ('SELF-4 详情手写 meta 必红', good_card,
          good_media.replace('<TgMetaLine', '<p'),
@@ -153,6 +154,12 @@ def self_test() -> list[tuple[str, bool, str]]:
         ('SELF-5 改状态文案必红', good_card,
          good_media.replace("t('tg.downloaded')", "'cached'"),
          'S4b 状态文案仍是 tg.downloaded'),
+        ('SELF-6 max-w-full 钳制块宽必红',
+         good_card.replace('flex w-fit flex-nowrap', 'flex w-fit max-w-full flex-nowrap'),
+         good_media, 'S1e meta 块不被 max-w-full 钳制'),
+        ('SELF-7 channel 百分比上限必红',
+         good_card.replace('max-w-[180px]', 'max-w-[45%]'),
+         good_media, 'S3d channel 槽固定 px 上限（无百分比）'),
     ]
     for name, card_mut, media_mut, key in mutations:
         d = dict((n, p) for n, p, _ in check(card_mut, media_mut))
@@ -168,16 +175,16 @@ def teeth() -> list[tuple[str, bool, str]]:
 
     cases = [
         ('TEETH-1 真实源码去 w-fit 必红', card,
-         "TG_META_LINE_CLASS = 'mt-1.5 flex w-fit max-w-full flex-nowrap items-center gap-x-2 text-[12px] text-muted'",
-         "TG_META_LINE_CLASS = 'mt-1.5 flex max-w-full flex-nowrap items-center gap-x-2 text-[12px] text-muted'",
+         "TG_META_LINE_CLASS = 'mt-1.5 flex w-fit flex-nowrap items-center gap-x-2 text-[12px] text-muted'",
+         "TG_META_LINE_CLASS = 'mt-1.5 flex flex-nowrap items-center gap-x-2 text-[12px] text-muted'",
          media, 'S1d meta 块 w-fit 自包含'),
         ('TEETH-2 真实失败模式：nowrap 下事实字段可断行必红', card,
          "TG_META_ATOM_CLASS = 'shrink-0 whitespace-nowrap'",
          "TG_META_ATOM_CLASS = 'shrink-0'",
          media, 'S2b 事实原子 whitespace-nowrap'),
         ('TEETH-3 真实源码 channel 不截断必红', card,
-         "TG_META_CHANNEL_CLASS = 'inline-block min-w-0 max-w-[45%] truncate'",
-         "TG_META_CHANNEL_CLASS = 'inline-block min-w-0 max-w-[45%]'",
+         "TG_META_CHANNEL_CLASS = 'inline-block min-w-0 max-w-[180px] truncate'",
+         "TG_META_CHANNEL_CLASS = 'inline-block min-w-0 max-w-[180px]'",
          media, 'S3c channel 槽 truncate'),
         ('TEETH-4 真实源码详情手写 meta 必红', card, '', '',
          media.replace('<TgMetaLine fields={cardMetaFields(', '<p>{cardMetaFields('),
@@ -185,6 +192,14 @@ def teeth() -> list[tuple[str, bool, str]]:
         ('TEETH-5 真实源码改状态文案必红', card, '', '',
          media.replace("t('tg.downloaded')", "'X'", 1),
          'S4b 状态文案仍是 tg.downloaded'),
+        ('TEETH-6 真实源码装回 max-w-full 钳制必红', card,
+         "TG_META_LINE_CLASS = 'mt-1.5 flex w-fit flex-nowrap items-center gap-x-2 text-[12px] text-muted'",
+         "TG_META_LINE_CLASS = 'mt-1.5 flex w-fit max-w-full flex-nowrap items-center gap-x-2 text-[12px] text-muted'",
+         media, 'S1e meta 块不被 max-w-full 钳制'),
+        ('TEETH-7 真实源码 channel 百分比上限必红', card,
+         "TG_META_CHANNEL_CLASS = 'inline-block min-w-0 max-w-[180px] truncate'",
+         "TG_META_CHANNEL_CLASS = 'inline-block min-w-0 max-w-[45%] truncate'",
+         media, 'S3d channel 槽固定 px 上限（无百分比）'),
     ]
     for name, card_src, old, new, media_src, key in cases:
         card_mut = card_src.replace(old, new, 1) if old else card_src
