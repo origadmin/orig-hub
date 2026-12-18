@@ -1,16 +1,20 @@
 #!/usr/bin/env python3
-"""BUG-1388 静态判据：TG 卡片「已缓存」状态固定尾槽。
+"""BUG-1388 静态判据：TG 卡片 meta 原子块与事实字段防断行。
 
-旧实现 TG_META_LINE_CLASS = flex flex-wrap，status 作为 TG_META_ORDER 末位被
-flex-wrap 单独挤到下一行（相册行「已缓存」独占一行）。本判据锁：
-  S1  元信息行 nowrap，不再拆散字段；
-  S2  状态段固定行尾、shrink-0 + whitespace-nowrap，且仍是 TG_META_ORDER 末位；
-  S3  可变长字段（channel）保留 truncate/min-w-0，承担窄容器收缩；
-  S4  状态仍由 cardMetaFields 注入、文案仍是 tg.downloaded（不改语义）；
-  T   teeth：逐项变异上述契约必须 FAIL。
-判据先于实现；旧实现必须红。
+旧实现只把 status 固定成 shrink-0 whitespace-nowrap，而 size/duration/date 仍
+是可收缩且可断行的 flex item：整行 flex-nowrap 只禁止 item 跨行，不禁止 item
+内部在空格处断行。本判据钉死根因修复：
+
+  S1  meta 块自身是 w-fit/max-w-full 的自包含块，块内 flex-nowrap；
+  S2  事实字段统一 TG_META_ATOM_CLASS = shrink-0 whitespace-nowrap；
+  S3  channel 是唯一收缩槽（inline-block min-w-0 max-w-[45%] truncate）；
+  S4  折叠行与详情都走 TgMetaLine(cardMetaFields(...))，不再手写第二套 meta p；
+  T   逐项变异必须 FAIL，含真实失败模式「保留 nowrap 但事实字段可断行」。
+
+判据先行；当前旧实现必须红。禁止在 harness 里手工给替身字段补 shrink-0。
 """
 import argparse
+import re
 import sys
 from pathlib import Path
 
@@ -19,96 +23,174 @@ CARD = ROOT / 'tauri-shell/src/components/tg/TgCard.tsx'
 MEDIA = ROOT / 'tauri-shell/src/components/tg/TgMediaCard.tsx'
 
 
+def _const(text: str, name: str) -> str:
+    m = re.search(r"export const " + re.escape(name) + r"\s*=\s*'([^']*)'", text)
+    return m.group(1) if m else ''
+
+
+def _func(text: str, name: str) -> str:
+    start = text.find(f'export function {name}(')
+    if start < 0:
+        return ''
+    paren = text.find('(', start)
+    if paren < 0:
+        return ''
+    depth = 0
+    close = -1
+    for i in range(paren, len(text)):
+        if text[i] == '(':
+            depth += 1
+        elif text[i] == ')':
+            depth -= 1
+            if depth == 0:
+                close = i
+                break
+    body_start = text.find('{', close + 1) if close >= 0 else -1
+    if body_start < 0:
+        return text[start:]
+    depth = 0
+    for i in range(body_start, len(text)):
+        if text[i] == '{':
+            depth += 1
+        elif text[i] == '}':
+            depth -= 1
+            if depth == 0:
+                return text[start:i + 1]
+    return text[start:]
+
+
 def check(text_card: str, text_media: str) -> list[tuple[str, bool, str]]:
     r: list[tuple[str, bool, str]] = []
+    line = _const(text_card, 'TG_META_LINE_CLASS')
+    atom = _const(text_card, 'TG_META_ATOM_CLASS')
+    channel = _const(text_card, 'TG_META_CHANNEL_CLASS')
+    meta_fn = _func(text_card, 'TgMetaLine')
+    fields_fn = _func(text_media, 'cardMetaFields')
+    detail_m = re.search(r'export function TgCardDetail[\s\S]*\Z', text_media)
+    detail = detail_m.group(0) if detail_m else ''
 
-    import re
-    m = re.search(r"TG_META_LINE_CLASS\s*=\s*'([^']*)'", text_card)
-    cls = m.group(1) if m else ''
-    r.append(('S1a 元信息行常量存在', bool(m), cls))
-    r.append(('S1b 元信息行 flex-nowrap', 'flex-nowrap' in cls, cls))
-    r.append(('S1c 不再 flex-wrap 拆散字段', 'flex-wrap' not in cls, cls))
+    order_m = re.search(r'TG_META_ORDER\s*=\s*\[([\s\S]*?)\]\s*as const', text_card, re.S)
+    order_raw = order_m.group(1) if order_m else ''
+    order = [x.strip().strip("'") for x in order_raw.replace('\n', ' ').split(',') if x.strip()]
 
-    order_m = re.search(r'TG_META_ORDER\s*=\s*\[(.*?)\]\s*as const', text_card, re.S)
-    order = order_m.group(1) if order_m else ''
-    order_fields = [x.strip().strip("'") for x in order.replace('\n', ' ').split(',') if x.strip()]
-    r.append(('S2a TG_META_ORDER 末位仍为 status',
-              bool(order_fields) and order_fields[-1] == 'status', str(order_fields)))
+    r.append(('S1a meta 行常量存在', bool(line), line))
+    r.append(('S1b meta 块 flex-nowrap', 'flex-nowrap' in line, line))
+    r.append(('S1c 不再 flex-wrap 拆散 item', 'flex-wrap' not in line, line))
+    r.append(('S1d meta 块 w-fit 自包含', 'w-fit' in line, line))
+    r.append(('S1e meta 块 max-w-full 有界', 'max-w-full' in line, line))
+    r.append(('S1f meta 块有真 DOM 锚点', 'data-testid="tg-meta-line"' in meta_fn, ''))
 
-    # TgMetaLine 内 status 段包裹固定槽：shrink-0 + whitespace-nowrap
-    fn_m = re.search(r'export function TgMetaLine\([\s\S]*?\n\}', text_card)
-    fn = fn_m.group(0) if fn_m else ''
-    idx_status = fn.find("'status'")
-    status_tail = fn[idx_status:] if idx_status >= 0 else ''
-    r.append(('S2b TgMetaLine status 分支存在', idx_status >= 0, ''))
-    r.append(('S2c 状态段 shrink-0', 'shrink-0' in status_tail, status_tail[:160]))
-    r.append(('S2d 状态段 whitespace-nowrap', 'whitespace-nowrap' in status_tail, status_tail[:160]))
+    r.append(('S2a 事实原子常量存在', bool(atom), atom))
+    r.append(('S2b 事实原子 whitespace-nowrap', 'whitespace-nowrap' in atom, atom))
+    r.append(('S2c 事实原子 shrink-0', 'shrink-0' in atom, atom))
+    r.append(('S2d TgMetaLine 使用事实原子槽', 'TG_META_ATOM_CLASS' in meta_fn, ''))
+    r.append(('S2e status 特判已移除', "k === 'status'" not in meta_fn, ''))
+    r.append(('S2f 非 channel 字段才有原子类（无 status 孤例）',
+              "k === 'channel'" in meta_fn and meta_fn.count('TG_META_ATOM_CLASS') >= 1, ''))
 
-    r.append(('S3a 频道名 max-w 截断仍在', 'max-w-[45%] truncate' in text_media, ''))
-    r.append(('S3b 频道名 min-w-0 可收缩', 'min-w-0' in text_media, ''))
+    r.append(('S3a channel 收缩常量存在', bool(channel), channel))
+    r.append(('S3b channel 槽 min-w-0', 'min-w-0' in channel, channel))
+    r.append(('S3c channel 槽 truncate', 'truncate' in channel, channel))
+    r.append(('S3d channel 槽 max-w-[45%]', 'max-w-[45%]' in channel, channel))
+    r.append(('S3e TgMetaLine 使用 channel 槽', 'TG_META_CHANNEL_CLASS' in meta_fn, ''))
+    r.append(('S3f channel 文本在 cardMetaFields 只带 title',
+              'title={view.channelTitle}' in fields_fn and 'max-w-' not in fields_fn, fields_fn[:160]))
+    r.append(('S3g status 仍是 TG_META_ORDER 末位',
+              bool(order) and order[-1] == 'status', str(order)))
 
-    r.append(('S4a 状态仍由 cardMetaFields.status 注入', 'status:' in text_media, ''))
-    r.append(('S4b 文案仍是 tg.downloaded', "t('tg.downloaded')" in text_media, ''))
+    r.append(('S4a 状态仍由 cardMetaFields.status 注入', 'status:' in fields_fn, ''))
+    r.append(('S4b 状态文案仍是 tg.downloaded', "t('tg.downloaded')" in fields_fn, ''))
+    r.append(('S4c 详情 meta 走唯一 TgMetaLine/cardMetaFields',
+              '<TgMetaLine' in detail and 'cardMetaFields(' in detail, detail[:160]))
+    r.append(('S4d 详情不再手写 TG_META_LINE_CLASS p',
+              'TG_META_LINE_CLASS' not in detail, detail[:160]))
     return r
 
 
 def self_test() -> list[tuple[str, bool, str]]:
-    """自检：喂合法/变异文本，验证判据谓词本身有牙。"""
+    """自检：合法/变异样本验证判据谓词本身有牙。"""
     out: list[tuple[str, bool, str]] = []
-    good_card = ("export const TG_META_LINE_CLASS = 'mt-1.5 flex flex-nowrap items-center gap-x-2 text-[12px] text-muted'\n"
-                 "export const TG_META_ORDER = ['messageId','channel','type','size','duration','progress','date','status'] as const\n"
-                 "export function TgMetaLine({ fields }) {\n"
-                 "  return <p>{'status' ? <span className=\"shrink-0 whitespace-nowrap\">{fields.status}</span> : null}</p>\n"
-                 "}\n")
-    good_media = ("channel: <span className=\"max-w-[45%] truncate min-w-0\" />,\n"
-                  "status: status ?? <span>{t('tg.downloaded')}</span>,\n")
-    base = check(good_card, good_media)
-    out.append(('SELF-0 合法契约全绿', all(p for _, p, _ in base), ''))
+    good_card = (
+        "export const TG_META_LINE_CLASS = 'mt-1.5 flex w-fit max-w-full flex-nowrap items-center gap-x-2 text-[12px] text-muted'\n"
+        "export const TG_META_ATOM_CLASS = 'shrink-0 whitespace-nowrap'\n"
+        "export const TG_META_CHANNEL_CLASS = 'inline-block min-w-0 max-w-[45%] truncate'\n"
+        "export const TG_META_ORDER = ['messageId','channel','type','size','duration','progress','date','status'] as const\n"
+        "export function TgMetaLine({ fields }) {\n"
+        "  return <p data-testid=\"tg-meta-line\" className={TG_META_LINE_CLASS}>\n"
+        "    {order.map((k) => k === 'channel'\n"
+        "      ? <span className={TG_META_CHANNEL_CLASS}>{fields[k]}</span>\n"
+        "      : <span className={TG_META_ATOM_CLASS}>{fields[k]}</span>)}\n"
+        "  </p>\n"
+        "}\n"
+    )
+    good_media = (
+        "export function cardMetaFields(view, opts) {\n"
+        "  return {\n"
+        "    channel: <span title={view.channelTitle}>{view.channelTitle}</span>,\n"
+        "    status: status ?? <span className=\"text-success\">{t('tg.downloaded')}</span>,\n"
+        "  }\n"
+        "}\n"
+        "export function TgCardDetail(props) {\n"
+        "  return <TgMetaLine fields={cardMetaFields(view, { t, status, progress, includeMessageId: true })} />\n"
+        "}\n"
+    )
+    base = dict((n, p) for n, p, _ in check(good_card, good_media))
+    out.append(('SELF-0 合法契约全绿', all(base.values()), ''))
 
-    bad_wrap = check(good_card.replace('flex-nowrap', 'flex-wrap'), good_media)
-    out.append(('SELF-1 flex-wrap 回退必红',
-                not dict((n, p) for n, p, _ in bad_wrap)['S1b 元信息行 flex-nowrap'], ''))
-
-    bad_shrink = check(good_card.replace('shrink-0 ', ''), good_media)
-    out.append(('SELF-2 去 shrink-0 必红',
-                not dict((n, p) for n, p, _ in bad_shrink)['S2c 状态段 shrink-0'], ''))
-
-    bad_order = check(good_card.replace(",'status']", ",'status','tail']"), good_media)
-    out.append(('SELF-3 状态非末位必红',
-                not dict((n, p) for n, p, _ in bad_order)['S2a TG_META_ORDER 末位仍为 status'], ''))
-
-    bad_text = check(good_card, good_media.replace("t('tg.downloaded')", "'cached'"))
-    out.append(('SELF-4 文案被改必红',
-                not dict((n, p) for n, p, _ in bad_text)['S4b 文案仍是 tg.downloaded'], ''))
+    mutations = [
+        ('SELF-1 去 w-fit 必红', good_card.replace('w-fit ', ''), good_media,
+         'S1d meta 块 w-fit 自包含'),
+        ('SELF-2 事实字段可断行必红',
+         good_card.replace("TG_META_ATOM_CLASS = 'shrink-0 whitespace-nowrap'", "TG_META_ATOM_CLASS = 'shrink-0'"),
+         good_media, 'S2b 事实原子 whitespace-nowrap'),
+        ('SELF-3 channel 不截断必红',
+         good_card.replace("TG_META_CHANNEL_CLASS = 'inline-block min-w-0 max-w-[45%] truncate'",
+                           "TG_META_CHANNEL_CLASS = 'inline-block min-w-0 max-w-[45%]'"),
+         good_media, 'S3c channel 槽 truncate'),
+        ('SELF-4 详情手写 meta 必红', good_card,
+         good_media.replace('<TgMetaLine', '<p'),
+         'S4c 详情 meta 走唯一 TgMetaLine/cardMetaFields'),
+        ('SELF-5 改状态文案必红', good_card,
+         good_media.replace("t('tg.downloaded')", "'cached'"),
+         'S4b 状态文案仍是 tg.downloaded'),
+    ]
+    for name, card_mut, media_mut, key in mutations:
+        d = dict((n, p) for n, p, _ in check(card_mut, media_mut))
+        out.append((name, key in d and not d[key], ''))
     return out
 
 
 def teeth() -> list[tuple[str, bool, str]]:
-    """反向证伪：对磁盘真实文本逐项变异，判据必须红。"""
+    """对磁盘真实源码逐项变异；判据必须红。"""
     card = CARD.read_text(encoding='utf-8')
     media = MEDIA.read_text(encoding='utf-8')
     out: list[tuple[str, bool, str]] = []
 
-    # 用常量整行替换（带前缀），避免命中注释里的同名 token
-    const_old = "TG_META_LINE_CLASS = 'mt-1.5 flex flex-nowrap items-center gap-x-2 text-[12px] text-muted'"
-    const_new = "TG_META_LINE_CLASS = 'mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[12px] text-muted'"
-    mut = card.replace(const_old, const_new, 1)
-    d = dict((n, p) for n, p, _ in check(mut, media))
-    out.append(('TEETH-1 真实源码 flex-wrap 变异必红',
-                mut != card and not d['S1b 元信息行 flex-nowrap'], ''))
-
-    # 用 JSX 整串替换（带 className= 前缀），避免命中注释
-    jsx_old = '<span className="shrink-0 whitespace-nowrap">{fields[k]}</span>'
-    jsx_new = '<span className="whitespace-nowrap">{fields[k]}</span>'
-    mut2 = card.replace(jsx_old, jsx_new, 1)
-    d2 = dict((n, p) for n, p, _ in check(mut2, media))
-    out.append(('TEETH-2 真实源码去 shrink-0 必红',
-                mut2 != card and not d2['S2c 状态段 shrink-0'], ''))
-
-    mut3 = media.replace("t('tg.downloaded')", "'X'", 1)
-    d3 = dict((n, p) for n, p, _ in check(card, mut3))
-    out.append(('TEETH-3 真实源码改状态文案必红',
-                mut3 != media and not d3['S4b 文案仍是 tg.downloaded'], ''))
+    cases = [
+        ('TEETH-1 真实源码去 w-fit 必红', card,
+         "TG_META_LINE_CLASS = 'mt-1.5 flex w-fit max-w-full flex-nowrap items-center gap-x-2 text-[12px] text-muted'",
+         "TG_META_LINE_CLASS = 'mt-1.5 flex max-w-full flex-nowrap items-center gap-x-2 text-[12px] text-muted'",
+         media, 'S1d meta 块 w-fit 自包含'),
+        ('TEETH-2 真实失败模式：nowrap 下事实字段可断行必红', card,
+         "TG_META_ATOM_CLASS = 'shrink-0 whitespace-nowrap'",
+         "TG_META_ATOM_CLASS = 'shrink-0'",
+         media, 'S2b 事实原子 whitespace-nowrap'),
+        ('TEETH-3 真实源码 channel 不截断必红', card,
+         "TG_META_CHANNEL_CLASS = 'inline-block min-w-0 max-w-[45%] truncate'",
+         "TG_META_CHANNEL_CLASS = 'inline-block min-w-0 max-w-[45%]'",
+         media, 'S3c channel 槽 truncate'),
+        ('TEETH-4 真实源码详情手写 meta 必红', card, '', '',
+         media.replace('<TgMetaLine fields={cardMetaFields(', '<p>{cardMetaFields('),
+         'S4c 详情 meta 走唯一 TgMetaLine/cardMetaFields'),
+        ('TEETH-5 真实源码改状态文案必红', card, '', '',
+         media.replace("t('tg.downloaded')", "'X'", 1),
+         'S4b 状态文案仍是 tg.downloaded'),
+    ]
+    for name, card_src, old, new, media_src, key in cases:
+        card_mut = card_src.replace(old, new, 1) if old else card_src
+        changed = card_mut != card_src or media_src != media
+        d = dict((n, p) for n, p, _ in check(card_mut, media_src))
+        out.append((name, changed and key in d and not d[key], ''))
     return out
 
 
