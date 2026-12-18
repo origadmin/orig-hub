@@ -1263,3 +1263,10 @@ BUG-1386 A1= A2= A3=
 本轮修复严格限定：① 按钮仍在 `ContextBar` 标题栏右槽（真栈断言 `context-bar-header` 子树含两枚按钮、TgPanel 无下沉组件）；② 监控面板列表容器加 `min-h-0 flex-1 overflow-y-auto`（旧实现只有 `p-1.5`，外层 `overflow-hidden` 把超出行直接裁掉）；③ 监控/历史列表都用 `windowRows(rows, visible)` 截断 + 「显示更多」按页追加（纯函数 `panelCapacity.ts`，首屏/步长 100），徽标 `formatTgHistoryCount` 封顶 `999+` 且 `data-exact` 保留精确值；④ 第 1/2 条行内修复保留：订阅节 `pb-1`/`pt-1`、筛选三行 `h-10`、剧集条 `overflow-y-hidden` 与作用域命中区 `-8px`。
 
 判据：`verify_bug1387_tg_panel_capacity.py` 静态 18/18（旧实现 6/18 红）、self 4/4、teeth 4/4；`verify_bug1387_tg_panel_capacity.cjs` 纯函数边界 10/10、teeth 5/5、真栈 L1 位置 2/2 + L3 几何 3/3（三行 40px、留白、剧集条无纵向滚动）；dev 栈 TG 数据未就绪（`tg_running=None`）时容量真栈项明示 SKIP，不假绿。S5：`windowRows→monitoredRows.map` 变异 exit 1、字节还原 sha256 一致、复绿 18/18。回归 BUG-1360 self 6/6 + teeth 18/18、BUG-1364 self 10/10 + teeth 34/34；`tsc --noEmit` 通过。证据 `tauri-shell/verify/evidence/BUG-1387/{red-baseline,s5-panel-capacity-evidence}.txt`。尚未出 bin。
+
+
+## 六十三、2026-12-18 按钮位置破坏返工出 bin（BUG-1387）
+
+用户对上一版 bin（`f4e60e231...`）连续 NG「仍然NG,破坏没被修复.」，并确认「破坏」指**按钮位置**——那一版把「监控频道 / 收集规则历史」从标题栏下沉到了内容区新行。根因不是代码：`6ee6d723` 的 rework 代码里按钮已回到 `ContextBar` 标题栏（dev 真栈 `headerMonitor/headerHistory=true`、`actionsRow=false`），但 rework 后未出 bin，用户双击的仍是旧包。
+
+2026-12-18 23:09 出 bin：停 dev + release → `bash scripts/deliver.sh`（`check-delivery PASS`）→ 新 `bin/orig-hub.exe` sha256 `e6dabb29186a7e8d8092b4c41e23132f52319442898eded8793ece5ca8624251`（旧包 `f4e60e231...`）；sidecar 未变（daemon `d6a53935...`、tg `cfd24211...`）。新前端产物 `main-CgyOedQI.js`。首次拉起 TG 再遇 `exit 5`（stderr `<empty>`，`/api/tg/restart` 返回 500），完整 `release stop` + `release run` 后恢复：config 200 / tg health 200，`hub.py release status` daemon 61652 + app 52104 均 UP。
