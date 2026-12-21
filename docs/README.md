@@ -364,6 +364,7 @@
 | `docs/design/decisions/failed-ingest-task-display-2026-12-16.md` | download | shell | decided | 2026-12-16 | 否 | BUG-1380 b4ce911 |
 | `docs/design/decisions/hevc-support-ruling-2026-11-19.md` | delivery | engine+shell | decided | 2026-11-19 | 否 | docs/design/specs/feature-playback.md；download-engine/crates/orig-media/src/media.rs；tauri-shell/verify/verify_bug978_playable_first_frame.cjs；tauri-shell/verify/verify_hevc_direct_capability.cjs |
 | `docs/design/decisions/hub-studio-upload-plan-2026-12-16.md` | delivery | engine | decided | 2026-12-16 | 否 | BUG-1379：本期 G4 上传计划纯决策函数；G6 编排实现待用户授权 |
+| `docs/design/decisions/hub-ee-third-party-oauth-2026-12-21.md` | delivery | engine+shell | draft | 2026-12-21 | 否 | 用户裁定按常见做法定一版：OAuth 2.0 Authorization Code + PKCE；取代 BUG-1379 账号密码直传形态，待用户评审 |
 | `docs/design/decisions/ingest-decision-tree-current-2026-11-21.md` | tg | engine+shell | decided | 2026-11-21 | 否 | "现状决策树档案；只描述代码当前行为，不改代码、不提修复、不做产品拍板" |
 | `docs/design/decisions/ingest-numbering-auto-evaluation-2026-11-25.md` | tg | engine+shell | decided | 2026-11-25 | 否 | 评估/裁定档 + 2026-12-07 BUG-1288 用户选 A 后 T1–T5 落地（实现见 §9） |
 | `docs/design/decisions/ingest-pipeline-assessment.md` | tg | engine+shell | draft | — | 否 | 无 |

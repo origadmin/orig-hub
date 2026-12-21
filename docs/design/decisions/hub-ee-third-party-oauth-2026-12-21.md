@@ -1,0 +1,95 @@
+---
+status: draft
+topic: delivery
+module: engine+shell
+date: 2026-12-21
+decided-by: 用户 2026-12-21「协议形态你先按常见做法定一版，我再看」
+landed-in: 待评审（方案定稿后落 BUG）
+supersedes: docs/design/decisions/studio-upload-orchestration-2026-12-16.md（账号密码直传形态）
+---
+
+# Hub → EE 第三方授权方案（协议形态 v1，2026-12-21）
+
+## 0. 需求真源（用户原话）
+
+> 设计有问题，采用第三方授权方案登录，EE 后台设置，要求可以跳转 EE 设置。整套流程连入口都没有。
+
+四条不可退让的需求：
+
+1. **第三方授权登录**：hub 访问 EE 资源（上传等）走标准第三方授权，不再由用户把 EE 账号密码交给 hub。
+2. **EE 后台设置**：授权的客户端注册/授权范围等配置在 EE 后台完成。
+3. **可跳转 EE 设置**：hub 界面提供入口，一键跳到 EE 后台对应设置处。
+4. **整套流程有入口**：从 hub 设置页能走到授权、能走回上传，端到端用户路径闭合。
+
+## 1. 协议选型：OAuth 2.0 Authorization Code + PKCE
+
+选 OAuth 2.0 **授权码模式 + PKCE**（RFC 7636），这是桌面/本地应用对接第三方授权的**事实标准**，也是 Google/GitHub/微软等开放平台对桌面应用的推荐做法。
+
+| 要素 | 取值 | 理由 |
+|---|---|---|
+| 授权类型 | Authorization Code + PKCE | 桌面应用无法安全持有 client_secret；PKCE 用 code_verifier 替代 secret，防授权码截获 |
+| 客户端类型 | Public Client（ confidential=false ） | hub 是本地安装的桌面应用，不属于保密客户端 |
+| 重定向 | 回环地址 `http://127.0.0.1:<随机端口>/oauth/callback` | RFC 8252 本地应用标准；端口运行时分配，不硬编码 |
+| 授权范围 | `media.upload` `media.read`（最小权限） | 按 hub 实际需要申请，不申请全域 |
+| 令牌 | access_token（短时）+ refresh_token（可轮换） | 遵循 EE 现有 JWT 体系；refresh 走 EE `/api/v1/auth/refresh` 同语义 |
+| 凭据落盘 | 令牌入系统凭据存储（keychain/credential manager）；不写 hub 配置、不进日志 | 账号密码不再进入 hub 任何字段 |
+
+### 为什么不是其它方案
+
+| 方案 | 否决理由 |
+|---|---|
+| Resource Owner Password Credentials（账号密码直传，即旧方案） | 已废弃（OAuth 2.1 移除）；用户须把 EE 密码交给 hub，正是"设计有问题"的根 |
+| Implicit / Token 模式 | 令牌暴露在 URL fragment，桌面应用不安全；已被标准废弃 |
+| Device Code 模式 | 适用于无浏览器/输入受限设备；hub 有内嵌浏览器与回环重定向，非必需 |
+| API Key / Service Account | EE 侧现无此能力，且无法表达"以哪个用户身份上传"，与审核策略（按角色免审，BUG-1365/1366）冲突 |
+
+## 2. 端到端流程（四步闭合）
+
+```
+hub 设置页·EE 授权分区
+  ├─ [配置 EE 地址]  → 指向 EE 网关
+  ├─ [前往 EE 后台设置] → 浏览器打开 EE 后台的 OAuth 客户端管理页（需求3：跳转）
+  └─ [连接 EE]  → 发起授权
+        ① hub 生成 code_verifier + code_challenge，随机端口起本地回调服务
+        ② 浏览器打开 EE /oauth/authorize?client_id=...&redirect_uri=127.0.0.1:<port>&code_challenge=...&scope=...
+        ③ 用户在 EE 登录并同意授权（EE 后台设置里已注册该客户端）
+        ④ EE 302 回跳 127.0.0.1:<port>/oauth/callback?code=...
+        ⑤ hub 用 code + code_verifier 换 token（POST /oauth/token），存系统凭据库
+        ⑥ hub 显示"已连接 EE（用户 X）"，上传入口启用
+P6 导出完成 → 上传到 Studio → 用已授权 token 调 initiate→parts→complete
+```
+
+## 3. 两侧改动清单
+
+### EE 侧（orig-cms-ee）
+
+1. **授权端点**：新增 `GET /oauth/authorize`（登录态校验 + 同意页 + code 签发）、`POST /oauth/token`（授权码换 token，校验 PKCE）、`POST /oauth/revoke`。
+2. **后台设置页**：新增 OAuth 客户端管理（注册 client_id、配置 redirect_uri 白名单、勾选 scope），即需求2的"EE 后台设置"。
+3. **复用现有 JWT**：token 签发复用 `github.com/golang-jwt/jwt/v5`（已在 go.mod），不引入新依赖。
+4. **scope 与审核**：token 携带用户身份与 scope，上传链路按 BUG-1365/1366 的 review_policy 判定可见性——授权用户即上传者身份，免审逻辑有据可依。
+
+### hub 侧（orig-hub）
+
+1. **设置分区**：`SettingsSection` 新增 `eeConnection`（需求4：入口）。放在 `plugins` 与 `share` 之间。
+2. **授权面板**：`EEConnectionPanel` 组件——EE 地址输入、跳转 EE 后台设置按钮、连接/断开按钮、连接状态与用户标识。
+3. **PKCE 实现**：引擎侧（Rust）生成 verifier/challenge、起回环监听、处理回调、换 token；token 交由系统凭据存储。
+4. **上传改造**：`POST /api/media/studio/upload` 从"请求体收 username/password"改为"读已授权 token"；无 token 时返回 401 并提示去 EE 授权分区连接。
+5. **保留兼容**：账号密码直传路径标记 deprecated，一个版本后移除（不为新代码)。
+
+## 4. 判据（方案定稿后落成可执行验收）
+
+- **入口闭合**：hub 设置页存在 `eeConnection` 分区，含跳转 EE 设置按钮与连接按钮（data-testid + 真栈 CDP 点击验证）。
+- **授权码流**：真起本地 stub 模拟 EE 授权端点，验证 code_verifier/challenge 生成、回调收 code、换 token 全流程。
+- **无凭据传递**：hub 代码与 wire 中不再出现 username/password 上传字段；静态扫描 + wire 捕获双验。
+- **跳转可达**：点击"前往 EE 后台设置"打开的是 EE 后台 OAuth 客户端管理页（真浏览器打开看，不用 401 推断）。
+- **失败分支**：用户拒绝授权 / redirect_uri 不在白名单 / code 过期 → hub 显示明确原因，不静默。
+
+## 5. 待拍板（用户评审本方案）
+
+1. **协议形态**：是否采纳 OAuth 2.0 Authorization Code + PKCE 作为 v1。
+2. **EE 侧改动边界**：本方案需 EE 侧新增授权端点与后台设置页（改变了旧"studio 零改动"假设）。请确认是否接受 EE 侧改动，还是 hub 侧需另找不依赖 EE 改动的授权形态。
+3. **回环 vs 深链重定向**：v1 采用回环 `127.0.0.1`（RFC 8252 标准）。若后续需多实例/沙箱环境，可补 `orig-hub://oauth/callback` 深链，本期不做。
+
+## 6. 与原 BUG-1379 的关系
+
+本方案**取代** BUG-1379 的账号密码直传形态（`studio-upload-orchestration-2026-12-16.md`）。BUG-1379 的 G4 上传计划纯函数、分片按 chunk_size、etag/sha256 契约仍然有效，继续复用；仅替换"登录态承载"一段。BUG-1379 保持 OPEN，待本方案落地后一并验收关闭。
