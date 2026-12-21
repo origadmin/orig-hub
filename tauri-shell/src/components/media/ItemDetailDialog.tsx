@@ -1,4 +1,5 @@
 import { DialogShell } from '../ui/dialog'
+import { Button, TONE_VARIANT } from '../ui/button'
 import { useTranslation } from '../../i18n'
 import type { MediaItem } from '../../api/media'
 import { kindLabelKey, mediaItemUrl } from '../../api/media'
@@ -9,39 +10,31 @@ import {
   fmtDate,
   fmtSize,
   hasMediaBytes,
-  parseSourceRef,
   sourceLabelKey,
 } from '../../lib/mediaSources'
 import { resolveDisplayName } from '../../lib/displayName'
 import { CoverImage } from './CoverImage'
 
 /**
- * **内容详情**（BUG-403）—— 文件管理里单击一行的落地动作。
+ * **内容详情**（BUG-403；2026-12-21 二次 NG 后按规则重写）—— 文件管理里单击一行的落地动作。
  *
- * 2026-10-23 用户裁定（原话）：「文件管理点击内容应显示详情与可操作功能，而非选中」。
- * 据此本仓**推翻** Explorer 的「单击选中、双击打开」旧例：
+ * 2026-10-23 用户裁定：「文件管理点击内容应显示详情与可操作功能，而非选中」。
+ * 2026-12-21 二次 NG 重写要点（`buttons.md` / `dialog.md` / `page-structure-standard.md`）：
  *
- * - 单击行 = 打开本对话框（读信息 + 就地操作）；
- * - 选中只走复选框（显式动作），行不再因为一次点击变成选中态；
- * - 「双击打开」一并撤销 —— 单击已经弹了覆盖层，再叠一次播放会让用户看到两个
- *   东西同时出现。播放改成详情里的一个按钮，与「打开目录 / 在 TG 中查看 / 编辑 /
- *   删除」并列。
- *
- * 两种行都必须能开详情（`catAllRows` 是「已登记媒体 ∪ 受管成品」的并集）：
- * - 媒体条目（有 `media_item` 行）：可播放、可编辑标题/介绍/标签；
- * - 受管成品（`fileFact`，没有库行）：只能打开 / 定位 / 删除 —— 没有可编辑的库字段，
- *   所以「编辑」入口**不渲染**（渲染一个点了没反应的按钮比不渲染更糟，BUG-327 同族）。
+ * - **单条动作唯一承载者**（P8/A1）：打开 / 打开目录 / 删除 只在这里出现，列表行不再挂按钮；
+ * - **单一关闭控件**（D3）：只用 `DialogShell` 内置头部 ✕，不再另画「关闭」文字按钮；
+ * - **D7 三段式**：header `shrink-0` / body 唯一滚动 / footer `shrink-0`，主按钮恒在视口内；
+ * - **共享 `Button` + tone token**：主=primary(default)、次=secondary(outline)、删=danger(destructive)；
+ * - **0 字节禁开**：`canOpen=false` 时禁用打开并在 footer 直出原因（不静默）；
+ * - **删除死入口**（P10）：不渲染「在 TG 中查看」/「编辑」——文件域受体的动作只有字节本体。
  */
 /**
  * 详情里的一行「标签：值」。值缺失时整行不画 —— 空行只会让用户以为字段丢了。
- *
- * 模块级定义：写在组件体内会让 React 每次渲染都当成**新组件类型**而整行重挂
- * （`Row` 是纯展示，重挂无功能损失，但会给覆盖层带来无谓的 unmount/remount）。
  */
 function DetailRow({ label, value, title }: { label: string; value: string; title?: string }) {
   if (!value) return null
   return (
-    <div className="flex gap-2 text-[11.5px]">
+    <div className="flex gap-2 text-[12px]">
       <span className="w-14 shrink-0 text-muted">{label}</span>
       <span className="min-w-0 flex-1 break-all text-fg-strong" title={title ?? value}>
         {value}
@@ -58,19 +51,17 @@ export function ItemDetailDialog(props: {
   /** 打开所在目录并选中文件。 */
   onReveal: (item: MediaItem) => void
   onDelete: (item: MediaItem) => void
-  /** 媒体条目才有：打开标题/介绍/标签编辑。 */
-  onEdit?: (item: MediaItem) => void
-  onViewInTg?: (coords: { chatId: number; messageId: number }) => void
 }) {
-  const { item, onClose, onOpen, onReveal, onDelete, onEdit, onViewInTg } = props
+  const { item, onClose, onOpen, onReveal, onDelete } = props
   const { t } = useTranslation()
   const fact = item.fileFact
   const name = fact?.name ?? resolveDisplayName({ item })
   const fullPath = fact?.path ?? item.absolutePath ?? item.filePath ?? ''
   const hasBytes = hasMediaBytes(item)
-  const tgAt = parseSourceRef(item.ref, item.source)
-  // BUG-1389：成品行按分类六类展示类型（与列表一致），来源按 origin 展示，
-  // 不再统一写「受管成品（未登记媒体库）」。
+  // 0 字节成品 / 无字节媒体条目：打开按钮禁用并在 footer 直出原因（style.md §4.2）。
+  const canOpen = hasBytes
+  const Icon = fileKindIcon(fact?.kind ?? item.kind)
+  // BUG-1389：成品行按分类六类展示类型（与列表一致），来源按 origin 展示。
   const factCatKey = fact ? `category.${fact.category}` : ''
   const factCatLabel = factCatKey ? t(factCatKey) : ''
   const kindText = fact
@@ -104,142 +95,124 @@ export function ItemDetailDialog(props: {
       onClose={onClose}
       overlayClassName="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-6"
       shellClassName="w-full max-w-lg"
+      testId="item-detail-overlay"
     >
       <div
-        className="flex max-h-[85vh] w-full max-w-lg flex-col overflow-y-auto rounded-lg border border-border-subtle bg-surface p-4 shadow-lg"
+        className="flex max-h-[85vh] w-full max-w-lg flex-col overflow-hidden rounded-lg border border-border-subtle bg-surface shadow-lg"
         data-testid="item-detail-dialog"
         role="dialog"
         aria-modal="true"
       >
-        <div className="flex items-start justify-between gap-3 pr-12">
-          <h2 className="min-w-0 text-base font-semibold text-fg-strong" data-testid="item-detail-name">
+        {/* D7 header：shrink-0，不含可变高度列表；右侧留出 DialogShell ✕ 的位置。 */}
+        <div className="shrink-0 border-b border-border-subtle px-4 py-3 pr-12">
+          <h2 className="min-w-0 truncate text-base font-semibold text-fg-strong" data-testid="item-detail-name">
             {name}
           </h2>
-          <button
-            type="button"
-            className="shrink-0 rounded px-1.5 py-0.5 text-[11px] text-muted hover:bg-surface-2 hover:text-fg-strong"
-            onClick={onClose}
-            data-testid="item-detail-close"
-          >
-            {t('media.itemDetail.close')}
-          </button>
         </div>
 
-        <div className="mt-3 flex gap-3">
-          <div className="h-24 w-40 shrink-0 overflow-hidden rounded-md bg-surface-2">
-            {fact ? (
-              <span
-                className="flex h-full w-full items-center justify-center text-2xl text-muted"
-                data-testid="item-detail-fact-icon"
-                data-kind={fact.kind}
-              >
-                {fileKindIcon(fact.kind)}
-              </span>
-            ) : item.kind === 'photo' ? (
-              <CoverImage
-                src={mediaItemUrl(item.id)}
-                kind="photo"
-                fit="object-contain"
-                className="h-full w-full"
-              />
-            ) : item.poster ? (
-              <CoverImage
-                src={item.poster}
-                kind={item.kind}
-                fit={coverFit(item.kind)}
-                className="h-full w-full"
-              />
-            ) : (
-              <span className="flex h-full w-full items-center justify-center text-2xl text-muted">
-                {item.kind === 'video' ? '🎬' : item.kind === 'audio' ? '🎵' : '📄'}
-              </span>
-            )}
-          </div>
-          <div className="min-w-0 flex-1 space-y-1">
-            <DetailRow label={t('media.item.kind')} value={kindText} />
-            <DetailRow label={t('media.itemDetail.size')} value={fmtSize(fact ? fact.size : item.size)} />
-            <DetailRow
-              label={t('media.itemDetail.date')}
-              value={fmtDate(fact ? fact.modified_at : item.addedAt)}
-            />
-            <DetailRow
-              label={t('media.itemDetail.source')}
-              value={
-                fact
-                  ? factOriginKey
-                    ? t(factOriginKey)
-                    : t('media.itemDetail.fact')
-                  : t(sourceLabelKey(item.source))
-              }
-            />
-            <DetailRow
-              label={t('media.itemDetail.bytes')}
-              value={hasBytes ? t('media.itemDetail.bytesPresent') : t('media.itemDetail.bytesMissing')}
-            />
-            {seriesText ? <DetailRow label={t('media.itemDetail.series')} value={seriesText} /> : null}
-            {!fact && item.tags.length > 0 ? (
+        {/* D7 body：唯一滚动体。 */}
+        <div className="min-h-0 flex-1 overflow-y-auto p-4">
+          <div className="flex gap-3">
+            <div className="h-24 w-40 shrink-0 overflow-hidden rounded-md bg-surface-2">
+              {fact ? (
+                <span
+                  className="flex h-full w-full items-center justify-center text-muted"
+                  data-testid="item-detail-fact-icon"
+                  data-kind={fact.kind}
+                >
+                  <Icon className="h-10 w-10" aria-hidden />
+                </span>
+              ) : item.kind === 'photo' ? (
+                <CoverImage
+                  src={mediaItemUrl(item.id)}
+                  kind="photo"
+                  fit="object-contain"
+                  className="h-full w-full"
+                />
+              ) : item.poster ? (
+                <CoverImage
+                  src={item.poster}
+                  kind={item.kind}
+                  fit={coverFit(item.kind)}
+                  className="h-full w-full"
+                />
+              ) : (
+                <span className="flex h-full w-full items-center justify-center text-muted">
+                  <Icon className="h-10 w-10" aria-hidden />
+                </span>
+              )}
+            </div>
+            <div className="min-w-0 flex-1 space-y-1">
+              <DetailRow label={t('media.item.kind')} value={kindText} />
+              <DetailRow label={t('media.itemDetail.size')} value={fmtSize(fact ? fact.size : item.size)} />
               <DetailRow
-                label={t('media.itemDetail.tags')}
-                value={item.tags.map((tag) => `#${tag.name}`).join(' ')}
+                label={t('media.itemDetail.date')}
+                value={fmtDate(fact ? fact.modified_at : item.addedAt)}
               />
-            ) : null}
-            <DetailRow
-              label={t('media.itemDetail.path')}
-              value={fullPath || t('media.itemDetail.noPath')}
-              title={fullPath}
-            />
+              <DetailRow
+                label={t('media.itemDetail.source')}
+                value={
+                  fact
+                    ? factOriginKey
+                      ? t(factOriginKey)
+                      : t('media.itemDetail.fact')
+                    : t(sourceLabelKey(item.source))
+                }
+              />
+              <DetailRow
+                label={t('media.itemDetail.bytes')}
+                value={hasBytes ? t('media.itemDetail.bytesPresent') : t('media.itemDetail.bytesMissing')}
+              />
+              {seriesText ? <DetailRow label={t('media.itemDetail.series')} value={seriesText} /> : null}
+              {!fact && item.tags.length > 0 ? (
+                <DetailRow
+                  label={t('media.itemDetail.tags')}
+                  value={item.tags.map((tag) => `#${tag.name}`).join(' ')}
+                />
+              ) : null}
+              <DetailRow
+                label={t('media.itemDetail.path')}
+                value={fullPath || t('media.itemDetail.noPath')}
+                title={fullPath}
+              />
+            </div>
           </div>
         </div>
 
-        {/* 操作区：详情即入口（BUG-403 的「可操作功能」）。 */}
-        <div className="mt-4 flex flex-wrap items-center justify-end gap-2 border-t border-border-subtle pt-3">
-          <button
-            type="button"
-            className="rounded-md bg-accent px-3 py-1.5 text-[12px] font-medium text-white hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40"
+        {/* D7 footer：shrink-0，主按钮恒在视口内；动作走共享 Button + tone token。 */}
+        <div className="flex shrink-0 flex-wrap items-center justify-end gap-2 border-t border-border-subtle px-4 py-3">
+          {!canOpen ? (
+            <span className="mr-auto text-[12px] text-muted" data-testid="item-detail-open-reason">
+              {t('media.itemDetail.bytesMissing')}
+            </span>
+          ) : null}
+          <Button
+            variant={TONE_VARIANT.primary}
+            size="sm"
             onClick={() => onOpen(item)}
-            disabled={!fact && !hasBytes}
-            title={!fact && !hasBytes ? t('media.itemDetail.bytesMissing') : undefined}
+            disabled={!canOpen}
+            title={!canOpen ? t('media.itemDetail.bytesMissing') : undefined}
             data-testid="item-detail-open"
           >
             {fact ? t('media.fileList.open') : t('media.itemDetail.play')}
-          </button>
-          <button
-            type="button"
-            className="rounded-md border border-border-subtle px-3 py-1.5 text-[12px] text-fg-strong hover:bg-surface-2"
+          </Button>
+          <Button
+            variant={TONE_VARIANT.secondary}
+            size="sm"
             onClick={() => onReveal(item)}
             disabled={!fullPath}
             data-testid="item-detail-reveal"
           >
             {t('media.fileList.openDir')}
-          </button>
-          {tgAt && onViewInTg ? (
-            <button
-              type="button"
-              className="rounded-md border border-border-subtle px-3 py-1.5 text-[12px] text-fg-strong hover:bg-surface-2"
-              onClick={() => onViewInTg(tgAt)}
-              data-testid="item-detail-view-tg"
-            >
-              {t('media.viewInTg')}
-            </button>
-          ) : null}
-          {!fact && onEdit ? (
-            <button
-              type="button"
-              className="rounded-md border border-border-subtle px-3 py-1.5 text-[12px] text-fg-strong hover:bg-surface-2"
-              onClick={() => onEdit(item)}
-              data-testid="item-detail-edit"
-            >
-              {t('media.itemDetail.edit')}
-            </button>
-          ) : null}
-          <button
-            type="button"
-            className="rounded-md border border-border-subtle px-3 py-1.5 text-[12px] text-destructive hover:bg-destructive/10"
+          </Button>
+          <Button
+            variant={TONE_VARIANT.danger}
+            size="sm"
             onClick={() => onDelete(item)}
             data-testid="item-detail-delete"
           >
             {t('media.delete')}
-          </button>
+          </Button>
         </div>
       </div>
     </DialogShell>

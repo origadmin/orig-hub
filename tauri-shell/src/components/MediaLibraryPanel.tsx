@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Button, TONE_VARIANT } from './ui/button'
+import { DialogShell } from './ui/dialog'
 import { NativeSelect } from './ui/select'
 import { SelectAllButtons, SelectionBar } from './ui/selection-bar'
 import { useTranslation } from '../i18n'
@@ -997,17 +998,19 @@ export function MediaLibraryPanel({ mode, onModeChange, onCounts, onOpenTg }: Pr
 
   // BUG-176：`down` 期间停止整批拉取（重试由探活的退避轮次驱动）；恢复后依赖变化即重拉。
   useEffect(() => {
-    if (backendDown) return
+    // BUG-1389：文件域零媒体库请求 —— 文件管理只读 /api/files，不拉 stats/tags/剧集目录。
+    if (backendDown || fileDomain) return
     void loadMeta()
-  }, [backendDown, loadMeta])
+  }, [backendDown, fileDomain, loadMeta])
 
   // BUG-176：`down` 时仍进 `loadItems`（它只读同键缓存，不发请求）——分类 tab 切换
   // 才拿得到该 tab 自己那份 last-known，而不是把别的分类的行留在屏上。
   useEffect(() => {
-    if (view !== 'items') return
+    // BUG-1389：文件域不走 /api/media/items（行集唯一来源是 /api/files）。
+    if (view !== 'items' || fileDomain) return
     const h = setTimeout(() => void loadItems(), 250)
     return () => clearTimeout(h)
-  }, [view, loadItems])
+  }, [view, fileDomain, loadItems])
 
   /**
    * 受管成品读取（M2-T00a）：**只在文件域父行（cat-all）拉**。
@@ -1306,6 +1309,11 @@ export function MediaLibraryPanel({ mode, onModeChange, onCounts, onOpenTg }: Pr
        */
       const fact = (item as MediaItem & { fileFact?: FileFact }).fileFact
       if (fact) {
+        // BUG-1389：0 字节成品不得打开 —— 直出原因，不静默失败（style.md §4.2）。
+        if (fact.size <= 0) {
+          setError(t('media.itemDetail.bytesMissing'))
+          return
+        }
         void (async () => {
           if (!('__TAURI_INTERNALS__' in window)) {
             setError(t('media.fileList.openWebUnsupported'))
@@ -1669,7 +1677,7 @@ export function MediaLibraryPanel({ mode, onModeChange, onCounts, onOpenTg }: Pr
    * 在渲染期 setState 是 React 官方的「按 prop 变化调整 state」写法，会在本次渲染
    * 落地前重渲染，不会有「先画一帧旧选择态」的闪烁。
    */
-  const selectScope = `${view}|${tab}|${activeTagId ?? ''}|${search.trim()}`
+  const selectScope = `${view}|${tab}|${activeTagId ?? ''}|${search.trim()}|${fileCat ?? ''}`
   const [selectionScope, setSelectionScope] = useState(selectScope)
   if (selectionScope !== selectScope) {
     setSelectionScope(selectScope)
@@ -1712,8 +1720,8 @@ export function MediaLibraryPanel({ mode, onModeChange, onCounts, onOpenTg }: Pr
     // 上面那些按前缀精细失效的点，是**不经过 `refreshAll`** 的旁路（改标签、
     // 重缓存、移出分集、封面回写），它们各自负责清自己的键。
     invalidateCache()
-    await loadMeta()
-    if (view === 'items') await loadItems()
+    if (!fileDomain) await loadMeta()
+    if (view === 'items' && !fileDomain) await loadItems()
     else if (view === 'series') await loadSeries()
     else if (view === 'seriesDetail' && activeSeriesId) await openSeries(activeSeriesId)
   }
@@ -1755,13 +1763,18 @@ export function MediaLibraryPanel({ mode, onModeChange, onCounts, onOpenTg }: Pr
    */
   const doDeleteFiles = async (paths: string[]) => {
     if (paths.length === 0) return
-    try {
-      for (const p of paths) await deleteFile(p)
-      clearSelection()
-      await loadDownloadFiles()
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e))
+    // BUG-1389：逐条删除，部分失败也要清选择并刷新列表（否则已删项仍挂在屏上）。
+    let firstErr: string | null = null
+    for (const p of paths) {
+      try {
+        await deleteFile(p)
+      } catch (e) {
+        if (firstErr === null) firstErr = e instanceof Error ? e.message : String(e)
+      }
     }
+    clearSelection()
+    await loadDownloadFiles()
+    if (firstErr !== null) setError(firstErr)
   }
 
   /**
@@ -2058,7 +2071,7 @@ export function MediaLibraryPanel({ mode, onModeChange, onCounts, onOpenTg }: Pr
      * 读数取 stats 的两个既有口径之差（登记条数 − 实际落盘条数），不新增请求、不新增端点；
      * 老后端不下发 `on_disk_items` 时不出这一项（缺字段 ≠ 0）。
      */
-    if (view === 'items' && tab === 'all' && typeof stats?.onDiskItems === 'number') {
+    if (!fileDomain && view === 'items' && tab === 'all' && typeof stats?.onDiskItems === 'number') {
       const online = Math.max(0, (stats.items ?? 0) - stats.onDiskItems)
       if (online > 0) {
         parts.push(
@@ -2067,7 +2080,7 @@ export function MediaLibraryPanel({ mode, onModeChange, onCounts, onOpenTg }: Pr
       }
     }
     useLibraryReadout.getState().setNote(parts.length > 0 ? parts.join(' · ') : null)
-  }, [view, tab, items, total, catAllRows, stats, zh, t])
+  }, [view, tab, items, total, catAllRows, stats, zh, t, fileDomain])
 
   useEffect(
     () => () => {
@@ -2091,6 +2104,12 @@ export function MediaLibraryPanel({ mode, onModeChange, onCounts, onOpenTg }: Pr
   const visibleIds = useMemo(
     () => (view === 'items' && tab === 'all' ? catAllRows : items).map((i) => i.id),
     [view, tab, catAllRows, items],
+  )
+
+  /** BUG-1389：文件域选中条的动作集合 = 选中 ∩ 当前可见行（计数不得大于实际将删集合）。 */
+  const fileSelectedRows = useMemo(
+    () => (fileDomain ? catAllRows.filter((r) => selected.has(r.id)) : []),
+    [fileDomain, catAllRows, selected],
   )
 
   /**
@@ -2567,18 +2586,9 @@ export function MediaLibraryPanel({ mode, onModeChange, onCounts, onOpenTg }: Pr
             onSelectToggle={toggleSelect}
             // BUG-403：单击行 = 打开内容详情（不是选中）。选中只由复选框改。
             onOpenDetail={setDetailItem}
-            onOpen={openItem}
-            onDelete={deleteItem}
-            onError={setError}
             // BUG-400：排序溶入列头（Explorer 语义），状态从本面板提升下发。
             sort={sort}
             onSortChange={setSort}
-            // 选择模式（任务 #9）：已有 ≥1 条选中时，行双击与「打开」按钮
-            // 不进入播放/系统打开（覆盖层会冲掉隐形的选择上下文）。
-            selectionMode={selected.size > 0}
-            // BUG-385：行级「在 TG 中查看」—— 文件域筛选落地视图的跳转出口
-            // （与 SeriesDetail 来源块入口同一个 `viewInTg` 回调、同一套坐标门控）。
-            onViewInTg={viewInTg}
           />
         ) : items.length === 0 && (loading || backend.state === 'unknown') ? (
           /*
@@ -2784,19 +2794,25 @@ export function MediaLibraryPanel({ mode, onModeChange, onCounts, onOpenTg }: Pr
                媒体库动作（加入剧集/批量标签/水印标注/整理/移除）属于媒体库域，
                不得在文件管理出现（域界限 + BUG-1367「动作条是操作按钮，不是选择」）。 */
             <SelectionBar
-              count={selected.size}
-              countLabel={t('media.selected', { n: selected.size })}
+              count={fileSelectedRows.length}
+              countLabel={t('media.selected', { n: fileSelectedRows.length })}
               testId="items-selection-bar"
               countTestId="items-selection-count"
             >
+              <SelectAllButtons
+                onSelectAll={() => setSelected(new Set(visibleIds))}
+                onSelectNone={clearSelection}
+                allLabel={t('media.selectAll')}
+                noneLabel={t('media.selectNone')}
+                allTestId="media-select-all"
+                noneTestId="media-select-none"
+              />
               <Button
-                variant={TONE_VARIANT.secondary}
+                variant={TONE_VARIANT.danger}
                 size="sm"
-                className="h-7 px-2 text-[11px] text-destructive"
                 data-testid="items-files-delete"
                 onClick={() => {
-                  const paths = catAllRows
-                    .filter((r) => selected.has(r.id))
+                  const paths = fileSelectedRows
                     .map((r) => r.fileFact?.path)
                     .filter((p): p is string => !!p)
                   if (paths.length > 0) setConfirmDelete({ kind: 'files', paths })
@@ -3134,14 +3150,6 @@ export function MediaLibraryPanel({ mode, onModeChange, onCounts, onOpenTg }: Pr
             setDetailItem(null)
             deleteItem(it)
           }}
-          onEdit={(it) => {
-            setDetailItem(null)
-            setEditing(it)
-          }}
-          onViewInTg={(coords) => {
-            setDetailItem(null)
-            viewInTg(coords)
-          }}
         />
       ) : null}
 
@@ -3166,14 +3174,33 @@ export function MediaLibraryPanel({ mode, onModeChange, onCounts, onOpenTg }: Pr
       ) : null}
 
       {confirmDelete ? (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-6"
+        <DialogShell
+          title={
+            confirmDelete.kind === 'items'
+              ? confirmTargetIds.length === 1
+                ? t('media.confirmRemoveOne')
+                : t('media.confirmRemoveItems')
+              : confirmDelete.kind === 'files'
+                ? confirmDelete.paths.length === 1
+                  ? t('media.confirmDeleteFile')
+                  : t('media.confirmDeleteFiles', { n: confirmDelete.paths.length })
+                : confirmSeriesIds.length >= 2
+                  ? t('media.seriesConfirmBulkTitle', { n: confirmSeriesIds.length })
+                  : t('media.confirmDeleteSeries')
+          }
+          onClose={() => setConfirmDelete(null)}
+          testId="media-confirm-overlay"
+          panelTestId="media-confirm-shell"
+          shellClassName="w-full max-w-md"
         >
           <div
-            className="w-full max-w-sm rounded-lg border border-border-subtle bg-surface p-4 shadow-lg"
-            onClick={(e) => e.stopPropagation()}
+            className="flex max-h-[85vh] w-full flex-col overflow-hidden rounded-lg border border-border-subtle bg-surface shadow-lg"
+            data-testid="media-confirm-dialog"
+            role="dialog"
+            aria-modal="true"
           >
-            <h4 className="text-[13px] font-semibold text-fg-strong">
+            <div className="shrink-0 border-b border-border-subtle px-4 py-3 pr-12">
+              <h4 className="text-[13px] font-semibold text-fg-strong">
               {confirmDelete.kind === 'items'
                 ? confirmTargetIds.length === 1
                   ? t('media.confirmRemoveOne')
@@ -3185,8 +3212,10 @@ export function MediaLibraryPanel({ mode, onModeChange, onCounts, onOpenTg }: Pr
                   : confirmSeriesIds.length >= 2
                     ? t('media.seriesConfirmBulkTitle', { n: confirmSeriesIds.length })
                     : t('media.confirmDeleteSeries')}
-            </h4>
-            <p className="mt-1.5 text-[11.5px] leading-relaxed text-muted">
+              </h4>
+            </div>
+            <div className="min-h-0 flex-1 overflow-y-auto p-4">
+              <p className="text-[12px] leading-relaxed text-muted">
               {confirmDelete.kind === 'items'
                 ? t('media.confirmRemoveItemsHint', { n: confirmTargetIds.length })
                 : confirmDelete.kind === 'files'
@@ -3196,7 +3225,29 @@ export function MediaLibraryPanel({ mode, onModeChange, onCounts, onOpenTg }: Pr
                   : confirmSeriesIds.length >= 2
                     ? t('media.seriesConfirmBulkHint')
                     : t('media.confirmDeleteSeriesHint')}
-            </p>
+              </p>
+              {/* BUG-1389：批量删文件必须列出将删文件名（不只报数量），
+                  用户才能在确认前核对删的是哪几个（同 BUG-214 两步确认口径）。 */}
+              {confirmDelete.kind === 'files' && confirmDelete.paths.length > 1 ? (
+                <div
+                  data-testid="confirm-delete-file-list"
+                  className="mt-2 max-h-40 space-y-0.5 overflow-y-auto rounded-md border border-border-subtle bg-surface-2/40 p-1.5"
+                >
+                  {confirmDelete.paths.map((fp) => {
+                    const base = fp.split(/[\\/]/).pop() || fp
+                    return (
+                      <div
+                        key={fp}
+                        data-testid="confirm-delete-file-item"
+                        className="truncate px-1.5 py-0.5 text-[12px] text-fg-strong"
+                        title={fp}
+                      >
+                        {base}
+                      </div>
+                    )
+                  })}
+                </div>
+              ) : null}
             {/* 批量删剧集必须**列出将删剧名与集数**：确认框只说「删 3 个剧集」时，
                 用户无从核对删的是哪三个（BUG-214 修复方向：两步确认 + 明示影响面）。 */}
             {confirmDelete.kind === 'series' ? (
@@ -3258,19 +3309,19 @@ export function MediaLibraryPanel({ mode, onModeChange, onCounts, onOpenTg }: Pr
                 {t('media.confirmGroupedWarn', { m: confirmGroupedCount })}
               </p>
             ) : null}
-            <div className="mt-4 flex justify-end gap-2">
+            </div>
+            <div className="flex shrink-0 justify-end gap-2 border-t border-border-subtle px-4 py-3">
               <Button
                 variant={TONE_VARIANT.secondary}
                 size="sm"
-                className="h-8 px-3 text-xs"
                 onClick={() => setConfirmDelete(null)}
                 data-testid="media-confirm-no"
               >
                 {t('tg.cancel')}
               </Button>
               <Button
+                variant={TONE_VARIANT.danger}
                 size="sm"
-                className="h-8 px-3 text-xs"
                 onClick={async () => {
                   const k = confirmDelete
                   setConfirmDelete(null)
@@ -3290,7 +3341,7 @@ export function MediaLibraryPanel({ mode, onModeChange, onCounts, onOpenTg }: Pr
               </Button>
             </div>
           </div>
-        </div>
+        </DialogShell>
       ) : null}
     </div>
   )

@@ -1,3 +1,4 @@
+import { Archive, FileText, Film, Image as ImageIcon, Music, type LucideIcon } from 'lucide-react'
 /**
  * 媒体库「来源抽象层」。
  *
@@ -462,22 +463,30 @@ export { coverFit, fmtDate, fmtDuration, fmtSize, hasMediaBytes, isRawFileName }
 
 /**
  * 文件域六类 kind（video/photo/audio/doc/archive/other）的唯一图标映射
- * （BUG-1389）：行内与详情弹窗共用，避免详情恒 📄、压缩包/文档不分。
+ * （BUG-1389）：行内与详情弹窗共用。返回 lucide 组件而不是 Unicode 字形 ——
+ * `page-structure-standard.md` §4 禁止用 emoji 冒充图标（形状随字体变、基线不齐）。
  */
-export function fileKindIcon(kind?: string | null): string {
+export function fileKindIcon(kind?: string | null): LucideIcon {
   switch (kind) {
     case 'video':
-      return '🎬'
+      return Film
     case 'photo':
-      return '🖼'
+      return ImageIcon
     case 'audio':
-      return '🎵'
+      return Music
     case 'archive':
-      return '📦'
+      return Archive
     case 'doc':
     case 'other':
     case 'file':
     default:
-      return '📄'
+      return FileText
   }
 }
+
+/**
+ * 列表行内状态徽标唯一基类（`status-presentation.md` §1）。
+ * 只允许覆盖颜色与文案，不得覆盖字号/padding/行高/圆角。
+ */
+export const STATUS_BADGE_BASE =
+  'inline-flex shrink-0 items-center rounded-md border px-1.5 py-0.5 text-[11px] leading-4 tabular-nums'
