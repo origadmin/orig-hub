@@ -1491,3 +1491,15 @@ sha256：`bin/orig-hub.exe` = `3e4eae0cea0f3aba355794b5aa93595ae1cf20fd9e5670dec
 **实现与验证**：chips 唯一写入出口收敛到 `MediaLibraryPanel` 推送 effect，依赖加 `view`，`view === 'seriesDetail'` 推空并撤回调、返回 `series` 按真源重推；`FilesGlobalSearch` 卸载只 `clear()` input/committed，不写 chips。真源 `activeTagId` 不动。判据先行证红（`verify_bug1392_tag_filter_back.cjs --live` 旧实现 4 passed / 5 failed，L3 `chips=[] cards=42 hasClear=false`；`--teeth` 2 failed），修复后 static 4/4、`--teeth` 4/4、`--live` 9/9（L3 返回 chips 恢复同名标签、清除 X 存在、卡片=42；L4 点 X 恢复 137）。`npm run build` 通过；`check-docs` OK、`check-fcs` 22 契约 0 违规、`check-multi-review` 117/117、`git diff --check` 干净。回归 `verify_bug1334` 8/8；存量欠账（非本轮引入、HEAD 同失败，如实记录）：`verify_bug1028_filter_chips` 1 条断言 chip 以 `#` 开头与 BUG-1334 定稿冲突、`verify_bug1257_filter_state_not_clear` 4 条 TG 域欠账。
 
 **回填与待确认**：BUG-1392（`394e961`）已追加修复评论，状态 / 标签未动（fixed ≠ closed）。本轮改动**尚未出 bin**，待出 bin 后用户双击 `bin/orig-hub.exe` 验收「点标签→进详情→返回」标签仍在、可一键清除回全量，并按编号确认 OK / NG。
+
+## 八十四、2026-12-22 四次报「内容没撑满，滚动条倒是出来了」：虚假滚动条判据 + 出 bin（BUG-1387 复报）
+
+用户截图 717×42 剧集条：内容仅 `剧集 S1E1(12) S1E2(11) S1E3(8) S1E4(1) 取消按集` 占左侧一小段，下方灰段 y=33..38 x≈23..332（thumb 宽约 310px，仅占整行 43%），右侧大片空白。命中 T1（宽度问题第四次报障）+ T3（判据假绿），三视角评审档 `tg-episode-bar-ghost-scrollbar-assessment-2026-12-22.md`，主理人自行定案 R5-A。
+
+**根因归一（两层叠加）**：桌面 `bin/orig-hub.exe` 仍是旧包 `3e4eae0c...`——上一轮 `f42a653b` 的 `flex-1 min-w-0` 撑满修复**未出 bin**（违反 AGENTS.md §2 交付定义），内层仍处 `flex-grow:0` 收缩态；收缩态下 `.tg-compact-hit::after` 水平 `-3px` 命中区参与 `scrollWidth`，真 DOM 实测 `innerW=211 scrollW=213 overflowPx=2`——内容宽 211px < 可用 936px 本不该滚动，却凭空造出横向滚动条。源码层 `f42a653b` 已根治（撑满态 `innerW=936 scrollW=936 overflowPx=0`），缺的是判据牙齿与出 bin 闭环。
+
+**实现与验证**：产品代码不动（保留 `flex-1 min-w-0`，命中区尺寸不动）；`verify_bug1387_tg_panel_capacity.cjs` L3 加 `noGhostScrollbar` 真 DOM 断言 + teeth 反向（旧收缩态几何必红、撑满态必绿），规格 §9.13、契约 D5 `episodeBarNoGhostScrollbar` 同步。判据 `--teeth` 10/10、`--live` 21/21；`verify_bug1392 --live` 9/9、`verify_tg_filter_count_source` PASS + teeth 5/5；`npm run build` 通过；`check-docs` OK、`check-fcs` 22 契约 0 违规、`check-multi-review` 126/126、`git diff --check` 干净。提交 `059314c5 test(shell): guard tg episode bar against ghost scrollbar`。
+
+**出 bin（2026-12-22 00:55，本轮桌面可见问题闭环）**：`bin-update.py probe` 初 occupied=true（release sidecar orig-tg pid 19636 / orig-daemon pid 47652），`hub.py release stop` 停壳后释放 → `bash scripts/deliver.sh`（前端交付模式，无引擎改动）→ `check-delivery: PASS` → probe 复核无 pending。sha256：`bin/orig-hub.exe` = `20a0cc3475ddec49dec68ad15fe404d36e26a79a1a0c76e926f91d8566aefd93`（旧 `3e4eae0c...`）；`bin/orig-daemon.exe` = `c25363d3193571255df6b57e630f4b213f39c2c078fd19a705d727820e67ea73`（未改）；`bin/orig-tg.exe` = `07425ed9a57e40d552afaabfef3be7dea94e24f04220b8d79545f6ce5cbc4ea0`（未改）。此 bin 同时含 `f42a653b`（宽度撑满）、`6b6d648e`（标签返回）、`059314c5`（虚假滚动条判据）三处前端修复。
+
+**回填与待确认**：BUG-1387（`f1f7242`）、BUG-1391（`68365a2`）已追加修复评论，状态 / 标签未动（fixed ≠ closed）；BUG-1392（`394e961`）同批出 bin。请用户双击 `bin/orig-hub.exe` 验收：剧集条内容撑满整行、内容未撑满时无虚假滚动条，「点标签→进详情→返回」标签仍在且可一键清除回全量，并按编号确认 OK / NG。release 未由 agent 拉起（agent 环境 exit 5 已定性环境问题），已停壳释放端口。
