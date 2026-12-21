@@ -56,7 +56,7 @@ ref: docs/standards/module-spec.md（模板）；docs/standards/data-refresh.md�
 | 1 | 连接态点 + 文案 | 引擎链路三态 | `useConnState()`（connState.ts:48）→ `CONN_DOT`/`CONN_LABEL` | 恒显（右下角，唯一指示） | 三态之一必显示，无 null |
 | 2 | 聚合速度 | 下载中任务的聚合速度 | `selectActiveSpeedLabel`（selectors.ts:50） | `hasActiveSpeed` 为真才显示（selectors.ts:43） | 无活动即不渲染该 span |
 | 3 | 状态串 `main.status` | 活动/暂停/完成/失败 四数 | i18n `main.status`（zh-CN.json:397）+ `downloadingCount`/`overview` 等 | 恒显（占位符缺则静默空串，假绿） | 占位符缺失不报错，数静默消失 |
-| 4 | 库占用 / 登记读数 | 磁盘真值或登记值 | `LibraryReadout`（libraryReadout.ts:15-22） | `stats !== null` 才渲染（LibraryReadout.tsx:26） | `stats===null` ⇒ 不显示（不呈现死读数） |
+| 4 | 库占用 / 登记读数 | 磁盘真值或登记值 | `LibraryReadout`（libraryReadout.ts:15-22） | 固定槽位恒渲染（TB-2 / 2026-12-21） | `stats===null` ⇒ 槽位仍在、值显示 `—`（取不到≠没有，不呈现死读数也不让槽位消失） |
 | 5 | 入库流水线入口 | 入口按钮（无数字） | `TgCacheEntry`（MainLayout:628） | 恒显（常驻按钮） | 不带数字（BUG-682） |
 | 6 | 调试面板入口 | 接口/错误追踪可见 | `StatusBarDebug`（MainLayout:630） | 恒显 | — |
 | 7 | 全局聚合进度条 | 完成 N/M（按任务数） | `doneTasks/totalTasks`（MainLayout:280-282） | `hasProgressTasks`（列表有任一任务）才显示 | 无任务 ⇒ 隐藏整条（MainLayout:566） |

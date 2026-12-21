@@ -45,6 +45,8 @@ export const TgCacheEntry = memo(function TgCacheEntry({ onOpen }: TgCacheEntryP
       title={t('tg.cacheManagerHint')}
       className="flex h-7 shrink-0 items-center gap-1 rounded border border-border-subtle px-2 text-[11px] text-fg-muted hover:bg-surface-2 hover:text-fg-strong"
       data-testid="tg-cache-manager-entry"
+      data-slot="slot.ingest.entry"
+      data-slot-order={4}
     >
       <svg
         className="h-3.5 w-3.5"

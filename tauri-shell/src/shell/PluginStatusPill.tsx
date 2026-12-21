@@ -71,6 +71,8 @@ export function PluginStatusPill() {
     <div
       className="flex shrink-0 items-center gap-1.5 rounded px-1 hover:bg-surface-2"
       data-testid="plugin-status-pill"
+      data-slot="slot.plugin.tg"
+      data-slot-order={3}
       title={
         tgService.lastError
           ? tgService.lastError

@@ -105,6 +105,8 @@ export const StatusBarDebug = memo(function StatusBarDebug() {
         title={t('statusbar.debugTitle')}
         className="flex h-6 items-center gap-1 rounded border border-border-subtle px-1.5 text-[11px] text-fg-muted hover:bg-surface-2 hover:text-fg-strong"
         data-testid="statusbar-debug"
+        data-slot="slot.debug.entry"
+        data-slot-order={5}
       >
         <span className="font-mono">{'</>'}</span>
         {t('statusbar.debug')}

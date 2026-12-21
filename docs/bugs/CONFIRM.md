@@ -1393,3 +1393,15 @@ release 自动拉起未完成健康验证：壳进程 UP，但 `/api/config` 与
 待拍板（§8）：A（推荐）完整落四类基础能力+四类任务栏评估+全部槽位固定+FCL 契约+三判据牙齿；B 只做全局底栏+播放栏槽位固定（分治非根治）；C 只补显示缺口不做位置固定（仍会漂移）。推荐 A：三条纠正指向同一根因，只做一层会再次回退。
 
 门禁实数：`check-multi-review` 63/63、`check-docs` OK（fail=0，4 存量 WARN 非本轮）、`check-fcs` 21 contracts 0 violations；README 索引已刷新。已追加 BUG-1305（`e8eb72d`）二次 NG 纠正评论（状态/标签未动）。本轮只交付评估与设计，未改产品代码、未出 bin。
+
+## 七十六、2026-12-21 用户选 A：任务栏固定槽位与四类基础能力落地
+
+用户回复「A」，确认按 `taskbar-requirements-assessment-2026-12-21.md` §8 推荐项实施。评审档状态升 `implemented`。
+
+**需求/槽位/契约层**：新建 `docs/design/specs/taskbar.md`（代码前置规格：四类基础能力矩阵、四类任务栏逐项需求、固定槽位）；`docs/standards/status-slots.json` 增 10 槽（底栏 7 + 播放栏 3，各含 id/testIds/renderer/承载锚点/verifier）；新增 FCL 契约 `feature-contract/examples/taskbar.contract.json`（4 display + 4 data_sources + 2 actions，display.layout 钉固定序）。
+
+**实现层（最小 diff，原位 1:1）**：给底栏 7 项与播放栏 3 项各加 `data-slot` + `data-slot-order`（MainLayout status span/conn button、LibraryReadout、PluginStatusPill、TgCacheEntry、StatusBarDebug、NotificationCenter、PlaybackStatusBar 三栏）。真 DOM 验证发现 `LibraryReadout` 在 `stats===null` 时 `return null` 导致 `slot.library.readout` 槽位消失（found=6/7）——按"位置固定 + 该显示的没显示"改为槽位恒在、缺数据显 `—`（取不到≠没有，不呈现死读数也不让槽位跳动），同步修订 `shell-statusbar.md §2` 旧裁定。未恢复 M15 进度横条，未新增旁路摘要。
+
+**verifier-first 留痕**：先写 `verify_taskbar_slots.cjs`（静态）对未改实现跑 = 常态 2/8 红（S2–S7 全红）留证；实现后常态 9/9 + 牙齿 4/4（挪位/删项/旁路摘要/砍插件能力必 FAIL+exit1）。再写 `verify_taskbar_slots_live.cjs`（真 CDP DOM）实测底栏 7 槽固定序 1..7，修复 LibraryReadout 前 5 项里 4 项红（槽位消失/图标槽误判/内部动作误判），修正判据与实现后常态 5/5 + 牙齿 3/3（顺序漂移/删槽/旁路摘要真 DOM 注入必红）；播放栏默认视图未挂载记 SKIP 不假绿。
+
+**验收实数**：`verify_taskbar_slots --teeth` 9/9 + 4/4；`verify_taskbar_slots_live --teeth` 5/5 + 3/3（真栈 dev 5180）；`verify_statusbar_no_progress_strip` 4/4 + 牙 2/2；`npm run build` 通过（9.45s，仅既有 chunk 警告）；`check-docs` OK、`check-multi-review` 63/63、`check-fcs` 22 contracts 0 violations、`git diff --check` 干净。两个判据已登记 `tauri-shell/verify/MANIFEST.md`。未出 bin（用户未授权）；验证用 dev 栈按 `hub.py` 启停。

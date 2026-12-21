@@ -688,7 +688,7 @@ export function MainLayout() {
                 改任一侧都需要**同步双语模板**：占位符缺失不会报错、只显示空字符串，
                 状态栏这个数会静默消失而 tsc 照样绿（典型假绿）。
               */}
-              <span className="truncate whitespace-nowrap">
+              <span className="truncate whitespace-nowrap" data-slot="slot.status.aggregate" data-slot-order={1}>
                 {t('main.status', {
                   // M3/BUG-300：状态栏与侧栏徽标、下载域树档三处同源（含入库任务）
                   active: downloadingCount + overview.active,
@@ -736,6 +736,8 @@ export function MainLayout() {
                 className="flex items-center gap-1.5 rounded px-1 hover:bg-surface-2"
                 data-testid="statusbar-conn"
                 data-conn-state={connState}
+                data-slot="slot.conn.state"
+                data-slot-order={6}
               >
                 <span className={cn('h-1.5 w-1.5 shrink-0 rounded-full', CONN_DOT[connState])} />
                 {t(CONN_LABEL[connState])}

@@ -1,0 +1,155 @@
+{
+  "identity": {
+    "id": "shell.taskbar",
+    "name": "任务栏基础能力与固定位置槽位",
+    "domain": "shell",
+    "owner": "",
+    "anchor": "docs/design/specs/taskbar.md"
+  },
+  "entrypoints": [
+    {
+      "kind": "component",
+      "path": "shell.statusbar",
+      "file": "tauri-shell/src/shell/MainLayout.tsx",
+      "primary": true
+    },
+    {
+      "kind": "component",
+      "path": "media.viewer-status-bar",
+      "file": "tauri-shell/src/components/media/PlaybackStatusBar.tsx",
+      "primary": false,
+      "reason_if_secondary": "播放上下文底栏，只显示当前条目文件/缓存/字节态，与全局底栏分工"
+    }
+  ],
+  "display": [
+    {
+      "id": "D1",
+      "widget": "status-slots",
+      "label": "全局底栏 7 槽固定序（左→右）：聚合状态 / 库占用 / 插件态 / 入库入口 / 调试入口 / 连接态 / 通知",
+      "fields": ["aggregateStatus", "libraryReadout", "pluginState", "ingestEntry", "debugEntry", "connState", "notification"],
+      "source": "S1",
+      "layout": {
+        "meta_order": ["aggregateStatus", "libraryReadout", "pluginState", "ingestEntry", "debugEntry", "connState", "notification"],
+        "status_slot": "connState",
+        "wrap_strategy": "nowrap-atomic",
+        "narrow_fallback": ["libraryReadout"]
+      }
+    },
+    {
+      "id": "D2",
+      "widget": "status-slots",
+      "label": "播放栏 3 槽固定序：播放文件 / 缓存进度 / 缓存文件",
+      "fields": ["viewerFile", "viewerProgress", "viewerCache"],
+      "source": "S2",
+      "layout": {
+        "meta_order": ["viewerFile", "viewerProgress", "viewerCache"],
+        "status_slot": "viewerProgress",
+        "wrap_strategy": "wrap",
+        "narrow_fallback": ["viewerFile"]
+      }
+    },
+    {
+      "id": "D3",
+      "widget": "plugin-pill",
+      "label": "插件支持：TG 常驻状态点 + 一键重启（daemon 托管）",
+      "fields": ["tgService", "restartAction"],
+      "source": "S3"
+    },
+    {
+      "id": "D4",
+      "widget": "action-slots",
+      "label": "功能划分：下载域动作由 actions_for() 派生，功能/可变按钮落次级工具栏",
+      "fields": ["downloadActions", "taskVerbs"],
+      "source": "S4"
+    }
+  ],
+  "actions": [
+    {
+      "id": "A1",
+      "label": "重启 TG 插件（daemon 托管，任务不丢）",
+      "position": "statusbar.plugin-slot",
+      "precondition": "tgService 已知且引擎在线时按钮可用；busy 期禁用",
+      "endpoint": "POST /api/tg/restart",
+      "impl": "tauri-shell/src/shell/PluginStatusPill.tsx:59",
+      "result": "走 store.restartTg 后 refreshTgState 刷新状态点，原位更新不新增旁路",
+      "error": "重启失败保留原状态并如实提示，不伪装成运行中",
+      "status": "wired"
+    },
+    {
+      "id": "A2",
+      "label": "任务动词由能力矩阵派生",
+      "position": "download.actions-row",
+      "precondition": "按 TaskKind × status 查 actions_for()，仅暴露允许的动词",
+      "endpoint": "",
+      "impl": "download-engine/crates/orig-daemon/src/activity.rs",
+      "result": "download 五态 / cache 三态逐行取动词；两侧无 delete，cache 无 pause/resume",
+      "error": "未授权动词不得出现在按钮集；skipped 须逐条反馈原因（BUG-1305 C3）",
+      "status": "wired"
+    }
+  ],
+  "data_sources": [
+    {
+      "id": "S1",
+      "endpoint": "/api/activity",
+      "method": "GET",
+      "provider": "tauri-shell/src/shell/MainLayout.tsx",
+      "impl": "download-engine/crates/orig-daemon/src/activity.rs",
+      "provides": ["aggregateStatus", "libraryReadout", "pluginState", "ingestEntry", "debugEntry", "connState", "notification"],
+      "truth_source": "activity overview + connState store + libraryReadout store；每槽 data-slot/data-slot-order 固定位置，见 status-slots.json"
+    },
+    {
+      "id": "S2",
+      "endpoint": "",
+      "method": "",
+      "provider": "tauri-shell/src/components/media/PlaybackStatusBar.tsx",
+      "impl": "tauri-shell/src/components/media/PlaybackStatusBar.tsx",
+      "provides": ["viewerFile", "viewerProgress", "viewerCache"],
+      "truth_source": "ViewerItem.localPath + cacheTask 态 + hasBytes；MediaViewer 一次性喂入的单一快照"
+    },
+    {
+      "id": "S3",
+      "endpoint": "/api/tg/restart",
+      "method": "POST",
+      "provider": "tauri-shell/src/shell/PluginStatusPill.tsx",
+      "impl": "download-engine/crates/orig-daemon/src/routes.rs",
+      "provides": ["tgService", "restartAction"],
+      "truth_source": "tgService（daemon 真源）+ store.restartTg"
+    },
+    {
+      "id": "S4",
+      "endpoint": "",
+      "method": "",
+      "provider": "tauri-shell/src/shell/ContextBarActions.tsx",
+      "impl": "download-engine/crates/orig-daemon/src/activity.rs",
+      "provides": ["downloadActions", "taskVerbs"],
+      "truth_source": "activity.rs::actions_for()（TaskKind × status → 动词集，前端不另写映射）"
+    }
+  ],
+  "flow": {
+    "steps": [
+      {"n": 1, "actor": "用户", "action": "进入任意视图，底栏 7 槽在固定位置常驻显示全局态", "async": false},
+      {"n": 2, "actor": "前端", "action": "各叶子自订阅单一真源（connState/libraryReadout/tgService/activity）原位更新", "async": true},
+      {"n": 3, "actor": "用户", "action": "点插件槽重启或连接点展开插件总览", "async": false},
+      {"n": 4, "actor": "前端", "action": "重启走 daemon 托管路径后 refreshTgState 原位刷新，不新增旁路读数", "async": true},
+      {"n": 5, "actor": "用户", "action": "进入播放页，播放栏 3 槽固定显示文件/进度/缓存态", "async": false}
+    ],
+    "state_machine": "槽位: 固定（data-slot + data-slot-order 不变）；插件态: running/stopped/error/unknown/engine-offline；连接态: live/degraded/offline",
+    "error_branches": [
+      "插件重启失败：保留原状态并提示，不伪装运行中",
+      "引擎离线：插件槽显式显示 engine-offline，不伪装检测中（BUG-586）",
+      "取不到读数：保留 last-known 不显示死读数，不新增旁路摘要"
+    ]
+  },
+  "acceptance": {
+    "script": "tauri-shell/verify/verify_taskbar_slots.cjs",
+    "assertions": [
+      "四类基础能力齐全（插件/显示/状态/功能划分各有落点）",
+      "全局底栏 7 槽 + 播放栏 3 槽按固定序出现，每槽 data-slot/data-slot-order 齐全",
+      "底栏无旁路摘要（footer 内裸 testId ⊆ 白名单）",
+      "未恢复全局进度横条（M15 / verify_statusbar_no_progress_strip）",
+      "挪位/删项/旁路摘要/砍插件能力四组牙齿必须 FAIL + exit1"
+    ],
+    "evidence_dir": "tauri-shell/verify/evidence"
+  },
+  "deviations": []
+}

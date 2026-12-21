@@ -82,7 +82,7 @@ export function PlaybackStatusBar(props: {
       data-has-bytes={item.hasBytes ? '1' : '0'}
       data-task-status={cacheTask?.status ?? 'none'}
     >
-      <div className="flex min-w-0 flex-1 items-center gap-1.5" data-testid="viewer-status-file">
+      <div className="flex min-w-0 flex-1 items-center gap-1.5" data-testid="viewer-status-file" data-slot="slot.viewer.file" data-slot-order={1}>
         <span className="shrink-0 text-fg-mid">{zh ? '播放文件' : 'Source'}</span>
         <span className="shrink-0 rounded bg-surface-2 px-1 py-0.5 text-[10px]">{sourceWord}</span>
         <span className="min-w-0 truncate tabular-nums" title={path || undefined}>
@@ -99,11 +99,11 @@ export function PlaybackStatusBar(props: {
                 : 'Online stream · no local file')}
         </span>
       </div>
-      <div className="flex min-w-0 flex-1 items-center gap-1.5" data-testid="viewer-status-progress">
+      <div className="flex min-w-0 flex-1 items-center gap-1.5" data-testid="viewer-status-progress" data-slot="slot.viewer.progress" data-slot-order={2}>
         <span className="shrink-0 text-fg-mid">{zh ? '缓存进度' : 'Cache'}</span>
         <span className="min-w-0 truncate tabular-nums">{progress}</span>
       </div>
-      <div className="flex min-w-0 flex-1 items-center gap-1.5" data-testid="viewer-status-cache">
+      <div className="flex min-w-0 flex-1 items-center gap-1.5" data-testid="viewer-status-cache" data-slot="slot.viewer.cache" data-slot-order={3}>
         <span className="shrink-0 text-fg-mid">{zh ? '缓存文件' : 'Cached file'}</span>
         <span className="min-w-0 truncate tabular-nums" title={path || undefined}>
           {fileName || '—'}

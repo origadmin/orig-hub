@@ -16,22 +16,25 @@ import { useTranslation } from '../i18n'
  *  - 归零显示 `0 B`（「真的没有字节」是事实，不是缺读数；fmtSize(0) 的语义是后者）。
  *
  * 本叶子自订阅 store（低频：stats 只在轮询结果变化时写），MainLayout 不订阅。
- * `stats === null`（文件域数据从未加载）⇒ 不渲染 —— 不可用就不展示，不呈现死读数。
+ *
+ * 固定槽位（TB-2 / 2026-12-21）：本叶子是底栏 `slot.library.readout`，位置必须恒定。
+ * `stats === null`（文件域数据从未加载）⇒ 槽位仍在、显示占位 `—`，不 `return null`——
+ * 「取不到 ≠ 没有」：不呈现死读数，但也不让槽位消失造成底栏跳动/该显示的没显示。
+ * 这与 `value-slot-standard.md` 的「静态标题 + 值（缺失给 —）」同律。
  */
 export const LibraryReadout = memo(function LibraryReadout() {
   const { t } = useTranslation()
   const stats = useLibraryReadout((s) => s.stats)
   const note = useLibraryReadout((s) => s.note)
 
-  if (!stats) return null
-
-  const hasDiskBasis = typeof stats.diskBytes === 'number'
-  const leading = hasDiskBasis ? (stats.diskBytes ?? 0) : (stats.totalSize ?? 0)
-  const occupancy = leading > 0 ? fmtSize(leading) : '0 B'
-  const registered = typeof stats.totalSize === 'number' ? fmtSize(stats.totalSize) : '—'
+  // 固定槽位：stats 缺失时槽位仍在，只把值换成占位 `—`，不返回 null。
+  const hasDiskBasis = !!stats && typeof stats.diskBytes === 'number'
+  const leading = stats ? (hasDiskBasis ? (stats.diskBytes ?? 0) : (stats.totalSize ?? 0)) : 0
+  const occupancy = !stats ? '—' : (leading > 0 ? fmtSize(leading) : '0 B')
+  const registered = stats && typeof stats.totalSize === 'number' ? fmtSize(stats.totalSize) : '—'
 
   return (
-    <span className="flex min-w-0 items-center gap-2" data-testid="files-status-bar">
+    <span className="flex min-w-0 items-center gap-2" data-testid="files-status-bar" data-slot="slot.library.readout" data-slot-order={2}>
       <span
         className="shrink-0 text-[11px] text-muted"
         data-testid="page-secondary-info"
@@ -40,7 +43,7 @@ export const LibraryReadout = memo(function LibraryReadout() {
           : t('media.readout.registeredTitle')}${t('media.readout.registeredNote')}`}
       >
         {t('media.readout.occupancy', { occupancy })}
-        {stats.truncated ? t('media.readout.truncated') : ''}
+        {stats?.truncated ? t('media.readout.truncated') : ''}
         {t('media.readout.registeredMid', { registered })}
       </span>
       {note ? <span className="min-w-0 truncate">{note}</span> : null}

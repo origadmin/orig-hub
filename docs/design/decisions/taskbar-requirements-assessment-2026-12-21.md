@@ -1,12 +1,12 @@
 ---
-status: draft
+status: implemented
 topic: ux
 module: engine+shell
 date: 2026-12-21
 author: AI（三视角独立评审）＋主理人汇编
-decided-by: 未拍板（本档为评审档，待用户从 §8 选项裁定）
-decided-at: —
-landed-in: 无（本档只做需求评估与位置设计，未改产品代码）
+decided-by: 用户 2026-12-21 选 A 方案（四类基础能力 + 四类任务栏 + 全槽位固定 + FCL 契约 + 三判据牙齿）
+decided-at: 2026-12-21
+landed-in: commit A 方案实施；docs/design/specs/taskbar.md；docs/standards/status-slots.json（10 槽）；feature-contract/examples/taskbar.contract.json；tauri-shell/verify/verify_taskbar_slots.cjs + verify_taskbar_slots_live.cjs
 scope: 任务栏基础需求（插件支持/显示支持/状态支持/功能划分）+ 逐类任务栏需求评估 + 固定位置槽位；不含产品代码实现
 enforced-by: scripts/check-multi-review.py、scripts/check-docs.py、scripts/check-fcs.py
 ref: docs/standards/status-slots.json（位置固定机制）；docs/standards/toolbar-content-standard.md；docs/standards/download-status.md；docs/design/specs/shell-statusbar.md；docs/design/specs/feature-ingest.md；git-bug BUG-1305 (e8eb72d)、BUG-679、BUG-836

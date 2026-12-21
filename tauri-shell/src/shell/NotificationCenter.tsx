@@ -76,6 +76,8 @@ export function NotificationCenter() {
         title={t('notifications.title')}
         className="relative flex h-7 w-7 shrink-0 items-center justify-center rounded text-muted hover:bg-surface-2 hover:text-fg-mid"
         data-testid="notification-bell"
+        data-slot="slot.notification"
+        data-slot-order={7}
       >
         <Bell className="h-4 w-4" />
         {unread > 0 ? (
