@@ -289,12 +289,15 @@ async function liveGate() {
       await new Promise((r) => setTimeout(r, 300))
     })
 
-    // 单击首行 → 详情显示真实 origin 与类型图标
-    const first = files[0]
-    await page.evaluate(async () => {
-      document.querySelector('[data-testid="file-list-row"]')?.click()
+    // 单击首行 → 详情显示真实 origin 与类型图标（首行由当前排序决定，按行 title 回查 API）
+    const clickedPath = await page.evaluate(async () => {
+      const row = document.querySelector('[data-testid="file-list-row"]')
+      const title = row?.getAttribute('title') || ''
+      row?.click()
       await new Promise((r) => setTimeout(r, 400))
+      return title
     })
+    const clickedFile = files.find((f) => norm(f.path) === norm(clickedPath))
     const detail = await page.evaluate(() => {
       const d = document.querySelector('[data-testid="item-detail-dialog"]')
       if (!d) return null
@@ -302,10 +305,10 @@ async function liveGate() {
       const text = d.textContent || ''
       return { iconKind: icon ? icon.getAttribute('data-kind') : '', text }
     })
-    const wantOrigins = first ? originLabels(first.origin) : []
+    const wantOrigins = clickedFile ? originLabels(clickedFile.origin) : []
     ok('L2f 详情弹窗显示类型图标与真实 origin',
-      !!detail && detail.iconKind === (first?.kind || '') && wantOrigins.some((x) => x && detail.text.includes(x)),
-      `icon=${detail?.iconKind} want=${first?.kind}`)
+      !!detail && detail.iconKind === (clickedFile?.kind || '') && wantOrigins.some((x) => x && detail.text.includes(x)),
+      `icon=${detail?.iconKind} want=${clickedFile?.kind} path=${clickedPath}`)
     await page.evaluate(() => document.querySelector('[data-testid="item-detail-close"]')?.click())
 
     const errs = [...page.consoleErrors(), ...page.pageErrors()].filter((e) => !/favicon\.ico/.test(String(e)))

@@ -67,9 +67,10 @@ async function httpOk(url) {
 
 async function main() {
   /* ── 静态段：cat-all 的行集必须由 `downloadFiles` 单独决定 ── */
-  const singleSource = /if \(tab !== 'all'\) return items/.test(SRC.panel)
-    && /const facts = downloadFiles/.test(SRC.panel)
+  const singleSource = /if \(!fileDomain\) return items/.test(SRC.panel)
+    && /const facts = \(activeTagId === null \? downloadFiles : \[\]\)/.test(SRC.panel)
     && !/\[\.\.\.items, \.\.\.facts\]/.test(SRC.panel)
+    && !/const byPath = new Map<string, MediaItem>/.test(SRC.panel)
   check('S1 cat-all 行集只由受管成品枚举决定（不再与媒体页求并集）', singleSource)
 
   if (failures > 0) {
@@ -100,13 +101,13 @@ async function main() {
     )
 
     /** Node 侧实算期望集合（两个端点，不靠页面自述）。 */
-    const expected = await page.evaluate(async () => {
-      const r = await fetch('http://127.0.0.1:19786/api/files', {
+    const expected = await page.evaluate(async (base) => {
+      const r = await fetch(`${base}/api/files`, {
         headers: { accept: 'application/json' },
       })
       const j = await r.json()
       return { roots: j.roots || [], files: j.files || [] }
-    })
+    }, DAEMON)
     const norm = (p) => (p ?? '').replace(/\\/g, '/').toLowerCase()
     const roots = expected.roots.map((r) => norm(r).replace(/\/+$/, ''))
     const expectPaths = new Set(expected.files.map((f) => norm(f.path)))

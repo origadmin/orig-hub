@@ -159,9 +159,16 @@ async function main() {
      * 旧断言（等 `media-sort-select` 出现）是海报墙时代的产物，已随行为演进作废。
      */
     const b5 = await page.evaluate(() => {
+      if (!document.querySelector('[data-testid="nav-child-cat-video"]')) {
+        document.querySelector('[data-testid="files-chevron"]')?.click()
+      }
+      return true
+    })
+    await delay(400)
+    const b5clicked = await page.evaluate(() => {
       const el = document.querySelector('[data-testid="nav-child-cat-video"]')
       if (el) el.click()
-      return true
+      return !!el
     })
     await page.waitForFunction(
       () => document.querySelectorAll('[data-testid="file-list"]').length > 0,
@@ -183,7 +190,7 @@ async function main() {
     })
     check(
       'B5_cat_video_list_total_matches_badge',
-      b5 === true && b5rows.total > 0 && b5rows.total === b5rows.badge,
+      b5 === true && b5clicked === true && b5rows.total > 0 && b5rows.total === b5rows.badge,
       `total=${b5rows.total} badge=${b5rows.badge}`,
     )
 
