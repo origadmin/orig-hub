@@ -84,9 +84,20 @@ export function resolveFilterCounts(input: CountInput): FilterCountsResult {
       slotCounts.set(slot, (slotCounts.get(slot) ?? 0) + 1)
     }
   }
+  // BUG-1387 二次 NG：槽键 `season:episode` 必须按两段数值排序，与 episodeSlotKey
+  // 的上游 `a.season - b.season || a.n - b.n` 同序。字符串 localeCompare 会把
+  // 1:10 排到 1:2 前、1:9 排最后（用户截图「S1E1 S1E10 … S1E9」即此回退）。
+  const slotOrder = (key: string): [number, number] => {
+    const [season, episode] = key.split(':').map(Number)
+    return [season || 0, episode || 0]
+  }
   const episodeCounts = [...slotCounts.entries()]
     .map(([key, count]) => ({ key, count }))
-    .sort((a, b) => a.key.localeCompare(b.key))
+    .sort((a, b) => {
+      const [as, ae] = slotOrder(a.key)
+      const [bs, be] = slotOrder(b.key)
+      return as - bs || ae - be
+    })
 
   // 3) 可见集：scope 再施加季集 / 登记态 / 字节态（与 TgFilterPanel 的 visibleUnits 同序）。
   const visibleUnits = scopeUnits.filter((u) => {

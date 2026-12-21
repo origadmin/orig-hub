@@ -440,6 +440,7 @@ flowchart LR
 - 列表计数 `tg-filter-hit-count` 只在列表工具行出现一次，不再与动作混排。
 - M39（2026-12-17 复报，用户拍板 B「紧凑但扩命中区」）：三行视觉行高保持原 token（标题栏 `py-2.5`、剧集条与列表工具行 `py-1`），不统一加高；这些行内按钮用 `.tg-compact-hit::after`（`inset: -10px -3px`）把透明命中区扩到 ≥36px，不改可见尺寸与布局高度。标准落点 `docs/standards/toolbar-content-standard.md §3 L6` 与 `docs/standards/style.md §3`。
 - 判据 `verify_bug1360_toolbar_density.cjs`：T1–T4 + G1–G5（紧凑行高 + 三控件/两按钮/样式命中区）+ G1/G2/G3/G4/G5 五组牙齿 + `--self-test` 5/5；`--live` 14/14（标题栏直接子元素 ≤ 5、无探测/计数、水印功能 1 个节点、三行高度仍紧凑、每个控件 ±18px 命中测试通过）。
+- 剧集槽顺序（BUG-1387 二次 NG / 2026-12-21 用户截图 `S1E1 S1E10 … S1E9`）：`filterCounts.ts::resolveFilterCounts` 的 `episodeCounts` 必须按 `season:episode` 两段**数值升序**，与 `episodeSlotKey` 上游 `a.season-b.season||a.n-b.n` 同序；禁 `localeCompare` 字典序（会把 `1:10` 排到 `1:2` 前）。`verify_tg_filter_count_source.cjs` L1 断言顺序 + teeth 反向必红。三行 `h-10` 几何与剧集条横向滚动口径不变（BUG-1387 已定稿）。
 
 ## 9.14 订阅分组：三组 + 收藏快捷入口（BUG-1364，2026-12-14）
 

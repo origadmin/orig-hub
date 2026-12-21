@@ -1449,3 +1449,13 @@ release 自动拉起未完成健康验证：壳进程 UP，但 `/api/config` 与
 **release 拉起说明（agent 环境 exit 5，非 bin 缺陷）**：`hub.py release run` 后壳 watchdog 报引擎 exit 5（spawn 后 ~930ms 退出），`daemon.console.log` 无新段——这是评审档 `startup-flow-assessment-2026-12-19.md` 已定性的 agent job 无法拉起 detached 子进程问题；同一哈希 daemon 经 dev 栈 29786 健康监听（`/health` 200，build=`d54feaa4f34e`，引擎未改符合预期）。已停掉该不健康壳释放 19786，供用户双击 `bin/orig-hub.exe` 在真实桌面拉起。
 
 **待确认**：BUG-1391 修复已出 bin，待用户双击 `bin/orig-hub.exe` 做桌面态验收并按编号确认 OK / NG。存量判据欠账（非本轮引入，HEAD 版本对比取证）：`verify_tg_filter_only_missing.cjs` 的 ingestSameRule 文本窗口、`verify_bug1194_filter_input_placement.cjs` 的 R5/R12 与 BUG-1350 定稿剧集条冲突，在 HEAD 版本同样失败，未扩大范围清理。
+
+## 八十、2026-12-21 二次报「3 行高度、2 行宽度回退」：确认为剧集槽排序回退（BUG-1387 复报 / BUG-1391 引入）
+
+用户截图报「3行高度,2行宽度都出现回退,问题了」，截图为 TG 命中工作台「为母则xz」，剧集槽 `S1E1(1) S1E10(6) S1E11(1) S1E12(2) S1E13(10) S1E14(10) S1E15(8) S1E9(1)`。命中 `multi-review.md` T1（BUG-1387 二次 NG）+ T3（判据假绿），三视角评审档 `tg-workbench-layout-regression-ng-assessment-2026-12-21.md`，主理人自行定案 R2-A。
+
+**实测结论**：三行高度/宽度几何**未回退**——三行容器全 `h-10`，真栈量 40/40/40、同宽 960px，剧集条 `overflow-x-auto overflow-y-hidden` 无纵向箭头（BUG-1387 定稿），本轮 CSS diff 为空。确凿回退是**剧集槽排序**：BUG-1391 本轮把计数搬到 `filterCounts.ts`，`:89` 用 `localeCompare` 替代原 `season/n` 数值序，字典序输出与截图逐字一致。
+
+**实现与验证**：`filterCounts.ts` 排序改回按 `season:episode` 两段数值升序；`verify_tg_filter_count_source.cjs` 加 L1 排序断言 + teeth 反向必红（常态 PASS + teeth 5/5）；规格 §9.13、契约 D5 补顺序口径。回归 `verify_bug1360` 9/9、`verify_bug1387_tg_panel_capacity` 10/10、`verify_bug1388` 7/7、`verify_bug1368` 11/11、`verify_bug1194` 13/13；`npm run build` 通过；`check-docs` OK、`check-fcs` 22 契约 0 违规、`check-multi-review` 99/99、`git diff --check` 干净。真 DOM `verify_tg_filter_count_source_live` 6/6。
+
+**已回填**：BUG-1387（`f1f7242`）、BUG-1391（`68365a2`）各追加修复评论，状态 / 标签未动。判据已登记 MANIFEST。待用户双击 bin 桌面态验收并按编号确认 OK / NG；本轮改动**尚未出 bin**（排序修复只在 dev 源码 + 判据层，需用户出 bin 指令才进桌面）。

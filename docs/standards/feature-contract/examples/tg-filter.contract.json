@@ -126,8 +126,10 @@
         "episode_bar.count",
         "hit_count.data-visible",
         "hit_count.data-total",
-        "empty_state.reason"
-      ]
+        "empty_state.reason",
+        "episode_bar.order"
+      ],
+      "episodeCountsOrder": "season:episode 两段数值升序（与 episodeSlotKey 上游 a.season-b.season||a.n-b.n 同序；禁 localeCompare 字典序）"
     }
   ],
   "actions": [

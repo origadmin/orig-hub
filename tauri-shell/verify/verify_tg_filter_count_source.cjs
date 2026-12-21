@@ -95,6 +95,17 @@ function check(overrides = {}) {
     assert(!!e3 && e3.count === 1, `L1 剧集条 1:3 应为 1（不含 noVideo），实为 ${JSON.stringify(e3)}`, fails)
     const e1 = base.episodeCounts.find((x) => x.key === '1:1')
     assert(!!e1 && e1.count === 13, `L1 剧集条 1:1 应为 13，实为 ${JSON.stringify(e1)}`, fails)
+    // BUG-1387 二次 NG（2026-12-21 用户截图）：槽键必须按 season/episode 数值序，
+    // 不得用字符串 localeCompare（否则 1:10 排到 1:2 前、1:9 排最后）。
+    const sortUnits = [
+      ...[1, 2, 9, 10, 11, 12, 13, 14, 15].map((n) => ({
+        key: `u${n}`, slots: [`1:${n}`], members: [{ type: 'video', downloaded: false }],
+      })),
+    ]
+    const sorted = counts.resolveFilterCounts({ units: sortUnits, episodeChip: null, showNoMediaUnits: false })
+    const gotOrder = sorted.episodeCounts.map((x) => x.key).join(',')
+    const wantOrder = ['1:1', '1:2', '1:9', '1:10', '1:11', '1:12', '1:13', '1:14', '1:15'].join(',')
+    assert(gotOrder === wantOrder, `L1 剧集槽必须按数值序（1:2 在 1:10 前），实为 ${gotOrder}`, fails)
     // 选中 1:3 后：可见行数必须等于剧集条承诺的 1，不能是 0。
     const picked = counts.resolveFilterCounts({ units, episodeChip: '1:3', showNoMediaUnits: false })
     assert(picked.visible === 1, `L1 选中 1:3 后可见应为 1，实为 ${picked.visible}`, fails)
@@ -159,6 +170,8 @@ function teeth() {
     ['data-total 改回 units.length', { panel: panel.replace(/data-total=\{[^}]*\}/, 'data-total={units.length}') }],
     ['空态改回 units.length', { panel: panel.replace(/emptyReason === 'filtered_empty'/g, "emptyReason === 'all_present'") }],
     ['无媒体过滤从基准集移除', { counts: counts.replace('if (!showNoMediaUnits && !hasIngestableMedia(u as never)) return false', '// removed') }],
+    // BUG-1387 二次 NG：排序回退成字符串 localeCompare 必须红（用户截图 S1E10 排 S1E2 前）。
+    ['剧集槽排序回退字符串序', { counts: counts.replace(/\.sort\(\(a, b\) => \{[\s\S]*?\n    \}\)/, '.sort((a, b) => a.key.localeCompare(b.key))') }],
   ]
   return cases.map(([name, o]) => [name, check(o).length > 0])
 }
