@@ -446,6 +446,7 @@
 | `docs/design/decisions/tg-ux-implementation-plan.md` | tg | engine+shell | draft | — | 否 | 无 |
 | `docs/design/decisions/tg-ux-tech-assessment.md` | tg | engine+shell | draft | — | 否 | 无 |
 | `docs/design/decisions/tg-workbench-layout-regression-ng-assessment-2026-12-21.md` | tg | shell | decided | 2026-12-21 | 否 | tauri-shell/src/domains/tg/filterCounts.ts；tauri-shell/verify/verify_tg_filter_count_source.cjs；docs/design/specs/feature-tg.md；docs/standards/feature-contract/examples/tg-filter.contract.json |
+| `docs/design/decisions/bin-acceptance-four-regressions-assessment-2026-12-22.md` | ux | shell | draft | 2026-12-22 | 否 | 三视角评审档；bug1391/1394 复报 + bug1396 新建 |
 | `docs/design/decisions/transcode-conversion-redesign-2026-11-03.md` | governance | docs | draft | 2026-11-03 | 否 | 无 |
 | `docs/design/decisions/transcode-jobs-boundary-review-2026-11-03.md` | governance | docs | draft | 2026-11-03 | 否 | 无 |
 | `docs/design/decisions/unified-format-retention-2026-11-08.md` | media-library | engine+shell | draft | 2026-11-08 | 否 | 无（方案待拍板；未改产品代码） |

@@ -11,6 +11,7 @@ import { VideoPlayer } from './media/VideoPlayer'
 import { useStreamReadiness } from './media/useStreamReadiness'
 import type { PlayerTimeline } from './media/VideoPlayer'
 import { EpisodeList } from './media/EpisodeList'
+import { aggregateEpisodeSlots } from '../domains/media/episodeSlot'
 import { PlaybackStatusBar } from './media/PlaybackStatusBar'
 import type { CacheTaskMap, TranscodeFailMap } from './media/episodePlayState'
 import { EpisodePlayStateChip, playStateHint } from './media/episodePlayState'
@@ -165,6 +166,21 @@ export function MediaViewer(props: {
   const focusedEpisode = useMemo(
     () => (cur ? detail?.episodes.find((e) => e.itemId === cur.messageId) ?? null : null),
     [cur, detail],
+  )
+
+  /**
+   * BUG-1394 复报：右栏选集列表只显示正片主条目。
+   * 与 `SeriesDetail.tsx::mainEps` 同源——先按 (season,episodeNo) 聚合同号多 part，
+   * 再取每集主条目（正片 main 优先），附带内容（pt/pv/...）不再作为独立集行出现。
+   * 旧实现直接吃 `detail.episodes`（全量含 pt），于是 E3 的 pt 源 item4476
+   * （608s=10:08）平铺成「不在播放列表」的集行，用户报「错误视频仍在播放列表」。
+   * 注意：附件内容仍留在剧集详情页「其他影像」桶，不丢失，只是不进选集列表。
+   */
+  const mainEpisodes = useMemo(
+    () => aggregateEpisodeSlots(detail?.episodes ?? [])
+      .filter((slot) => (slot.primary.contentType ?? 'main') === 'main')
+      .map((slot) => slot.primary),
+    [detail],
   )
 
   const mode = modeOf(cur?.kind)
@@ -1200,7 +1216,7 @@ export function MediaViewer(props: {
               hasSeries ? (
                 <EpisodeList
                   title={detail?.title ?? ''}
-                  episodes={detail?.episodes ?? []}
+                  episodes={mainEpisodes}
                   loading={loading}
                   error={error}
                   notFound={notFound}

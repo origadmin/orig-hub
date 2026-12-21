@@ -775,20 +775,22 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
     () => units.map((u) => ({
       key: u.key,
       slots: episodeSlotsOfUnit(u, episodeRules).map((s) => episodeSlotKey(s.season, s.n)),
-      members: u.members,
+      // BUG-1391 复报：caption 必须随成员下传，统计基准集才能与关键词 chip 同步收敛。
+      members: u.members.map((m) => ({ type: m.type, mimeType: m.mimeType, caption: m.caption, downloaded: m.downloaded, registered: m.registered })),
     })),
     [units, episodeRules],
   )
   const filterCounts = useMemo(
     () => resolveFilterCounts({
       units: countUnits,
+      keywordChips: effectiveChips,
       episodeChip,
       showNoMediaUnits,
       onlyRegistered,
       onlyMissing,
       registeredUnsupported,
     }),
-    [countUnits, episodeChip, showNoMediaUnits, onlyRegistered, onlyMissing, registeredUnsupported],
+    [countUnits, effectiveChips, episodeChip, showNoMediaUnits, onlyRegistered, onlyMissing, registeredUnsupported],
   )
   /** BUG-1350 + BUG-1391：剧集聚合条从统计基准集派生，key=`season:n` 解析回季/集。 */
   const episodeBarEntries = useMemo(

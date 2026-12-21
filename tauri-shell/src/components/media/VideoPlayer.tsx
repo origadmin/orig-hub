@@ -2726,8 +2726,17 @@ export function VideoPlayer({
   /**
    * BUG-733：把 `<video>` 的盒子钉在「画面比例 × 尽量填满」上。
    *
-   * 只在**容器尺寸变化**或**元数据到达**时重算（`ResizeObserver` + `videoAspect`），
-   * 不参与播放推进 —— BUG-216「播放中不重渲染」的约束不破。
+   * 只在**容器尺寸变化**、**换源**或**元数据到达**时重算
+   * （`ResizeObserver` + `activeSrc` + `videoAspect`），不参与播放推进
+   * —— BUG-216「播放中不重渲染」的约束不破。
+   *
+   * ★ BUG-1396：旧实现只依赖 `videoAspect`，而它靠 `onLoadedMetadata` 更新。
+   * A/B 双槽预载时，下一集（如横屏）在仍为 idle 槽阶段已 `preload=auto`
+   * 加载完 metadata；切 active 后 `loadedmetadata` 不再触发 ⇒ `videoAspect`
+   * 停留在上一集（竖屏）值 ⇒ `videoBox` 沿用竖屏窄盒 ⇒ 横屏被缩小化。
+   * 修法：盒子比例与 `videoAspect` 同源——`compute` 每次从**当前活动**
+   * `<video>` 元素直读 `videoWidth/videoHeight`，同步写回 `videoAspect`，
+   * 并让 effect 依赖 `activeSrc` 保证换源那一帧就重算（覆盖热接管路径）。
    */
   useEffect(() => {
     const el = containerRef.current
@@ -2742,6 +2751,8 @@ export function VideoPlayer({
         setVideoBox(null)
         return
       }
+      // BUG-1396：比例与盒子同源，避免预载槽换片后 aspect 陈旧。
+      setVideoAspect(vw / vh)
       const s = Math.min(cw / vw, ch / vh)
       setVideoBox({ w: Math.floor(vw * s), h: Math.floor(vh * s) })
     }
@@ -2749,7 +2760,7 @@ export function VideoPlayer({
     const ro = new ResizeObserver(compute)
     ro.observe(el)
     return () => ro.disconnect()
-  }, [videoAspect])
+  }, [activeSrc, videoAspect])
 
   // ---------- 基础操作 ----------
   const flashCenter = useCallback((icon: 'play' | 'pause') => {

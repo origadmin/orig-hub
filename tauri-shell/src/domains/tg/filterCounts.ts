@@ -18,6 +18,7 @@ import { hasIngestableMedia } from './filterMedia'
 export interface CountMemberLike {
   type?: string | null
   mimeType?: string | null
+  caption?: string | null
   downloaded?: boolean
   registered?: boolean
 }
@@ -31,6 +32,8 @@ export interface CountUnitLike {
 
 export interface CountInput {
   units: readonly CountUnitLike[]
+  /** 关键词 chip（含输入框草稿），与 `chipMatchesUnit` 同一 AND 口径。 */
+  keywordChips?: readonly string[]
   episodeChip?: string | null
   showNoMediaUnits?: boolean
   onlyRegistered?: boolean
@@ -63,6 +66,7 @@ export interface FilterCountsResult {
 export function resolveFilterCounts(input: CountInput): FilterCountsResult {
   const {
     units,
+    keywordChips = [],
     episodeChip = null,
     showNoMediaUnits = false,
     onlyRegistered = false,
@@ -70,10 +74,18 @@ export function resolveFilterCounts(input: CountInput): FilterCountsResult {
     registeredUnsupported = false,
   } = input
 
-  // 1) 统计基准集：无媒体单元默认隐藏（D3-A），显式查看时回到全集。
+  // BUG-1391 复报：关键词 chip / 草稿是可见集的一等收敛条件，统计基准集必须同步施加，
+  // 否则 data-total / 剧集条 count 停在过滤前全集（截图「5/76 条」的空收集）。
+  // 与 `chipMatchesUnit` 同一口径：caption 折叠 ASCII 大小写、按 chip 全 AND。
+  const foldAscii = (s: string | null | undefined) =>
+    String(s ?? '').replace(/[A-Z]/g, (c) => c.toLowerCase())
+  const chipText = (u: CountUnitLike) => u.members.map((m) => foldAscii(m.caption)).join('\n')
+
+  // 1) 统计基准集：无媒体单元默认隐藏（D3-A），显式查看时回到全集；关键词 chip 恒施加。
   //    注意：这里**不**施加 episodeChip——剧集条是选季集入口，计数须基于未选季集。
   const scopeUnits = units.filter((u) => {
     if (!showNoMediaUnits && !hasIngestableMedia(u as never)) return false
+    if (!keywordChips.every((chip) => chipText(u).includes(foldAscii(chip)))) return false
     return true
   })
 
