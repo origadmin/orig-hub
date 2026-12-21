@@ -1407,3 +1407,13 @@ release 自动拉起未完成健康验证：壳进程 UP，但 `/api/config` 与
 **验收实数**：`verify_taskbar_slots --teeth` 9/9 + 4/4；`verify_taskbar_slots_live --teeth` 5/5 + 3/3（真栈 dev 5180）；`verify_statusbar_no_progress_strip` 4/4 + 牙 2/2；`npm run build` 通过（9.45s，仅既有 chunk 警告）；`check-docs` OK、`check-multi-review` 63/63、`check-fcs` 22 contracts 0 violations、`git diff --check` 干净。两个判据已登记 `tauri-shell/verify/MANIFEST.md`。
 
 **出 bin（2026-12-21 18:52，用户「出 bin」授权）**：`hub.py release stop` 后 `bash scripts/deliver.sh --engine` 全量重建（tsc+vite → cargo build --release → sync-sidecars → tauri 打壳 → bin 落盘 → prune）。因多个引擎/前端源文件比旧 bin 新（前序 BUG-1389 等未出 bin），走 `--engine` 而非仅前端。期间 `check-delivery` 一次 FAIL：初版把 10 槽塞进 `status-slots.json` 触发 `verify_status_slot_rules.py` 的 `valueSource` KeyError（见上文 registry 拆分修正）；拆出 `taskbar-slots.json` 后 `check-delivery` PASS。最终 sha256：`bin/orig-hub.exe` = `22dc97680ca66c2227bfb58a72170098328c9b3c023abe856688a8cf7a81fc0c`；`bin/orig-daemon.exe` = `9f00b5c8a88eb66f944c93a8c1401f4fbf223565665487e17c2de3e241ffe63d`；`bin/orig-tg.exe` = `07425ed9a57e40d552afaabfef3be7dea94e24f04220b8d79545f6ce5cbc4ea0`。release 拉起后 daemon pid 37280 指向新编 `download-engine/target/release/orig-daemon.exe`，`health.build=b3c5c7b07c87` = 当前 HEAD（build 一致，旧 commit 坑未复发），daemon console migrations 收口 74ms/44ms/58ms 无 SLOW。端点实测 `19786/health=200`、`/api/config=200`、`/api/activity=200`、`19787/health=200`。用户双击 `bin/orig-hub.exe` 验收。
+
+## 七十七、2026-12-21 用户否定旧画布工具：原型路线迁移为 HTML-in-Git 静态原型
+
+用户裁定：「去除旧画布工具，这个工具有问题，画面也是乱的，无法作为原型工具使用。需要寻找其他工具。」经工具对比，选定 HTML-in-Git：原生 HTML/CSS 直接入库、浏览器打开即评审、Git diff 可读、零外部服务 / 账号 / 导入往返。备选 Mokabook / Teal Lemur / HiDesign 因引入构建链或早期许可证 / 非 Git 版本树未采用；draw.io 只做流程状态图补充。
+
+**已落地**：三份 HTML 原型（`tg-channel-content.html`、`stream-ingest-card.html`、`taskbar-status-plugin.html`）+ 共享 `prototype.css` 取代旧二进制资产；任务栏原型覆盖底栏 7 槽固定序、插件总览 6 项、播放栏 3 槽、评审锚点 A1–A4，占位读数与默认视图跳过判红。旧工具链、资产、端点与门禁引用整体退出；`prototype-flow.md`、`prototypes/README.md`、`docs/README.md`、`bug-lifecycle.md`、两个门禁脚本、`MANIFEST.md`、`bug_stage_bulk_push.py` 同步迁移。
+
+**验收实数**：`verify_prototypes --teeth` 常态 PASS + 16/16 全红；`verify_prototype_style --teeth` 常态 PASS + 13/13 全红；`check-docs.py --fix` OK（fail=0）；`check-multi-review` 81/81；`check-fcs` 22 contracts 0 violations。已向 `BUG-1305`（`e8eb72d`）追加事实评论，状态 / 标签未动。本轮未改产品代码、未出 bin。
+
+**待拍板**：① D1 任务栏 HTML 原型是否作为后续 UI 改动的唯一目标态——推荐 A 确认，改动只在原型与映射表，可逆；② D2 已落地任务栏 A 方案如何处置——推荐 A 标「代码冻结，待原型确认」，不回退代码，原型确认后再恢复实施。两条同源：`docs/design/decisions/taskbar-prototype-gate-ng-assessment-2026-12-21.md` §5。用户按编号回 OK / NG 后再动产品代码。

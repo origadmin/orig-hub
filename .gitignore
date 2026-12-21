@@ -35,9 +35,10 @@ verify_shots/
 docs/preview/
 docs/prototypes/*
 !docs/prototypes/README.md
-!docs/prototypes/tg-channel-content.penpot
-!docs/prototypes/stream-ingest-card.penpot
-!docs/prototypes/taskbar-status-plugin.penpot
+!docs/prototypes/prototype.css
+!docs/prototypes/tg-channel-content.html
+!docs/prototypes/stream-ingest-card.html
+!docs/prototypes/taskbar-status-plugin.html
 download-engine/acceptance-evidence.txt
 
 # ============ 缺陷图片（脱敏，绝不入库 / 不上 GitHub） ============

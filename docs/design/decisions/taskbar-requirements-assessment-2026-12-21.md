@@ -21,7 +21,7 @@ created: 2026-12-21
 >
 > 命中 `multi-review.md` T1（二次 NG）+ T2（整体设计裁定）+ T4（显式要求）。三视角独立评审。**本档只交付评估与设计，不授权改产品代码。**
 >
-> **2026-12-21 19:50 原型闸门 NG**：A 方案缺改代码前 Penpot 原型，状态由 `implemented` 暂降为 `draft`。用户确认 `docs/prototypes/taskbar-status-plugin.penpot` 前，本档不得作为产品代码改动依据；详见 `docs/design/decisions/taskbar-prototype-gate-ng-assessment-2026-12-21.md`。
+> **2026-12-21 19:50 原型闸门 NG**：A 方案缺改代码前原型，状态由 `implemented` 暂降为 `draft`。用户确认 `docs/prototypes/taskbar-status-plugin.html` 前，本档不得作为产品代码改动依据；详见 `docs/design/decisions/taskbar-prototype-gate-ng-assessment-2026-12-21.md`。
 
 ---
 

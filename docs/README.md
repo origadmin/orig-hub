@@ -9,8 +9,8 @@
 > |---|---|
 > | **看某个功能怎么实现**（例：下载的设计与实现逻辑） | [`docs/design/INDEX.md §0`](design/INDEX.md) → 该域 [`specs/feature-<域>.md`](design/specs/feature-download.md) → §0 一屏速查表按章下钻 |
 > | **写第一个第三方插件 / 找开发文档** | [`docs/PLUGIN_DEV_GUIDE.md`](PLUGIN_DEV_GUIDE.md) —— 唯一入口：目录约定 → manifest → capabilities → ui 模板 → 打包 → 安装启用 → 代理与配置 → 自检；其余插件文档按下钻状态矩阵使用 |
-> | **看 / 改 UI 原型**（改界面前的可评审依据） | [`docs/prototypes/README.md`](prototypes/README.md) → [`tg-channel-content.penpot`](prototypes/tg-channel-content.penpot) + [`stream-ingest-card.penpot`](prototypes/stream-ingest-card.penpot) 两张 Penpot 原生设计文件（唯一原型资产，用 `http://localhost:9090` 打开）；每行元素都映射回代码/裁定 |
-> | **Penpot 原型流程**（何时建 / 怎么评审 / 门禁） | [`docs/rules/prototype-flow.md`](rules/prototype-flow.md) —— UI 改动的评审闸门，与缺陷生命周期阶段映射 |
+> | **看 / 改 UI 原型**（改界面前的可评审依据） | [`docs/prototypes/README.md`](prototypes/README.md) → [`tg-channel-content.html`](prototypes/tg-channel-content.html) + [`stream-ingest-card.html`](prototypes/stream-ingest-card.html) + [`taskbar-status-plugin.html`](prototypes/taskbar-status-plugin.html) 三份 HTML-in-Git 静态原型（唯一原型资产，浏览器直接打开）；每行元素都映射回代码 / 裁定 |
+> | **HTML-in-Git 原型流程**（何时建 / 怎么评审 / 门禁） | [`docs/rules/prototype-flow.md`](rules/prototype-flow.md) —— UI 改动的评审闸门，与缺陷生命周期阶段映射 |
 > | 看**文档该写哪些** / 全部文档清单 | [`docs/standards/design-doc-standard.md`](standards/design-doc-standard.md)（写作元标准：14 章矩阵 + 四类模板）→ [`docs/design/INDEX.md`](design/INDEX.md)（分类清单） |
 >
 > - 设计文档的分类清单与模块映射：[`docs/design/INDEX.md`](docs/design/INDEX.md)（`architecture / decisions / prd / specs` 四桶 = **归档维度**）。
@@ -410,7 +410,7 @@
 | `docs/design/decisions/startup-slowness-deep-dive-assessment-2026-12-19.md` | governance | engine+shell | implemented | 2026-12-19 | 是 | download-engine/crates/orig-media/src/media.rs；tauri-shell/verify/verify_startup_migration_gate.cjs；tauri-shell/verify/MANIFEST.md；docs/design/specs/boot-stage-timing.md |
 | `docs/design/decisions/stream-ingest-plugin-2026-11-19.md` | governance | engine+shell | decided | 2026-11-19 | 否 | projects/orig-hub-stream-ingest（独立插件项目）；hub 侧零改动（复用 `/api/media/ohc`、`/ohc/meta`、`/ohc/segment` 与声明式 `PluginPage`） |
 | `docs/design/decisions/studio-upload-orchestration-2026-12-16.md` | delivery | engine+shell | decided | 2026-12-16 | 否 | BUG-1379（7c86f7e）G6 |
-| `docs/design/decisions/taskbar-prototype-gate-ng-assessment-2026-12-21.md` | ux | shell | draft | 2026-12-21 | 否 | 原型资产 docs/prototypes/taskbar-status-plugin.penpot（待用户确认；产品代码冻结） |
+| `docs/design/decisions/taskbar-prototype-gate-ng-assessment-2026-12-21.md` | ux | shell | draft | 2026-12-21 | 否 | 原型资产 docs/prototypes/taskbar-status-plugin.html（待用户确认；产品代码冻结） |
 | `docs/design/decisions/taskbar-requirements-assessment-2026-12-21.md` | ux | engine+shell | draft | 2026-12-21 | 否 | commit A 方案实施；docs/design/specs/taskbar.md；docs/standards/taskbar-slots.json（10 槽，与 status-slots.json 的 1:1 替换语义分离）；feature-contract/examples/taskbar.contract.json；tauri-shell/verify/verify_taskbar_slots.cjs + verify_taskbar_slots_live.cjs |
 | `docs/design/decisions/tg-card-meta-layout-assessment-2026-12-19.md` | ux | shell | implemented | 2026-12-19 | 是 | d7ae42fe（布局根治 + 判据重写）；FCL 布局契约与多人评审规则见 3daf901f；bin e9a8d1fc 已交付，用户双击验证 config/health/tg_health 全 200（CONFIRM §六十九） |
 | `docs/design/decisions/tg-clean-source-preference-design-2026-12-11.md` | tg | engine+shell | decided | 2026-12-11 | 否 | 本档与移交档；落地代码由单一 BUG 承载（规格先行、判据同批） |

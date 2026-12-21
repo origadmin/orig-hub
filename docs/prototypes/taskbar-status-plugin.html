@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>OrigHub 原型 · 任务栏目标态</title>
+  <link rel="stylesheet" href="prototype.css">
+</head>
+<body>
+  <main data-prototype-root data-prototype-id="taskbar-status-plugin" data-prototype-version="2026-12-21" data-tool="html-in-git">
+    <header class="proto-head" data-section="header">
+      <div class="proto-kicker">OrigHub · 改代码前的静态原型</div>
+      <h1>任务栏目标态：固定槽位 / 插件支持 / 状态可见</h1>
+      <p>反推基线：真 DOM 取证 + <code>docs/design/specs/taskbar.md</code> + <code>docs/standards/taskbar-slots.json</code>。本页可直接用浏览器打开评审，不依赖设计工具或服务。</p>
+      <nav class="proto-nav">
+        <a href="README.md">资产清单与映射表</a>
+        <a href="tg-channel-content.html">TG 频道内容原型</a>
+        <a href="stream-ingest-card.html">在线流入库原型</a>
+      </nav>
+    </header>
+
+    <section class="proto-section" data-section="requirements" data-review-anchor="A1">
+      <h2>四类基础需求（必须全部可见）</h2>
+      <div class="proto-grid">
+        <div class="proto-card"><h3>插件支持</h3><p><code>slot.plugin.tg</code> 常驻 + 连接点展开插件总览；状态与重启动作都在任务栏可达。</p></div>
+        <div class="proto-card"><h3>显示支持</h3><p>库占用、成品数、入库入口、调试入口常驻；缺项按目标态补齐，不保留空读数。</p></div>
+        <div class="proto-card"><h3>状态支持</h3><p>聚合状态 + 连接态固定槽，各槽单一真源，状态词不越界。</p></div>
+        <div class="proto-card"><h3>功能划分</h3><p>入口 / 调试 / 通知固定为动作槽，不在底栏再造旁路摘要。</p></div>
+      </div>
+    </section>
+
+    <section class="proto-section" data-section="footer" data-review-anchor="A1">
+      <h2>全局底栏 <code>footer[data-testid=statusbar]</code>（左→右固定 7 槽）</h2>
+      <div class="statusbar" data-testid="statusbar">
+        <span data-slot="slot.status.aggregate" data-slot-order="1" data-testid="main.status">0 个下载中 · 6 个已暂停 · 470 个已完成 · 5 个失败</span>
+        <span data-slot="slot.library.readout" data-slot-order="2" data-testid="files-status-bar">占用 12.4 GB / 256 GB · 登记 470 个 · 受管成品 34 个</span>
+        <span data-slot="slot.plugin.tg" data-slot-order="3" data-testid="plugin-status-pill">TG ● 运行中 ↻</span>
+        <span data-slot="slot.ingest.entry" data-slot-order="4" data-testid="tg-cache-manager-entry">入库流水线</span>
+        <span data-slot="slot.debug.entry" data-slot-order="5" data-testid="statusbar-debug">&lt;/&gt; 调试</span>
+        <span data-slot="slot.conn.state" data-slot-order="6" data-testid="statusbar-conn">实时已连接</span>
+        <span data-slot="slot.notification" data-slot-order="7" data-testid="notification-bell">通知 3</span>
+      </div>
+      <p>槽位顺序、id 与 <code>taskbar-slots.json</code> 一致；此处不设全局进度横条（M15 已删除）。</p>
+    </section>
+
+    <section class="proto-section" data-section="plugin" data-review-anchor="A2">
+      <h2>连接点展开：插件与引擎（六项）</h2>
+      <div class="plugin-panel" data-testid="engine-status-popover">
+        <div class="plugin-row"><span>Telegram</span><span data-state="ok">完全正常</span></div>
+        <div class="plugin-row"><span>FFmpeg</span><span data-state="ok">完全正常</span></div>
+        <div class="plugin-row"><span>yt-dlp</span><span data-state="ok">完全正常</span></div>
+        <div class="plugin-row"><span>在线流入库</span><span data-state="bad">完全不可用</span></div>
+        <div class="plugin-row"><span>Telegram · 参考插件</span><span data-state="bad">完全不可用</span></div>
+        <div class="plugin-row"><span>水印文字检测</span><span data-state="bad">完全不可用</span></div>
+      </div>
+      <p>常驻槽只放 TG 状态与重启；完整插件状态在连接点展开面板中逐项可读。</p>
+    </section>
+
+    <section class="proto-section" data-section="playback" data-review-anchor="A3">
+      <h2>播放任务栏（固定 3 栏）</h2>
+      <div class="viewer-bar" data-testid="viewer-status-bar">
+        <span data-slot="slot.viewer.file" data-slot-order="1" data-testid="viewer-status-file">当前播放文件 · 剧名 A 第 03 集.mkv · /raw 本地直投</span>
+        <span data-slot="slot.viewer.progress" data-slot-order="2" data-testid="viewer-status-progress">缓存进度 62% · 12.4 MB/s</span>
+        <span data-slot="slot.viewer.cache" data-slot-order="3" data-testid="viewer-status-cache">缓存文件 1.8 GB / 2.9 GB</span>
+      </div>
+      <p class="proto-note">默认视图没有播放栏；验收必须进入播放页后验证这 3 槽。默认视图跳过不计 PASS。</p>
+    </section>
+
+    <section class="proto-section" data-section="boundary" data-review-anchor="A4">
+      <h2>边界锚点</h2>
+      <p>内容级预检态不进底栏；底栏只承载任务事实与插件 / 连接状态。新增内容级状态必须先改本原型与映射表，不能旁路加槽。</p>
+    </section>
+
+    <section class="proto-section" data-section="anchors">
+      <h2>评审锚点（用户确认这版后，才允许按此改代码）</h2>
+      <div class="proto-anchor">
+        <div>A1 七槽固定序与真实文本从真 DOM 反推，不是文字猜测。</div>
+        <div>A2 插件支持同时包含 TG 常驻槽与连接点插件总览。</div>
+        <div>A3 静态浏览即本 HTML 原型；未确认前产品代码冻结。</div>
+        <div>A4 新增内容级状态必须先改本原型与映射表，不能旁路加槽。</div>
+      </div>
+    </section>
+  </main>
+</body>
+</html>

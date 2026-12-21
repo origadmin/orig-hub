@@ -1,28 +1,34 @@
-# UI 原型资产（从项目反推，Penpot 原生文件为准）
+# UI 原型资产（从项目反推，HTML-in-Git 静态原型为准）
 
-> 本目录由 BUG-1154 建立。目的：把“改界面前先有可评审原型”从口头要求变成可打开、可编辑、可对照源码的资产。
+> 本目录由 BUG-1154 建立。目的：把“改界面前先有可评审原型”从口头要求变成可打开、可对照源码的资产。
 > 产物是**反推目标态**：以仓内代码与已裁定文档为事实源，不凭空发明新设计。
 >
-> **目标态（用户 2026-11-24 裁定）：完整迁移到 Penpot，原型资产以 Penpot 原生设计文件（`.penpot`）为唯一形态，不留 HTML/SVG 过渡形态。**
+> **现行口径（2026-12-21 用户裁定）：旧画布工具画面混乱且无法作为评审依据，整体退出；原型资产改为仓库内可直接打开的 HTML/CSS 静态页，零外部服务、零账号、零导入步骤。**
 
-## 1. 工具选型
+## 1. 工具选型与替代理由
 
-| 工具 | 结论 | 依据 |
+| 工具 / 路线 | 结论 | 依据 |
 |---|---|---|
-| **Penpot** | 选为唯一原型工具（完整迁移） | MPL 2.0、可自托管、开放文件格式（zip + JSON）、原生可编辑；自托管实例与 RPC 导入链已在本机跑通（见 §5） |
-| Excalidraw | 不用 | 快速草图备选，不是完整原型工具 |
-| Canva / Designkit 类连接器 | 不用 | 不是从代码反推 UI 的工具，不能作为项目前期依据 |
+| **HTML-in-Git 静态原型（选用）** | 唯一原型工具 | 原生 HTML/CSS 直接入库、Git diff 可读、浏览器打开即评审；无需后端 / 账号 / 导入往返，门禁可直接校验 DOM 结构与锚点 |
+| Mokabook | 备选，不采用 | React 写 mockup 编译静态 HTML，适合已有组件体系；但引入构建链与额外依赖，当前原型只需只读评审 |
+| Teal Lemur | 备选，不采用 | 纯 HTML/CSS 设计仓库理念一致，但项目早期、许可证 FSL-1.1-MIT，不引入治理风险 |
+| HiDesign | 备选，不采用 | 本地 HTML 工作台有版本树与图钉评论，但版本树不在 Git，需额外导出，破坏单一真源 |
+| Pencil Project | 不采用 | 低保真线框，`*.epz` 不可机读 diff |
+| draw.io | 仅补充 | 适合流程 / 状态机图，不承载 UI 目标态 |
+| 旧画布工具 | 已退出 | 用户裁定画面混乱、不可作为原型工具；仓内文件、脚本、端点与门禁引用全部移除 |
+
+**结论**：原型 = `docs/prototypes/*.html` + `prototype.css`。任何 UI 结构 / 交互路径 / 控件可见性改动，先在 HTML 原型中表达并经用户确认，再改产品代码。
 
 ## 2. 当前资产（唯一原型资产）
 
-| 文件 | 用途 | Penpot 文件 ID |
+| 文件 | 用途 | 评审入口 |
 |---|---|---|
-| [`tg-channel-content.penpot`](tg-channel-content.penpot) | TG 频道内容线框（59 个 shape：侧栏/三大模块/频道内容/看图与相册） | `c28a6905-2f7e-817d-8008-fe99764d77ca` |
-| [`stream-ingest-card.penpot`](stream-ingest-card.penpot) | 在线流入库线框（69 个 shape：卡片列表/搜索/入库流程/任务进度） | `c28a6905-2f7e-817d-8008-fe9976fe679d` |
-| [`taskbar-status-plugin.penpot`](taskbar-status-plugin.penpot) | 任务栏目标态（84 个 shape：全局底栏 7 槽 / 插件与引擎总览 / 播放栏 3 槽 / 评审锚点） | 待导入后回填 |
-| [`../scripts/penpot/docker-compose.yml`](../scripts/penpot/docker-compose.yml) | 本地自托管 Penpot 实例编排 | — |
+| [`tg-channel-content.html`](tg-channel-content.html) | TG 频道内容目标态（三大模块 / 单条看图 / 相册单层网格 / 服务消息） | 浏览器直接打开 |
+| [`stream-ingest-card.html`](stream-ingest-card.html) | 在线流入库目标态（浏览 / 搜索 / 三卡片 / 入库流程 / 202 + taskId 后台任务） | 浏览器直接打开 |
+| [`taskbar-status-plugin.html`](taskbar-status-plugin.html) | 任务栏目标态（全局底栏 7 槽 / 插件总览 6 项 / 播放栏 3 槽 / 评审锚点） | 浏览器直接打开 |
+| [`prototype.css`](prototype.css) | 共享视觉 token 与布局样式；字号 / 间距 / 圆角 / 状态色统一 | 由三份 HTML 引用 |
 
-前两个 `.penpot` 文件已通过 `import-binfile` RPC **导入本地 Penpot 实例**（`http://localhost:9090`，项目 `Drafts`），并做过导出往返验证：导出 zip 含 59/69 个 shape 片段，Penpot 真实解析并持久化了全部对象。任务栏原型为新增评审资产，须在用户确认前就地导入并回填文件 ID。
+三份 HTML 均带 `data-prototype-root` / `data-prototype-id` / `data-tool="html-in-git"`，映射表、评审锚点与门禁共用同一套机器可读标记。
 
 ## 3. 反推映射表
 
@@ -45,54 +51,37 @@
 
 ## 4. 怎么用
 
-1. 启动本地实例：`docker compose -f scripts/penpot/docker-compose.yml up -d`，打开 `http://localhost:9090`。
-2. 登录后进入项目 `Drafts`，打开 `TG 频道内容` 或 `在线流入库`，即可在画布上评审/编辑。
-3. 需要改原型时**只改 Penpot 设计文件**；改完用 `export-binfile` RPC（或 Penpot UI「导出 → 下载 .penpot」）覆盖仓内同名文件，保持仓内与实例双向一致。
-4. 任何 TG / 插件页 / 在线流 UI 改动，若与本目录目标态冲突，必须先按 `AGENTS.md §3` 走冲突裁定，不得直接改代码。
-5. AI 读写设计文件有两条路：① RPC 直连（`import-binfile` / `export-binfile` / `get-file`，已验证可用）；② 官方 MCP Server + 设计文件内插件连接（见 §5）。
+1. 直接打开 `docs/prototypes/taskbar-status-plugin.html`（或另外两份）即可评审；无需服务、账号、导入、插件连接。
+2. 需要改原型时只改对应 HTML / `prototype.css`，同步更新 §3 映射表，并跑 §5 门禁；不改产品代码。
+3. 任何 UI 改动若与原型冲突，先按 `AGENTS.md §3` 走冲突裁定，不得直接改代码。
+4. 用户按编号确认 HTML 原型表达后，原型才成为代码改动的前置依据；未确认一律 `WAIT:USER`。
 
-## 5. 环境与接入状态（2026-11-24 实测）
-
-- **自托管实例已跑通**：`scripts/penpot/docker-compose.yml` 起五容器（backend/frontend/exporter/postgres/redis），UI `http://localhost:9090` 返回 200，backend workers 全部 started。
-  - 根因修复：本地 backend 镜像的 PG JDBC 拒绝 URL userinfo（`penpot:penpot@host` 被误当端口），改为 URI 不含凭据 + `PENPOT_DATABASE_USERNAME/PASSWORD` 独立字段。
-  - 两个已知坑：frontend nginx 的 `PENPOT_MCP_URI_WS` 不能写 `ws://`（用 Upgrade 头）；exporter 必须有 `PENPOT_SECRET_KEY`。
-- **RPC 直连可用（迁移主路径）**：`POST /api/main/methods/login-with-password` → cookie；`import-binfile` / `export-binfile` 为 SSE 流；原生 `.penpot` = zip（manifest + file + page + 每 shape 一个 JSON 片段）。前两张文件已通过导出往返验证（59/69 个 shape 片段完整保留）；任务栏原型待用户确认前就地导入。
-- 官方 MCP Server：`http://localhost:4401/mcp`，合法握手须 `POST` + `Accept: application/json, text/event-stream`；manifest `http://localhost:4400/manifest.json` 返回 200。配置已从无效的 `~/.workbuddy-ai/mcp.json` 合并到生效路径 `~/.workbuddy/mcp.json`（需在连接器页信任 + 会话重启后工具才出现）。
-- MCP 工具 `execute_code` 依赖**设计文件内加载插件并点「Connect to MCP server」**（GUI 操作）；RPC 直连路径不受此限制。
-- **资产可见性**：本目录 `.penpot` 与 README 已在 `.gitignore` 显式放行，`scripts/verify_prototypes.py` 常态校验原生文件 zip/shape 完整性与 text 渲染字段，`--teeth` 注入 16 组反向变异全部判红。
-- **文字渲染字段铁律（2026-11-24 用户两次截图事故，最终定稿）**：Penpot 2.x 的 text shape 必须同时满足四项，缺一画布就只剩占位块、文字全空：
-  1. 文字内容在顶层 `content`（root → paragraph-set → paragraph → run），**不是** `text` 字段；
-  2. run 的 typography 用 camelCase 且带 `fontId=sourcesanspro` + `fontVariantId` + `fontFamily`（内置字体；实例无 Arial）；
-  3. **决定性**：顶层 `positionData` —— 每行文字的定位 + fill 颜色，canvas 靠它实际绘制。只补 content+fontId 而缺 positionData 时画布仍全空；
-  4. `growType=auto-height`，paragraph 含 key/type/children/fills 四字段（不要加 `text-align`/自造键，见 §5 BUG-1173 撤回说明）。
-  - 权威格式取自 Penpot 官方 Wireframing kit 模板导出的 text shape；重建脚本 `scripts/penpot/rebuild_text_shapes.py` 按此把旧 `text` 字段一次性重建为权威结构（含 positionData），TG 27/27、在线流 44/44。已用 CDP 截图亲见画布显示全部文字（OrigHub/主导航/下载/封面/相册等）。
-  - 门禁须校验 content 树 + fontId + positionData + growType，缺一即红。
-- **视觉体系（BUG-1155，2026-11-24 用户反馈「文字正常但样式丑陋割裂」后定稿）**：`rebuild_text_shapes.py` 只解决了「能显示」，但把 `positionData.fills` 写死 `#000000`（canvas 只认它⇒蓝底按钮黑字）、行高写死 31.5px（文字下沉溢出）、rect 圆角全 0；stream 文件三张卡片坐标全 (0,0) 重叠。`scripts/penpot/restyle_prototypes.py` 按 shape name 查样式表重排：8px 栅格、5 级字号（20/16/14/12/11）、统一 token 配色（`#111827/#374151/#6B7280/#9CA3AF` + 主色 `#2563EB`）、卡片/按钮圆角 6–12px、positionData 颜色取 run fills 且行高=字号×1.3、文字按容器居中。已从可恢复基线重跑并就地导入 Penpot 实例（`import-binfile` 带 `file-id`，保留实例 file ID）。
-  - **判据（`verify_prototype_style.py --teeth`）**：positionData 颜色必须等于 run fills、行高随字号、rect 圆角 ≥6（结构性通栏 rect-1/2/16/13 豁免）、stream 三张卡片 x 不得重复；7 组反向变异全红。
-- **UI 配置规范（BUG-1173，2026-11-25，经真实画布两轮纠偏后定稿）**：BUG-1155 只修颜色/圆角；用户反馈「字和框割裂、样式非常丑」。
-  - **已撤回的 v2**：曾把居中字 width 设成容器宽 + 双写 `text-align` + 4pt 网格 + 字号层级，静态门禁 15/15 全绿；但用用户会话 CDP 打开真实画布后，文字出现横向拖影条纹，**比基线更糟**。该方案及其 align/grid/size 判据整体撤回，见 `docs/rules/prototype-flow.md §6` 撤回说明。
-  - **当前生效版**：回到 BUG-1155 可显示基线（`width = text_width()+4` 贴合内容，居中靠 x 偏移而非拉伸 width），仅叠加 U1——承载内容的 rect 写 `inner/solid` 1px `#D1D5DB` 描边（背景/通栏侧顶栏 rect-1/2/16/13 豁免）。真实画布截图（`.workbuddy-ai/penpot_user_canvas.png`）确认：条纹消失、文字正常、卡片/按钮/输入框有可见边框。
-  - **落地域**：必须用**用户账号会话**经 `import-binfile` 带 `file-id=<GUI 中文件 id>` 就地覆盖；用临时账号导入新副本用户画布不会变化（2026-11-25 实测教训）。
-  - **判据**：`verify_prototype_style.py` 保留 stroke 断言，teeth 9/9 全红；真实画布截图为最终判据，静态字段不等于渲染。
-  - **实例往返**：新字段经 `import-binfile` 导入本地 Penpot 实例，manifest/file/page 各段均被解析、无字段校验错误；导出侧 `export-binfile` 返回 asset URI，但本机 nginx 的 `/assets/by-id/*` 路由返回 404（导出链路问题，不影响导入解析判据）。
-- **方法论纠偏（记取）**：曾三次误判——①只补 fontId/camelCase 就以为修好；②把 `content` 迁移判为「渲染死循环」并回退；③用 `#render text` 元素数当判据（Penpot 2.x 用 WASM/canvas 绘制，DOM 里根本没有 `<text>`）。真正有效的判据是 **CDP 截图 + ViewImage 亲眼确认**，导出往返只能证明文件结构、不能证明渲染。第四次：只让文字显示不等于样式合格，必须再过配色/圆角/行高/重叠四道文案判据（BUG-1155）。
-
-## 6. 流程变更与门禁
+## 5. 流程与门禁
 
 - 流程规格：`docs/rules/prototype-flow.md`（UI 改动的评审闸门，映射缺陷生命周期 `stage:方案评审 → 确定`）。
-- 原型真源：`docs/rules/bug-lifecycle.md §三` 已改为指向 `docs/prototypes/` 与本流程文档。
-- 门禁：`scripts/verify_prototypes.py`（zip 结构 + shape 数 + text 字体字段，15 组反向变异）+ `scripts/verify_prototype_style.py`（颜色/行高/圆角/卡片几何 + BUG-1173 的 stroke，13 组反向变异），两者 `--teeth` 均须全红；**最终判据是用户会话就地覆盖后的真实画布截图**。
-- 既有资产：`index.html` / 两张 SVG 已按完整迁移裁定删除，不再作为过渡形态保留。
+- 原型真源：`docs/rules/bug-lifecycle.md §三` 指向 `docs/prototypes/` 与本流程文档。
+- 结构门禁：`python scripts/verify_prototypes.py`：常态校验三份 HTML 的静态根标记、共享 CSS 链接、零外部依赖、映射表、docs 一跳入口、`.gitignore` 放行；`--teeth` 16 组反向变异全红。
+- 语义门禁：`python scripts/verify_prototype_style.py`：常态校验 CSS token、任务栏 7 槽固定序、6 项插件总览、3 个播放槽、真实读数、评审锚点；`--teeth` 13 组反向变异全红。
+- 最终判据是**用户直接打开 HTML 原型后的确认**；静态门禁全绿只证明原型可被评审，不证明设计已确认。
+
+## 6. 任务栏原型专项锚点
+
+| 锚点 | 内容 | 反例 |
+|---|---|---|
+| A1 | 全局底栏 7 槽固定序，文本真实可读 | `占用 —` / `登记 —` 占位；少槽；挪位 |
+| A2 | 插件支持同时含 TG 常驻槽与连接点总览 6 项 | 只写“插件正常”；删项；状态不可读 |
+| A3 | 静态浏览即本 HTML 原型；确认前产品代码冻结 | 用真 DOM 或截图代替原型；默认视图 SKIP 计入 PASS |
+| A4 | 内容级预检态不进底栏，新增状态先改原型与映射表 | 旁路加槽；先改代码后补原型 |
 
 ## 7. 验收判据
 
-- 已登记的每个 `.penpot` 必须是合法 zip：manifest 指向真实 file，每页有 shape 片段且数量达标、每片段 JSON 合法。
-- 前两个文件已在本地 Penpot 实例中打开（导出往返 shape 数一致；text 的 fontId/fontVariantId 持久化 100%）；任务栏原型须在用户确认前就地导入并回填 ID。
+- 三份 HTML 都能直接在浏览器打开，不依赖外部服务或运行时脚本。
+- `verify_prototypes.py --teeth` 与 `verify_prototype_style.py --teeth` 全红，常态全绿。
 - 映射表每行都指向真实仓内文件或已裁定文档，不出现无来源设计。
-- 后续任何 UI 改动若与原型冲突，先按 `AGENTS.md §3` 走冲突裁定。
+- 后续 UI 改动若与原型冲突，先按 `AGENTS.md §3` 走冲突裁定。
 
-## 8. 历史决策留痕
+## 8. 历史口径更正
 
-- 2026-11-24 早段：环境事实曾记录「Docker daemon 未启动」「MCP 配置在 `~/.workbuddy-ai/mcp.json`」，均已更正（见 §5）。
-- 2026-11-24 用户裁定「完整迁移到 Penpot，怎么还有临时文件？」⇒ 废弃 HTML/SVG 过渡方案，改为 `.penpot` 唯一形态，并经 RPC 导入真实实例。
-- 流程评估的三段方案（A 零依赖 HTML/SVG、B MCP、C 自托管）已被「完整迁移」覆盖；C 段已执行，A 段资产已删除，B 段为可选增强。
+- 2026-11-24 曾裁定旧画布工具为唯一形态并删除 HTML/SVG；该裁定于 2026-12-21 被用户明确否定。
+- 否定原因：工具画面混乱、无法作为评审依据、导入 / 实例 / 账号链路阻碍静态浏览。
+- 现行方案不是“退回过渡形态”，而是把 HTML/CSS 提升为**正式原型工具与唯一真源**，并用 Git + 门禁保证可 diff、可反证、可确认。

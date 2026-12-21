@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>OrigHub 原型 · TG 频道内容</title>
+  <link rel="stylesheet" href="prototype.css">
+</head>
+<body>
+  <main data-prototype-root data-prototype-id="tg-channel-content" data-prototype-version="2026-11-24" data-tool="html-in-git">
+    <header class="proto-head" data-section="header">
+      <div class="proto-kicker">OrigHub · 改代码前的静态原型</div>
+      <h1>TG 频道内容：三大模块 / 看图 / 相册</h1>
+      <p>反推基线：<code>tg-core-action-and-image-basics-2026-11-24.md</code>、<code>tg-card-standard.md §5</code>、<code>TgMediaCard.tsx</code>。本页可直接用浏览器打开评审。</p>
+      <nav class="proto-nav">
+        <a href="README.md">资产清单与映射表</a>
+        <a href="stream-ingest-card.html">在线流入库原型</a>
+        <a href="taskbar-status-plugin.html">任务栏原型</a>
+      </nav>
+    </header>
+
+    <section class="proto-section" data-section="modules" data-review-anchor="TG-A">
+      <h2>三大模块：筛选 / 收集 / 频道内容</h2>
+      <div class="proto-grid">
+        <div class="proto-card"><h3>筛选</h3><p>关键词 / 规则命中工作台；命中后可预检、可入库。</p></div>
+        <div class="proto-card"><h3>收集</h3><p>订阅频道 A / 订阅频道 B；订阅是采集入口，不是内容卡片。</p></div>
+        <div class="proto-card"><h3>频道内容</h3><p>内容流按单条 / 相册分组；核心动作是缓存入库。</p></div>
+        <div class="proto-card"><h3>搜索</h3><p>搜索消息 / 频道，只过滤当前视图，不越权改收集规则。</p></div>
+      </div>
+    </section>
+
+    <section class="proto-section" data-section="single" data-review-anchor="TG-B">
+      <h2>频道消息 · 单条</h2>
+      <div class="proto-card">
+        <h3>封面</h3>
+        <p>点缩略图 = 看图，不跳转；灯箱内可关闭、可翻页。</p>
+        <p>主动作：缓存入库。兜底动作：在 TG 中查看。</p>
+      </div>
+    </section>
+
+    <section class="proto-section" data-section="album" data-review-anchor="TG-C">
+      <h2>相册 · 10 图单层网格</h2>
+      <div class="proto-card">
+        <h3>整组入库</h3>
+        <p>成员无二级展开；点任一格进灯箱看图。</p>
+        <p>相册是一个入库单元，不把成员拆成可独立勾选的伪条目。</p>
+      </div>
+    </section>
+
+    <section class="proto-section" data-section="service" data-review-anchor="TG-D">
+      <h2>服务消息（弱化不隐藏）</h2>
+      <div class="proto-card">
+        <p>消息已收录到 @X · 本消息 30 秒后自动删除</p>
+        <p>不挂载入库动作，不作为正常内容候选。</p>
+      </div>
+    </section>
+
+    <section class="proto-section" data-section="anchors">
+      <h2>评审锚点</h2>
+      <div class="proto-anchor">
+        <div>TG-A 三大模块边界来自用户裁定，不是工作流三段。</div>
+        <div>TG-B 点缩略图进灯箱，不跳走；缓存入库是主位。</div>
+        <div>TG-C 相册 10 图单层网格，无成员二级展开。</div>
+        <div>TG-D 服务消息弱化但不隐藏，不挂入库动作。</div>
+      </div>
+    </section>
+  </main>
+</body>
+</html>

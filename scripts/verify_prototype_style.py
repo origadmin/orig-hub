@@ -1,132 +1,158 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""BUG-1155：Penpot 原型视觉门禁（颜色/行高/圆角/几何不重叠）。
+"""HTML-in-Git 原型视觉 / 语义门禁。
 
-常态：读三张 .penpot 的每个 shape 片段，断言
-  1. text 的 positionData[0].fills[0].fillColor == content 首 run 的 fills[0].fillColor
-     （Penpot 2.x canvas 只按 positionData 绘制，颜色不一致 ⇒ 蓝底按钮黑字）；
-  2. positionData 行高 height ≈ run.fontSize × 1.3（容差 ±2px），且 y1/x1 为 0
-     （固定 31.5px 行高 + y+1.5 ⇒ 文字下沉溢出容器）；
-  3. rect 圆角 r1/r2/r3/r4 全部 ≥ 6（卡片/按钮），除结构性矩形 rect-1/2/16/13
-     （全画布背景、通栏侧栏、通栏顶栏——这四类本就贴边，圆角会露底）；
-  4. 同名多实例的卡片 x 各不相同（三张 stream 卡片曾全为 0,0 互相重叠）。
---teeth：在 zip 内存副本注入上述四类反向变异，每种必须判红（禁恒绿）。
+常态：共享 CSS token 齐备；三份 HTML 零外部依赖、有评审分区与锚点；
+任务栏原型必须给出 7 槽固定序、6 项插件总览、3 个播放槽，且不含占位读数
+或 SKIP 假绿。--teeth：反向变异必须全红。
 """
 from __future__ import annotations
 
 import argparse
-import io
-import json
-import zipfile
+import re
+import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-FILES = [
-    ROOT / "docs" / "prototypes" / "tg-channel-content.penpot",
-    ROOT / "docs" / "prototypes" / "stream-ingest-card.penpot",
-    ROOT / "docs" / "prototypes" / "taskbar-status-plugin.penpot",
+DIR = ROOT / "docs" / "prototypes"
+CSS = DIR / "prototype.css"
+FILES = {
+    "tg": DIR / "tg-channel-content.html",
+    "stream": DIR / "stream-ingest-card.html",
+    "taskbar": DIR / "taskbar-status-plugin.html",
+}
+FOOTER_EXPECT = [
+    ("slot.status.aggregate", "1"),
+    ("slot.library.readout", "2"),
+    ("slot.plugin.tg", "3"),
+    ("slot.ingest.entry", "4"),
+    ("slot.debug.entry", "5"),
+    ("slot.conn.state", "6"),
+    ("slot.notification", "7"),
 ]
-STRUCTURAL_RECTS = {"rect-1", "rect-2", "rect-16", "rect-13"}
-LINE_FACTOR = 1.3
-TOL = 2.0
+VIEWER_EXPECT = [
+    ("slot.viewer.file", "1"),
+    ("slot.viewer.progress", "2"),
+    ("slot.viewer.cache", "3"),
+]
+PLUGIN_NAMES = [
+    "Telegram", "FFmpeg", "yt-dlp", "在线流入库", "Telegram · 参考插件", "水印文字检测",
+]
+CSS_TOKENS = [
+    "--font-sans", "--font-mono", "--ink", "--ink-2", "--muted", "--line",
+    "--surface", "--surface-2", "--surface-3", "--accent", "--ok", "--bad",
+    "--radius", "--space-4", "--space-8",
+]
 
 
-def shape_fragments(data: bytes) -> dict[str, dict]:
-    out: dict[str, dict] = {}
-    with zipfile.ZipFile(io.BytesIO(data)) as z:
-        for n in z.namelist():
-            if "/pages/" in n and n.count("/") == 4 and n.endswith(".json"):
-                obj = json.loads(z.read(n))
-                out[n] = obj
-    return out
+def read(p: Path) -> str:
+    return p.read_text(encoding="utf-8") if p.is_file() else ""
 
 
-def _color(fills: list) -> str | None:
-    if isinstance(fills, list) and fills and isinstance(fills[0], dict):
-        return fills[0].get("fillColor")
-    return None
+def block(text: str, testid: str) -> str:
+    marker = f'data-testid="{testid}"'
+    if marker not in text:
+        return ""
+    start = text.index(marker)
+    end = text.find("</div>", start)
+    return text[start:end if end > start else len(text)]
 
 
-def check_file(path: Path, data: bytes | None = None) -> list[str]:
+def slots(text: str, testid: str) -> list[tuple[str, str]]:
+    return re.findall(r'data-slot="([^"]+)"\s+data-slot-order="(\d+)"', block(text, testid))
+
+
+def check(css: str, contents: dict[str, str]) -> list[str]:
     fails: list[str] = []
-    raw = data if data is not None else (path.read_bytes() if path.is_file() else b"")
-    if not raw:
-        return [f"{path.name}: 文件缺失或为空"]
-    try:
-        shapes = shape_fragments(raw)
-    except (zipfile.BadZipFile, ValueError) as exc:
-        return [f"{path.name}: 非法 zip / JSON: {exc}"]
+    if not css.strip():
+        fails.append("prototype.css 缺失或为空")
+    for token in CSS_TOKENS:
+        if token not in css:
+            fails.append(f"prototype.css 缺视觉 token {token}")
 
-    texts = rects = 0
-    for n, s in shapes.items():
-        if s.get("type") == "text":
-            texts += 1
-            try:
-                run = s["content"]["children"][0]["children"][0]["children"][0]
-                pos = s["positionData"][0]
-                want = _color(run["fills"])
-                got = _color(pos["fills"])
-                if not want or got != want:
-                    fails.append(f"{path.name}:{s.get('name')} positionData 颜色 {got} != run {want}")
-                size = float(str(run["fontSize"]).replace("px", ""))
-                expect = size * LINE_FACTOR
-                if abs(float(pos["height"]) - expect) > TOL:
-                    fails.append(f"{path.name}:{s.get('name')} 行高 {pos['height']} != {expect:.1f} (字号 {size})")
-                if float(pos.get("y1", -1)) != 0 or float(pos.get("x1", -1)) != 0:
-                    fails.append(f"{path.name}:{s.get('name')} positionData 相对定位非 0 起点")
-            except (KeyError, IndexError, TypeError, ValueError) as exc:
-                fails.append(f"{path.name}:{s.get('name')} text 结构不可校验: {exc}")
-        elif s.get("type") == "rect":
-            rects += 1
-            if s.get("name") in STRUCTURAL_RECTS:
-                continue
-            radii = [float(s.get(k, 0)) for k in ("r1", "r2", "r3", "r4")]
-            if min(radii) < 6:
-                fails.append(f"{path.name}:{s.get('name')} 圆角 {radii} < 6")
-            # BUG-1173：承载内容的框必须有可见描边（结构性贴边矩形豁免）
-            strokes = s.get("strokes")
-            if not isinstance(strokes, list) or not strokes:
-                fails.append(f"{path.name}:{s.get('name')} 无 stroke（色块冒充框）")
-            elif (strokes[0].get("strokeAlignment") != "inner"
-                  or strokes[0].get("strokeStyle") != "solid"
-                  or float(strokes[0].get("strokeWidth", 0)) <= 0):
-                fails.append(f"{path.name}:{s.get('name')} stroke 字段非法: {strokes[0]}")
+    for key, path in FILES.items():
+        text = contents.get(key, "")
+        if not text.strip():
+            fails.append(f"{path.name} 缺失或为空")
+            continue
+        if "data-prototype-root" not in text or 'data-tool="html-in-git"' not in text:
+            fails.append(f"{path.name} 缺静态原型根标记")
+        if 'rel="stylesheet" href="prototype.css"' not in text:
+            fails.append(f"{path.name} 未链接共享样式")
+        if "<script" in text.lower() or "http://" in text or "https://" in text:
+            fails.append(f"{path.name} 含外部依赖或运行时脚本")
+        if text.count("data-section=") < 3 or text.count("data-review-anchor=") < 3:
+            fails.append(f"{path.name} 评审分区 / 锚点不足")
 
-    # 卡片重叠判据：stream 的三张 232x240 卡片 x 必须不同
-    cards = [s for s in shapes.values()
-             if s.get("type") == "rect" and s.get("width") == 232 and s.get("height") == 240]
-    if cards and len({float(s["x"]) for s in cards}) != len(cards):
-        fails.append(f"{path.name}: {len(cards)} 张卡片 x 坐标重复（互相重叠）")
-    if texts == 0 or rects == 0:
-        fails.append(f"{path.name}: text={texts} rect={rects}，资产结构不完整")
+    taskbar = contents.get("taskbar", "")
+    if taskbar.strip():
+        got_footer = slots(taskbar, "statusbar")
+        if got_footer != FOOTER_EXPECT:
+            fails.append(f"任务栏底栏槽位序错误: {got_footer} != {FOOTER_EXPECT}")
+        got_viewer = slots(taskbar, "viewer-status-bar")
+        if got_viewer != VIEWER_EXPECT:
+            fails.append(f"任务栏播放槽序错误: {got_viewer} != {VIEWER_EXPECT}")
+        if taskbar.count('class="plugin-row"') != 6:
+            fails.append(f"插件总览不是 6 项: {taskbar.count('class=\"plugin-row\"')}")
+        for name in PLUGIN_NAMES:
+            if f"<span>{name}</span>" not in taskbar:
+                fails.append(f"插件总览缺 {name}")
+        if taskbar.count('data-state="ok"') != 3 or taskbar.count('data-state="bad"') != 3:
+            fails.append("插件总览状态不是 3 正常 + 3 不可用")
+        for anti in ("占用 —", "登记 —", "SKIP", ">—</span>"):
+            if anti in taskbar:
+                fails.append(f"任务栏原型含占位 / 假绿文本 {anti}")
+        if "占用 12.4 GB / 256 GB" not in taskbar or "通知 3" not in taskbar:
+            fails.append("任务栏原型缺真实可读读数")
+        if "内容级预检态不进底栏" not in taskbar:
+            fails.append("任务栏原型缺预检态边界")
+
+    stream = contents.get("stream", "")
+    if stream.strip():
+        for name in ("剧名 A", "剧名 B", "剧名 C"):
+            if name not in stream:
+                fails.append(f"在线流原型缺卡片 {name}")
+        if "202 + taskId" not in stream:
+            fails.append("在线流原型缺后台任务判据")
+
+    tg = contents.get("tg", "")
+    if tg.strip():
+        for name in ("三大模块", "点缩略图 = 看图", "相册 · 10 图单层网格", "服务消息（弱化不隐藏）"):
+            if name not in tg:
+                fails.append(f"TG 原型缺锚点 {name}")
     return fails
 
 
-def mutate(data: bytes, kind: str) -> bytes:
-    """在 zip 内存副本注入反向变异；返回新 zip bytes。"""
-    src = zipfile.ZipFile(io.BytesIO(data))
-    buf = io.BytesIO()
-    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as dst:
-        for item in src.infolist():
-            payload = src.read(item.filename)
-            if ("/pages/" in item.filename and item.filename.count("/") == 4
-                    and item.filename.endswith(".json")):
-                s = json.loads(payload)
-                if kind == "color" and s.get("type") == "text":
-                    s["positionData"][0]["fills"] = [{"fillColor": "#000000", "fillOpacity": 1}]
-                elif kind == "lineheight" and s.get("type") == "text":
-                    s["positionData"][0]["height"] = 31.5
-                elif kind == "radius" and s.get("type") == "rect":
-                    for k in ("r1", "r2", "r3", "r4"):
-                        s[k] = 0
-                elif kind == "nostroke" and s.get("type") == "rect" and s.get("name") not in STRUCTURAL_RECTS:
-                    s["strokes"] = []
-                elif kind == "overlap" and s.get("name") in ("rect-28", "rect-36"):
-                    s["x"] = 0
-                payload = json.dumps(s, ensure_ascii=False).encode("utf-8")
-            dst.writestr(item, payload)
-    src.close()
-    return buf.getvalue()
+def teeth(css: str, contents: dict[str, str]):
+    def c(**updates) -> dict[str, str]:
+        return {**contents, **updates}
+
+    t = contents["taskbar"]
+    s = contents["stream"]
+    g = contents["tg"]
+    swapped = t.replace(
+        'data-slot="slot.status.aggregate" data-slot-order="1"',
+        'data-slot="slot.status.aggregate" data-slot-order="2"',
+    )
+    cases = [
+        ("CSS token 被删", css.replace("--font-sans", "--missing-font"), contents),
+        ("CSS 为空", "", contents),
+        ("底栏槽位顺序漂移", css, c(taskbar=swapped)),
+        ("删底栏槽位", css, c(taskbar=t.replace('<span data-slot="slot.notification" data-slot-order="7" data-testid="notification-bell">通知 3</span>', ""))),
+        ("删插件总览一项", css, c(taskbar=t.replace('<div class="plugin-row"><span>yt-dlp</span><span data-state="ok">完全正常</span></div>', ""))),
+        ("删播放槽", css, c(taskbar=t.replace('<span data-slot="slot.viewer.cache" data-slot-order="3" data-testid="viewer-status-cache">缓存文件 1.8 GB / 2.9 GB</span>', ""))),
+        ("占位读数回流", css, c(taskbar=t.replace("占用 12.4 GB / 256 GB", "占用 —"))),
+        ("SKIP 假绿回流", css, c(taskbar=t.replace("默认视图跳过不计 PASS。", "默认视图 SKIP 不计 PASS。"))),
+        ("评审锚点被删", css, c(taskbar=t.replace("data-review-anchor=", "data-no-anchor="))),
+        ("外部脚本回流", css, c(taskbar=t.replace("</body>", '<script src="http://example.invalid/x.js"></script></body>'))),
+        ("删在线流卡片", css, c(stream=s.replace('<div class="proto-card"><h3>剧名 C · #短剧</h3><p>评分 8.6 · 32 集</p><p>简介：重生逆袭</p><p>主动作：入库</p></div>', ""))),
+        ("删 TG 相册锚点", css, c(tg=g.replace("相册 · 10 图单层网格", "相册"))),
+        ("插件状态位被删", css, c(taskbar=t.replace('data-state="bad"', "data-state"))),
+    ]
+    return [
+        (name, bool(check(cs, ct)))
+        for name, cs, ct in cases
+    ]
 
 
 def main() -> int:
@@ -134,35 +160,24 @@ def main() -> int:
     ap.add_argument("--teeth", action="store_true")
     args = ap.parse_args()
 
-    failures: list[str] = []
-    for p in FILES:
-        failures += check_file(p)
+    css = read(CSS)
+    contents = {key: read(path) for key, path in FILES.items()}
+    failures = check(css, contents)
     if failures:
         for f in failures:
             print(f"FAIL {f}")
         return 1
-    print("PASS: Penpot style gate — text color/line-height, rect radius, card geometry")
-    print(f"      files: {', '.join(p.name for p in FILES)}")
+    print("PASS: HTML prototype style gate — tokens / slots / plugin states / playback / anchors")
+    print(f"      files: {', '.join(p.name for p in FILES.values())}")
 
     if args.teeth:
-        red = 0
-        cases = 0
-        for p in FILES:
-            data = p.read_bytes()
-            # overlap 只针对有三张 232x240 卡片的 stream 文件；TG 无此结构
-            kinds = ("color", "lineheight", "radius", "nostroke", "overlap") if "stream" in p.name else ("color", "lineheight", "radius", "nostroke")
-            for kind in kinds:
-                cases += 1
-                bad = check_file(p, mutate(data, kind))
-                if bad:
-                    red += 1
-                    print(f"  RED-ok {p.name} / {kind}: {len(bad)} failures")
-                else:
-                    print(f"  GREEN-BAD {p.name} / {kind}")
-        if red != cases:
-            print(f"teeth: NOT ALL RED ({red}/{cases})")
+        red = teeth(css, contents)
+        for name, is_red in red:
+            print(f"  {'RED-ok' if is_red else 'GREEN-BAD'} {name}")
+        if not all(is_red for _, is_red in red):
+            print("teeth: NOT ALL RED")
             return 1
-        print(f"teeth: all red ({red}/{cases})")
+        print(f"teeth: all red ({len(red)}/{len(red)})")
     return 0
 
 

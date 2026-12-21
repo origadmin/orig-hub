@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>OrigHub 原型 · 在线流入库</title>
+  <link rel="stylesheet" href="prototype.css">
+</head>
+<body>
+  <main data-prototype-root data-prototype-id="stream-ingest-card" data-prototype-version="2026-11-24" data-tool="html-in-git">
+    <header class="proto-head" data-section="header">
+      <div class="proto-kicker">OrigHub · 改代码前的静态原型</div>
+      <h1>在线流入库：浏览 / 搜索 / 入库流程 / 后台任务</h1>
+      <p>反推基线：<code>feature-stream-ingest.md</code>、<code>feature-plugins.md §12</code>、<code>TemplateRenderer.tsx</code>、<code>ingest.js</code>。本页可直接用浏览器打开评审。</p>
+      <nav class="proto-nav">
+        <a href="README.md">资产清单与映射表</a>
+        <a href="tg-channel-content.html">TG 频道内容原型</a>
+        <a href="taskbar-status-plugin.html">任务栏原型</a>
+      </nav>
+    </header>
+
+    <section class="proto-section" data-section="browse" data-review-anchor="ST-A">
+      <h2>在线流入库 · 浏览</h2>
+      <div class="proto-card">
+        <h3>搜索标题 / 标签 / 简介</h3>
+        <p>本地过滤，不依赖源站搜索端点；清除后恢复全量。</p>
+        <p>筛选态停追加；卡片网格按 <code>max-content</code> 排列，哨兵在网格内部。</p>
+      </div>
+    </section>
+
+    <section class="proto-section" data-section="cards" data-review-anchor="ST-B">
+      <h2>卡片列表（三张目标态样例）</h2>
+      <div class="proto-grid">
+        <div class="proto-card"><h3>剧名 A · #ai短剧</h3><p>评分 8.2 · 24 集</p><p>简介：都市反转短剧</p><p>主动作：入库</p></div>
+        <div class="proto-card"><h3>剧名 B · #悬疑</h3><p>评分 7.9 · 18 集</p><p>简介：雨夜追踪</p><p>主动作：入库</p></div>
+        <div class="proto-card"><h3>剧名 C · #短剧</h3><p>评分 8.6 · 32 集</p><p>简介：重生逆袭</p><p>主动作：入库</p></div>
+      </div>
+    </section>
+
+    <section class="proto-section" data-section="flow" data-review-anchor="ST-C">
+      <h2>入库到媒体库（流程容器）</h2>
+      <table class="proto-table">
+        <tbody>
+          <tr><th>详情摘要</th><td>剧名 A · #ai短剧</td></tr>
+          <tr><th>片名</th><td>剧名 A</td></tr>
+          <tr><th>起始集 / 结束集</th><td>1 / 24</td></tr>
+          <tr><th>动作</th><td>确认入库 · 取消</td></tr>
+        </tbody>
+      </table>
+      <p>由 <code>intent=ingest</code> + <code>flow.detailPath/fields/submitPath/tasksPath</code> 驱动，不在壳内写死插件字段。</p>
+    </section>
+
+    <section class="proto-section" data-section="task" data-review-anchor="ST-D">
+      <h2>后台任务</h2>
+      <div class="proto-card">
+        <p>任务：ingest-a-20261124 · 进行中 12/24</p>
+        <p>提交返回 202 + taskId，按 taskId 精确轮询；空分集显式失败，不静默落第 1 集。重复提交并发去重。</p>
+      </div>
+    </section>
+
+    <section class="proto-section" data-section="anchors">
+      <h2>评审锚点</h2>
+      <div class="proto-anchor">
+        <div>ST-A 本地搜索：不依赖源站；筛选态停追加。</div>
+        <div>ST-B 三张卡片目标态不重叠，主动作统一为入库。</div>
+        <div>ST-C 入库先开流程容器，字段由插件声明。</div>
+        <div>ST-D 202 + taskId 后台任务，重复提交并发去重。</div>
+      </div>
+    </section>
+  </main>
+</body>
+</html>
