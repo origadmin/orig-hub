@@ -48,6 +48,15 @@ import { TgHitDetail, TgHitRow } from './tg/TgHitUnit'
 import { deriveWatermarkVerdictFromStates, manualWatermarkVerdict } from '../domains/tg/watermarkVerdict'
 import { ingestWatermarkVerdicts } from '../domains/tg/ingestWatermarkVerdict'
 import { episodeSlotKey, parseSeasonOf } from '../domains/tg/episodeSlot'
+import {
+  beginProbeBatch,
+  hasIngestableMedia,
+  mediaKindOfUnit,
+  probeTargetOfUnit,
+  probeTargetsOfUnit,
+  settleProbeBatch,
+  type ProbeBatchState,
+} from '../domains/tg/filterMedia'
 import { contentTitleOf } from './tg/contentTitle'
 import { TG_CARD_SPEC, TgCardOpenInAppButton } from './tg/TgCardSpec'
 import { t } from '../i18n'
@@ -648,6 +657,12 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
     Record<string, { pending: boolean; result: TgMediaProbeResult | null; error: string | null }>
   >({})
   const probeSeqRef = useRef<Record<string, number>>({})
+  /** 2026-12-21 D3-A：无入库媒体（纯文本/纯图片）默认隐藏，显式开关才查看。 */
+  const [showNoMediaUnits, setShowNoMediaUnits] = useState(false)
+  /** 2026-12-21 D2-A：批量探测是工作台本地操作，状态不进底栏。 */
+  const [probeBatch, setProbeBatch] = useState<ProbeBatchState>({ busy: false, total: 0, done: 0 })
+  const probeBatchRef = useRef(false)
+  const probeDoneRef = useRef(0)
   /** BL10：探测结果默认折叠成一行，卡片不再被 5 帧 + 文字列表撑高。 */
   const [probeExpanded, setProbeExpanded] = useState<Record<string, boolean>>({})
   /**
@@ -662,37 +677,35 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
 
   const units = useMemo(() => groupHits(hits), [hits])
 
-  /** BUG-1310：主入口。受体是这一条/这一组，探测状态按单元键隔离，互不覆盖。 */
-  const probeTargetOf = useCallback((u: HitUnit) => {
-    return (
-      u.members.find((m) => m.type === 'video') ??
-      u.members.find((m) => m.type !== 'photo') ??
-      u.members[0]
-    )
-  }, [])
+  /** BUG-1310 / 2026-12-21 D1-A：主入口只认 video 受体；无 video 不再兜底 photo/text。 */
+  const probeTargetOf = useCallback((u: HitUnit) => probeTargetOfUnit(u), [])
   /** BL10：组内全部 video 都是探测受体；同一消息重复出现只探一次。 */
-  const probeTargetsOf = useCallback((u: HitUnit) => {
-    const seen = new Set<string>()
-    const out: Array<{ channelId: number; messageId: number }> = []
-    for (const m of u.members) {
-      if (m.type !== 'video' && !m.mimeType?.startsWith('video/')) continue
-      const key = `${m.channelId}:${m.messageId}`
-      if (seen.has(key)) continue
-      seen.add(key)
-      out.push({ channelId: m.channelId, messageId: m.messageId })
-    }
-    // 兜底：没有 video 的相册组仍探第一个成员，保持旧行为不倒退。
-    if (out.length === 0) {
-      const first = u.members[0]
-      if (first) out.push({ channelId: first.channelId, messageId: first.messageId })
-    }
-    return out
-  }, [])
+  const probeTargetsOf = useCallback((u: HitUnit) => probeTargetsOfUnit(u), [])
 
   const probeOne = useCallback(
-    (u: HitUnit) => {
+    (u: HitUnit, onSettled?: () => void) => {
+      const target = probeTargetOf(u)
+      if (!target) {
+        // D1-A：无 video 是本地前置终态，不发请求、不写 unknown 失败态。
+        setProbes((prev) => ({
+          ...prev,
+          [u.key]: {
+            pending: false,
+            result: {
+              status: 'unknown',
+              reason: t('tg.filterProbeNoVideo'),
+              format: null,
+              cached: false,
+              cancelled: false,
+              frames: [],
+            },
+            error: null,
+          },
+        }))
+        onSettled?.()
+        return
+      }
       const targets = probeTargetsOf(u)
-      if (targets.length === 0) return
       const seq = (probeSeqRef.current[u.key] ?? 0) + 1
       probeSeqRef.current[u.key] = seq
       setProbes((prev) => ({
@@ -701,30 +714,34 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
       }))
       // 有界并发：一批 3 条，批内 Promise.all，批间串行。大量视频不一次打满。
       void (async () => {
-        const outcomes: ProbeOutcome[] = []
-        for (let i = 0; i < targets.length; i += PROBE_CONCURRENCY) {
-          const batch = targets.slice(i, i + PROBE_CONCURRENCY)
-          const got = await Promise.all(
-            batch.map(async (target): Promise<ProbeOutcome> => {
-              try {
-                return { result: await probeTgHit(target.channelId, target.messageId), error: null }
-              } catch (e) {
-                return { result: null, error: e instanceof Error ? e.message : String(e) }
-              }
-            }),
-          )
-          // 单元被重新探测 / 面板已切走：旧结果一律丢弃，不覆盖新状态。
-          if (probeSeqRef.current[u.key] !== seq) return
-          outcomes.push(...got)
+        try {
+          const outcomes: ProbeOutcome[] = []
+          for (let i = 0; i < targets.length; i += PROBE_CONCURRENCY) {
+            const batch = targets.slice(i, i + PROBE_CONCURRENCY)
+            const got = await Promise.all(
+              batch.map(async (target): Promise<ProbeOutcome> => {
+                try {
+                  return { result: await probeTgHit(target.channelId, target.messageId), error: null }
+                } catch (e) {
+                  return { result: null, error: e instanceof Error ? e.message : String(e) }
+                }
+              }),
+            )
+            // 单元被重新探测 / 面板已切走：旧结果一律丢弃，不覆盖新状态。
+            if (probeSeqRef.current[u.key] !== seq) return
+            outcomes.push(...got)
+          }
+          const merged = mergeProbeOutcomes(outcomes)
+          setProbes((prev) => ({
+            ...prev,
+            [u.key]: { pending: false, result: merged.result, error: merged.error },
+          }))
+        } finally {
+          onSettled?.()
         }
-        const merged = mergeProbeOutcomes(outcomes)
-        setProbes((prev) => ({
-          ...prev,
-          [u.key]: { pending: false, result: merged.result, error: merged.error },
-        }))
       })()
     },
-    [probeTargetsOf],
+    [probeTargetOf, probeTargetsOf, t],
   )
   const probeUnit = useCallback((u: HitUnit) => probeOne(u), [probeOne])
   /**
@@ -799,7 +816,11 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
    */
   const visibleUnits = useMemo(() => {
     // BUG-1194 / M3：先按关键词 chip 收敛，再叠加字节态/登记态开关。
-    let out = chipFilteredUnits
+    // 2026-12-21 D3-A：caption-only 命中里的纯文本/纯图片默认不进可见列表。
+    let out = chipFilteredUnits.filter((u) => {
+      if (!showNoMediaUnits && !hasIngestableMedia(u)) return false
+      return true
+    })
     // BUG-1280 NG（2026-12-05 用户裁定）：状态唯一——「已入库」= 单元内所有成员都已登记。
     // 旧口径 some() 把部分登记相册整组暴露为可修正，导致未入库成员被拖进修正路径。
     // M17：后端缺字段时不做本地过滤（undefined 当 false 会全筛空），保留列表 + 显式提示。
@@ -809,7 +830,7 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
     // M14：字节态开关；M17 起与登记态互斥（handler 保证不会同时为 true）。
     if (onlyMissing) out = out.filter((u) => u.members.some((m) => !m.downloaded))
     return out
-  }, [chipFilteredUnits, onlyMissing, onlyRegistered, registeredUnsupported])
+  }, [chipFilteredUnits, showNoMediaUnits, onlyMissing, onlyRegistered, registeredUnsupported])
   /** 被开关/chip 隐去的单元数 —— 空态要说清「不是没有命中，是被筛掉了」。 */
   const hiddenByMissing = chipFilteredUnits.length - visibleUnits.length
   /** 被 chip/开关隐藏但仍处于勾选态的单元：必须显式报数并可一键清掉，禁「看不见却被入库」。 */
@@ -826,13 +847,32 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
   const [probeScope, setProbeScope] = useState<'selected' | 'all'>('all')
   const [probeBatchSize, setProbeBatchSize] = useState(0)
   const probeVisibleUnits = useCallback(() => {
+    if (probeBatchRef.current) return
     const useSelected = selected.size > 0
     const pool = useSelected
       ? visibleUnits.filter((u) => selected.has(u.key))
       : visibleUnits
     setProbeScope(useSelected ? 'selected' : 'all')
     setProbeBatchSize(pool.length)
-    for (const u of pool) probeOne(u)
+    if (pool.length === 0) {
+      setProbeBatch({ busy: false, total: 0, done: 0 })
+      return
+    }
+    probeBatchRef.current = true
+    probeDoneRef.current = 0
+    setProbeBatch(beginProbeBatch(pool.length))
+    for (const u of pool) {
+      probeOne(u, () => {
+        const next = settleProbeBatch({
+          busy: probeBatchRef.current,
+          total: pool.length,
+          done: probeDoneRef.current,
+        })
+        probeDoneRef.current = next.done
+        setProbeBatch(next)
+        if (!next.busy) probeBatchRef.current = false
+      })
+    }
   }, [selected, visibleUnits, probeOne])
 
   /** BUG-1109：组内落位顺序 = TG 发布序（messageId 升序），不是 itemId 升序。 */
@@ -1762,13 +1802,37 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
         <button
           type="button"
           onClick={probeVisibleUnits}
+          disabled={probeBatch.busy}
+          aria-busy={probeBatch.busy}
           title={t('tg.filterProbeAllHint')}
           data-testid="tg-filter-probe-all"
           data-scope={probeScope}
           data-size={probeBatchSize}
-          className="tg-compact-hit shrink-0 rounded-md border border-border-subtle px-2 py-0.5 text-[12px] text-fg-mid hover:border-accent/40 hover:text-fg-strong"
+          data-busy={probeBatch.busy ? '1' : '0'}
+          data-done={probeBatch.done}
+          data-total={probeBatch.total}
+          className="tg-compact-hit shrink-0 rounded-md border border-border-subtle px-2 py-0.5 text-[12px] text-fg-mid hover:border-accent/40 hover:text-fg-strong disabled:cursor-wait disabled:opacity-60"
         >
-          {t('tg.filterProbeAll')}
+          {probeBatch.busy
+            ? t('tg.filterProbeBatchProgress', { done: probeBatch.done, total: probeBatch.total })
+            : t('tg.filterProbeAll')}
+        </button>
+        <button
+          type="button"
+          onClick={() => setShowNoMediaUnits((prev) => !prev)}
+          aria-pressed={showNoMediaUnits}
+          title={t('tg.filterShowNoMediaHint')}
+          data-testid="tg-filter-show-no-media"
+          data-active={showNoMediaUnits ? '1' : '0'}
+          data-media-kind="noMedia"
+          className={cn(
+            'tg-compact-hit shrink-0 rounded-md border px-2 py-0.5 text-[12px] transition-colors',
+            showNoMediaUnits
+              ? 'border-accent/60 bg-accent/10 text-accent'
+              : 'border-border-subtle text-fg-mid hover:border-accent/40 hover:text-fg-strong',
+          )}
+        >
+          {t('tg.filterShowNoMedia')}
         </button>
         <button
           type="button"
@@ -1834,7 +1898,8 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
             const isAlbum = u.groupId != null
             // 可勾 = 组内还有缺字节成员、且本会话未提交（BUG-485：已提交 = 终态，
             // 与整组已入库同属不可勾；并给「已提交」徽标，不静默装没发生）。
-            const pickable = !submitted.has(k) && u.members.some((m) => !m.downloaded)
+            // D3-A：无入库媒体单元显式查看时也只能看，不能勾选入库。
+            const pickable = hasIngestableMedia(u) && !submitted.has(k) && u.members.some((m) => !m.downloaded)
             /* BUG-1263：修正归属是 TG 单元模板的恒定动作，绑定 TG ref/组；
              * 不因登记态、downloaded、提交态从一个按钮切成另一个按钮。 */
             const isNew = newUnitKeys.has(k)
@@ -1857,6 +1922,8 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
                 key={k}
                 data-testid={isAlbum ? 'tg-filter-group' : 'tg-filter-hit'}
                 data-unit-key={k}
+                data-media-kind={mediaKindOfUnit(u)}
+                data-ingestable={hasIngestableMedia(u) ? '1' : '0'}
                 // BUG-437：会话内新到的命中标出来（用户要「新数据用其他颜色标识」）。
                 // 只是标记、不改变可用性 —— 它照样能勾、能入库，与老命中的差别只在眼睛。
                 data-new-hit={isNew ? '1' : undefined}
@@ -2011,15 +2078,22 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
                             size="sm"
                             variant="secondary"
                             className="h-9 text-[12px]"
-                            disabled={p?.pending === true}
+                            disabled={p?.pending === true || !hasIngestableMedia(u)}
                             onClick={() => probeUnit(u)}
                             data-testid="tg-filter-probe-button"
+                            data-media-kind={mediaKindOfUnit(u)}
+                            data-no-video={hasIngestableMedia(u) ? undefined : '1'}
+                            title={hasIngestableMedia(u) ? t('tg.probeAction') : t('tg.filterProbeNoVideo')}
                           >
                             {p?.pending ? '…' : t('tg.probeAction')}
                           </Button>
                         </div>
                         {res || p?.error ? (
-                          <div className="mt-2 space-y-1" data-testid="tg-filter-probe-result">
+                          <div
+                            className="mt-2 space-y-1"
+                            data-testid="tg-filter-probe-result"
+                            data-reason={res?.reason === t('tg.filterProbeNoVideo') ? 'noVideoReason' : undefined}
+                          >
                             {/* BL10：默认一行摘要；展开态才渲染帧与文字，大量视频时不再撑爆卡片。 */}
                             <button
                               type="button"

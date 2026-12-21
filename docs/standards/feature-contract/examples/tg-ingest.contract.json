@@ -230,8 +230,9 @@
       "组=入库单位，整组缺字节成员一次入队，成员按 message_id 升序",
       "已登记单元只显示修正归属，未登记单元只显示入库动作（BUG-1280）",
       "修正归属走同一目标剧集窗口，按 kind 分流 moveItemToSlot / attachEpisodeImages",
-      "普通/收藏深链/命中详情与相册视频共用 TgCardDetail 的水印探测入口，旧分支形态必红（BUG-1376 复报）"
-    ],
+    "普通/收藏深链/命中详情与相册视频共用 TgCardDetail 的水印探测入口，旧分支形态必红（BUG-1376 复报）",
+    "resolveAutoRule 第一顺位是 byTitle（区间/空季连续），append 仅在撞号或无标题号且已有剧/非空季时回退；把 collision 提到 rangeOk 前必红（2026-12-21 D4）"
+  ],
     "evidence_dir": "tauri-shell/verify/evidence"
   },
   "deviations": []

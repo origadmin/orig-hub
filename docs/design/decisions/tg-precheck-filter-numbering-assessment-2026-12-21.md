@@ -1,12 +1,12 @@
 ---
-status: draft
+status: decided
 topic: tg
 module: engine+shell
 date: 2026-12-21
 author: AI（V1 领域设计 / V2 规则契约 / V3 验收判据三视角独立评审）＋主理人汇编
-decided-by: —
-decided-at: —
-landed-in: 无（本轮只做需求级评审、判据草案与缺陷归档；不授权产品代码）
+decided-by: 用户 2026-12-21 20:17「ok」（确认 D1-A / D2-A / D3-A；D4 维持现状）
+decided-at: 2026-12-21
+landed-in: docs/design/specs/feature-tg-precheck.md；docs/standards/feature-contract/examples/tg-filter.contract.json；docs/standards/feature-contract/examples/tg-ingest.contract.json；tauri-shell/src/domains/tg/filterMedia.ts；tauri-shell/src/components/TgFilterPanel.tsx
 scope: TG 筛选命中工作台的预检受体、批量预检态、纯文本命中过滤、入库自动编号第一顺位；不含播放/下载任务栏改版
 enforced-by: scripts/check-multi-review.py、scripts/check-docs.py、scripts/check-fcs.py
 ref: docs/design/specs/feature-tg-precheck.md；docs/design/specs/feature-ingest.md；docs/design/specs/taskbar.md；docs/standards/feature-contract/examples/tg-filter.contract.json；docs/design/decisions/ingest-numbering-auto-evaluation-2026-11-25.md
@@ -21,7 +21,7 @@ created: 2026-12-21
 >
 > 本轮命中 `multi-review.md` T2（跨预检 / 筛选 / 编号的整体需求裁定）与 T3（既有判据无法覆盖用户仍可复现的破坏）。三视角独立评审。**本档只交付评审、判据草案与缺陷归档建议，不改产品代码。**
 >
-> **2026-12-21 20:10 冻结解除**：用户「OK」确认 `docs/prototypes/taskbar-status-plugin.html` 为任务栏唯一目标态，任务栏前置冻结解除。D2 的具体处置（A/B）仍待用户按编号拍板；拍板前不改产品代码。详见 `docs/design/decisions/taskbar-prototype-gate-ng-assessment-2026-12-21.md`。
+> **2026-12-21 20:17 四点裁定**：用户「ok」确认 D1-A / D2-A / D3-A，D4 维持 `byTitle` 现状。任务栏前置冻结已于 20:10 解除，本轮按判据先行实施；底栏槽位与 `taskbar.contract.json` 不改。详见 `docs/design/decisions/taskbar-prototype-gate-ng-assessment-2026-12-21.md`。
 
 ---
 
@@ -95,8 +95,9 @@ created: 2026-12-21
 - **现状与代价**：当前兜底探测返回无解释 `unknown`，与「探测失败」同值；用户无法区分「没有视频」和「探测坏了」。不定就会继续把纯列表当视频探测，并让判据无法判红。
 - **设计锚点**：`docs/design/specs/feature-tg-precheck.md:32-44`、`:57`；`docs/standards/feature-contract/examples/tg-filter.contract.json` D3/S4。
 - **请求**：选 A、B 还是 C？推荐 A。
+- **裁定**：用户 2026-12-21 20:17「ok」⇒ **A 已确认**。
 
-**A. 本地跳过 + 原因态（推荐）**
+**A. 本地跳过 + 原因态（推荐，已确认）**
 - 涉及: `tauri-shell/src/components/TgFilterPanel.tsx`、同目录 `TgPanel.tsx`、`tg-filter.contract.json`
 - 量化: 改 2 个入口 + 1 份契约；`probeTgHit` 调用数从「photo/text 至少 1 次」降为 0
 - 回归风险: 低 — 不改后端端点，只把无视频单元从探测链排除
@@ -120,8 +121,9 @@ created: 2026-12-21
 - **现状与代价**：批量按钮无锁、无聚合态；底栏 7 槽固定，`feature-tg-precheck.md:57` 禁止底栏入口。若把状态塞进底栏，会动摇刚落地的固定序契约。
 - **设计锚点**：`docs/design/specs/taskbar.md:81-93`、`docs/standards/taskbar-slots.json`、`docs/standards/feature-contract/examples/taskbar.contract.json`、`docs/design/specs/feature-error-feedback.md`。
 - **请求**：选 A、B 还是 C？推荐 A。
+- **裁定**：用户 2026-12-21 20:17「ok」⇒ **A 已确认**；底栏不加槽。
 
-**A. 工作台本地操作级锁 + 进度（推荐）**
+**A. 工作台本地操作级锁 + 进度（推荐，已确认）**
 - 涉及: `tauri-shell/src/components/TgFilterPanel.tsx`、`tg-filter.contract.json`
 - 量化: 1 个按钮 + 1 组计数状态；底栏槽位改 0
 - 回归风险: 低 — 状态只读、不进勾选集，不碰 `selected` 唯一决策出口
@@ -145,8 +147,9 @@ created: 2026-12-21
 - **现状与代价**：caption-only 命中让纯文本进入列表；它们没有视频、没有可入库可能，却占列表、可被勾选。不定就会继续把大量纯文本混入筛选结果。
 - **设计锚点**：`docs/design/decisions/tg-filter-precise-filter-evaluation-2026-11-26.md:55`、`:79-83`；`download-engine/crates/orig-media/src/store.rs:2892`、`:2910`。
 - **请求**：选 A、B 还是 C？推荐 A。
+- **裁定**：用户 2026-12-21 20:17「ok」⇒ **A 已确认**；SQL 匹配列不动。
 
-**A. 本地默认隐藏 + 显式查看（推荐）**
+**A. 本地默认隐藏 + 显式查看（推荐，已确认）**
 - 涉及: `tauri-shell/src/components/TgFilterPanel.tsx::visibleUnits`、`tg-filter.contract.json`、`docs/design/specs/feature-ingest.md`
 - 量化: 1 个本地过滤谓词 + 1 个开关；SQL 匹配列改 0，端点改 0
 - 回归风险: 低 — 不改服务端 `filter.hits` 总数与复合游标，caption-only 规则不动
@@ -174,9 +177,9 @@ created: 2026-12-21
 
 ## 6. 四点逐条结论（当前事实）
 
-1. **纯图片 / 无内容**：当前设计确实没考虑。代码把无 video 的单元兜底送进 probe（`TgFilterPanel.tsx:684-688`），规格也没有 `not_applicable`（`feature-tg-precheck.md:36`）。推荐 D1-A。
-2. **批量探测锁与状态**：当前确实没有全局锁与聚合态（`TgFilterPanel.tsx:1762-1772`、`:828-836`）。底栏**不建议**承载；状态应留在筛选工作台，入口禁令与固定槽位都不动。推荐 D2-A。
-3. **纯文本列表**：当前 caption-only SQL 会命中纯文本（`store.rs:2892`、`:2910`），最小修复是在 `visibleUnits` 本地过滤，SQL 与 `filter.hits` 不动。推荐 D3-A。
+1. **纯图片 / 无内容**：当前设计确实没考虑。代码把无 video 的单元兜底送进 probe（`TgFilterPanel.tsx:684-688`），规格也没有 `not_applicable`（`feature-tg-precheck.md:36`）。已定 D1-A。
+2. **批量探测锁与状态**：当前确实没有全局锁与聚合态（`TgFilterPanel.tsx:1762-1772`、`:828-836`）。底栏**不承载**；状态留在筛选工作台，入口禁令与固定槽位都不动。已定 D2-A。
+3. **纯文本列表**：当前 caption-only SQL 会命中纯文本（`store.rs:2892`、`:2910`），最小修复是在 `visibleUnits` 本地过滤，SQL 与 `filter.hits` 不动。已定 D3-A。
 4. **自动编号**：当前第一顺位就是**按标题集号**，`append` 只在撞号 / 全无标题号且已有剧或非空季时回退（`ingestLanding.ts:237-247`）。不是「追加第一顺位」；已有 decided 裁定也写在同一口径。本轮不改。
 
 ---
@@ -228,7 +231,7 @@ created: 2026-12-21
 
 ---
 
-## 11. 落地任务表（待拍板后执行）
+## 11. 落地任务表（已裁定，按判据先行执行）
 
 | 任务 | 前置 | 动作 | 验收 |
 |---|---|---|---|

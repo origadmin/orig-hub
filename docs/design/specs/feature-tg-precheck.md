@@ -57,10 +57,14 @@ superseded-by: —
 4. 禁止位置：全局工具栏、底栏、播放页、设置页（受体是内容，入口只能在承载它的行或入库弹窗，P8/P9）。
 5. 标题栏与 chip 副条不新增按钮，避免再次撑高（M15 / BUG-1194 教训）。
 6. 两处五帧都必须能**按原尺寸目检**：有画面的帧可点开统一 `media/Lightbox`，unknown 帧显示帧级原因且不得渲染 `<img>`。禁止「能出 JPEG 但 64×48 看不清水印」的假可见（W1）。
+7. **无 video 单元不调用 probe**：`hasIngestableMedia(unit)` 为 false 时，入口按钮禁用并显示本地原因态 `no_video`；不得把 photo / text 兜底送进视频探测链，也不得与探测失败同为 `unknown`（2026-12-21 D1-A）。后端 `status` 枚举不变。
+8. **批量探测是工作台本地操作**：按钮按下后 disabled + `aria-busy` + 「探测中 N/M」计数；同一批在途期间重复点击不再发请求。状态留在筛选工作台，不进底栏、不改 7 槽固定序（2026-12-21 D2-A）。
+9. **无入库媒体单元默认隐藏**：`visibleUnits` 叠加 `hasIngestableMedia` 过滤；提供显式开关查看原始 caption 命中，但纯文本 / 纯图片单元不可勾选入库。服务端 `caption LIKE` 匹配列、`filter.hits` 总数与分页游标不变（2026-12-21 D3-A）。
 
 ## 3. 前端状态机
 
-- `idle → probing → ok | unknown | cancelled`；`probing` 时按钮禁用并显示进度；再次点同一对象直接读缓存。
+- 后端结果：`idle → probing → ok | unknown | cancelled`；`probing` 时按钮禁用并显示进度；再次点同一对象直接读缓存。
+- 本地前置：`no_video` 是不调用后端的终态原因，只用于无 video 单元；它不是后端 `status`，不得写成探测失败或「无水印」。
 - 切换规则/关闭弹窗不取消已缓存结果；切换条目重查缓存。
 - `unknown` 显示原因，不得渲染成「无水印 / 可播 / 高质量」。
 
@@ -73,3 +77,6 @@ superseded-by: —
 - V5 二态唯一：探测区无跳过入库按钮，勾选 = 入库 / 不勾 = 不入库；任一 skip testid 或 `tg.probeSkip` 复活必红（BUG-1329 用户裁定）。判据 `verify_bug1310_pre_download_precheck.cjs` T7–T9。
 - V6 反向证伪：每个契约至少一组变异必 FAIL + exit 1；判据不随代码改写。
 - V7 **两个入口的五帧都必须可放大目检**：静态核 onClick / cursor / title / 帧级 reason；点可看帧开统一灯箱且任一方向 ≥ 视口 50%、≥ 原帧位 4 倍宽；只修一个入口必红（W1 / BUG-1341 NG 复报）。判据 `verify_bug1341_precheck_frames_viewable.cjs`。
+- V8 无 video 单元 `probeTgHit` 调用数 = 0，入口 disabled + `no_video` 可读；把兜底装回必红（D1-A）。
+- V9 批量按钮在途 disabled + `aria-busy` + `N/M` 计数，两次点击只产生一批真探测；去掉锁必红（D2-A）。
+- V10 纯文本 / 纯图片单元默认不在 `visibleUnits`，显式开关可查看但不可勾选；改 SQL 匹配列必红（D3-A）。

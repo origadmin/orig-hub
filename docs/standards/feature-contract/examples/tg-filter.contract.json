@@ -56,7 +56,9 @@
         "filePath",
         "width",
         "height",
-        "channelTitle"
+        "channelTitle",
+        "mediaKind",
+        "hasIngestableMedia"
       ],
       "source": "S2",
       "layout": {
@@ -85,7 +87,19 @@
         "cached",
         "cancelled",
         "frames",
-        "watermark"
+        "watermark",
+        "noVideoReason"
+      ],
+      "source": "S4"
+    },
+    {
+      "id": "D4",
+      "widget": "probe-batch",
+      "label": "批量预检操作级锁：探测中 N/M（工作台本地，不进底栏）",
+      "fields": [
+        "probeBatchBusy",
+        "probeBatchDone",
+        "probeBatchTotal"
       ],
       "source": "S4"
     }
@@ -167,6 +181,17 @@
       "result": "在途探测标记 cancelled=true，不写部分成功",
       "error": "无在途任务时幂等返回",
       "status": "wired"
+    },
+    {
+      "id": "A8",
+      "label": "批量探测当前筛选（操作级锁与本地进度）",
+      "position": "filter-list-tools",
+      "precondition": "工作台本地无在途批量探测；有勾选时只取勾选∩可见，无勾选时取当前可见全集；无 video 单元不进入探测",
+      "endpoint": "",
+      "impl": "tauri-shell/src/domains/tg/filterMedia.ts",
+      "result": "按钮 disabled + aria-busy + 探测中 N/M；重复点击不再发请求；底栏槽位改 0",
+      "error": "在途重复点击幂等返回；无 video 单元显示 no_video，不写 unknown",
+      "status": "wired"
     }
   ],
   "data_sources": [
@@ -208,9 +233,11 @@
         "filePath",
         "width",
         "height",
-        "channelTitle"
+        "channelTitle",
+        "mediaKind",
+        "hasIngestableMedia"
       ],
-      "truth_source": "media_message 本地库 + media_item 登记态 EXISTS 投影"
+      "truth_source": "media_message 本地库 + media_item 登记态 EXISTS 投影；前端按成员 type/mimeType 派生 mediaKind 与可入库谓词"
     },
     {
       "id": "S3",
@@ -236,9 +263,13 @@
         "cached",
         "cancelled",
         "frames",
-        "watermark"
+        "watermark",
+        "noVideoReason",
+        "probeBatchBusy",
+        "probeBatchDone",
+        "probeBatchTotal"
       ],
-      "truth_source": "TG 前 1MB 有界 Range + ffprobe/抽帧/OCR 现场结果（不落库）"
+      "truth_source": "TG 前 1MB 有界 Range + ffprobe/抽帧/OCR 现场结果（不落库）；no_video 与批量进度为工作台本地前置态"
     }
   ],
   "flow": {
@@ -278,13 +309,21 @@
         "actor": "前端",
         "action": "规则在「监听中 / 历史」间分区，实体不消失",
         "async": false
+      },
+      {
+        "n": 7,
+        "actor": "用户",
+        "action": "点批量探测；在途时按钮锁住并显示 N/M，无 video 单元给 no_video 不进 probe",
+        "async": true
       }
     ],
     "state_machine": "规则态: 监听中（doneAt=0）↔ 已停止（doneAt>0）；命中单元: 未入库（入库动作）↔ 已入库（修正归属）",
     "error_branches": [
       "监控列表为空且有规则 → 显示 filter-scope-hint 说明命中数为 0 的作用域",
       "全部规则已停止 → 活动列表显示去历史查看提示，不误报「从未建过规则」",
-      "探测失败 → status=unknown + 帧级原因，不显示伪造画面"
+      "探测失败 → status=unknown + 帧级原因，不显示伪造画面",
+      "无 video 单元 → 本地 no_video，入口禁用且不调用 probe",
+      "批量在途重复点击 → 幂等返回，不产生第二批请求"
     ]
   },
   "acceptance": {

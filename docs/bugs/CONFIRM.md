@@ -1417,3 +1417,15 @@ release 自动拉起未完成健康验证：壳进程 UP，但 `/api/config` 与
 **验收实数**：`verify_prototypes --teeth` 常态 PASS + 16/16 全红；`verify_prototype_style --teeth` 常态 PASS + 13/13 全红；`check-docs.py --fix` OK（fail=0）；`check-multi-review` 81/81；`check-fcs` 22 contracts 0 violations。已向 `BUG-1305`（`e8eb72d`）追加事实评论，状态 / 标签未动。本轮未改产品代码、未出 bin。
 
 **用户裁定（2026-12-21 20:10「OK」）**：D1-A / D2-A 均确认。`taskbar-status-plugin.html` 成为任务栏后续 UI 改动的唯一目标态；既有槽位实现不回退，任务栏产品代码冻结解除。后续具体 UI 改动必须先对齐该原型，并另行点名范围。依据：`docs/design/decisions/taskbar-prototype-gate-ng-assessment-2026-12-21.md` §5。`BUG-1305` 状态 / 标签未动，不提前关闭。
+
+## 七十八、2026-12-21 TG 四点裁定落地：媒体边界 + 批量锁 + 默认隐藏 + 编号顺序判据
+
+用户回复「ok」确认 TG 四点推荐（D1-A / D2-A / D3-A；D4 维持现状）。评审档 `tg-precheck-filter-numbering-assessment-2026-12-21.md` 改 `decided`，本轮按 verifier-first 先写判据并对旧实现证红，再改最小 diff。
+
+**根因归一**：筛选命中单元没有领域边界，导致纯文本/纯图片进入预检、批量探测无操作锁、caption-only 命中里的纯列表默认可见；自动编号第一顺位本来就是 byTitle，不需要改代码，缺的是顺序判据。
+
+**实现层**：新增 `tauri-shell/src/domains/tg/filterMedia.ts` 作为纯函数真源，`hasIngestableMedia()` / `probeTargetOfUnit()` / `probeTargetsOfUnit()` 只认 video，去重并保留 mimeType/width/height。删除 `TgFilterPanel.tsx` 的 photo/text 兜底；无 video 单条预检 disabled + `no_video` 终态，不发 probe。批量探测改为工作台本地锁（disabled + aria-busy + data-busy/done/total +「探测中 N/M」），在途重复点击幂等；底栏不新增槽。无媒体单元默认隐藏，显式开关只查看、勾选框 disabled，不进入探测与入库；SQL 仍 caption-only。i18n 双语补齐；FCL 契约补 mediaKind/hasIngestableMedia/noVideoReason/probeBatch* 与 A8，入库契约补 byTitle 第一顺位断言。
+
+**验收实数**：`verify_tg_precheck_boundaries.cjs --teeth` 常态 PASS + 11/11 全红（含受体丢免费元数据、无媒体恢复可勾、SQL 增媒体类型过滤、编号 append 优先）；`verify_tg_precheck_boundaries_live.cjs` 真 DOM 10/10（小夹具 5 个 video 受体 + 1 个无媒体单元；L3 底栏零 probe 入口、L4b 显式查看仍不可勾、L7 结束解锁、T1 去 aria-busy 必红）。回归：`verify_bug1341` 13/13、`verify_bug1194_keyword_chips` 13/13、`verify_bug1194_filter_input_placement` 2/2 + 1 SKIP、`verify_taskbar_slots --teeth` 9/9 + 4/4、`verify_taskbar_slots_live` 5/5；`verify_bug1310` 6/6 + 2 SKIP（脚本探 19786，dev 实际 daemon 29786，非本轮回归）。`npm run build` 通过；`check-docs` OK（fail=0，4 存量 WARN）；`check-fcs` 22 contracts 0 violations；`check-multi-review` 81/81。
+
+**已回填**：BUG-1310（`a45711e`）、BUG-1354（`a25d088`）、BUG-1194（`80dac98`）、BUG-1288（`13ab9ca`）、BUG-1305（`e8eb72d`）各追加一条实现收口评论，状态 / 标签未动。新增两个判据已登记 `tauri-shell/verify/MANIFEST.md`。本轮未出 bin；验证期间 dev 栈 UP、release 已停，收尾按 `scripts/hub.py` 恢复 release。
