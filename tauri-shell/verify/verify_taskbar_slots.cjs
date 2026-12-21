@@ -26,7 +26,7 @@ const path = require('path')
 const ROOT = path.resolve(__dirname, '..', '..')
 const REL = {
   spec: 'docs/design/specs/taskbar.md',
-  slots: 'docs/standards/status-slots.json',
+  slots: 'docs/standards/taskbar-slots.json',
   main: 'tauri-shell/src/shell/MainLayout.tsx',
   playback: 'tauri-shell/src/components/media/PlaybackStatusBar.tsx',
   pill: 'tauri-shell/src/shell/PluginStatusPill.tsx',
@@ -86,7 +86,7 @@ function runChecks(f) {
     /四类基础能力|插件支持/.test(f[REL.spec]) && /data-slot/.test(f[REL.spec]) &&
     /逐类任务栏|播放任务栏/.test(f[REL.spec]))
 
-  check('S2', 'status-slots.json 登记全部 10 个任务栏槽位',
+  check('S2', 'taskbar-slots.json 登记全部 10 个任务栏槽位',
     cfg && allSlots.every((s) => (cfg.slots || []).some((x) => x.id === s.id)),
     cfg ? `found=${(cfg.slots || []).filter((x) => x.id.startsWith('slot.')).length}` : 'parse fail')
 

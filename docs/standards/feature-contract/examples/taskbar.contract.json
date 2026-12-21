@@ -95,7 +95,7 @@
       "provider": "tauri-shell/src/shell/MainLayout.tsx",
       "impl": "download-engine/crates/orig-daemon/src/activity.rs",
       "provides": ["aggregateStatus", "libraryReadout", "pluginState", "ingestEntry", "debugEntry", "connState", "notification"],
-      "truth_source": "activity overview + connState store + libraryReadout store；每槽 data-slot/data-slot-order 固定位置，见 status-slots.json"
+      "truth_source": "activity overview + connState store + libraryReadout store；每槽 data-slot/data-slot-order 固定位置，见 taskbar-slots.json"
     },
     {
       "id": "S2",

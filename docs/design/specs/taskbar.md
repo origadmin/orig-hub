@@ -5,11 +5,11 @@ module: shell
 date: 2026-12-21
 decided-by: 用户 2026-12-21 选 A 方案（四类基础能力 + 四类任务栏 + 全槽位固定 + FCL 契约 + 三判据牙齿）
 decided-at: 2026-12-21
-landed-in: docs/standards/status-slots.json（槽位登记）；docs/standards/feature-contract/examples/taskbar.contract.json（FCL）；tauri-shell/verify/verify_taskbar_slots.cjs（判据）
+landed-in: docs/standards/taskbar-slots.json（槽位登记）；docs/standards/feature-contract/examples/taskbar.contract.json（FCL）；tauri-shell/verify/verify_taskbar_slots.cjs（判据）
 superseded-by: —
 scope: 任务栏四类基础能力、逐类任务栏需求、固定位置槽位；代码前置规格
 enforced-by: tauri-shell/verify/verify_taskbar_slots.cjs（静态+槽位序+牙齿）；scripts/check-fcs.py；scripts/check-docs.py
-ref: docs/design/decisions/taskbar-requirements-assessment-2026-12-21.md（A 方案来源）；docs/design/specs/shell-statusbar.md；docs/standards/status-slots.json；docs/standards/toolbar-content-standard.md；docs/standards/download-status.md
+ref: docs/design/decisions/taskbar-requirements-assessment-2026-12-21.md（A 方案来源）；docs/design/specs/shell-statusbar.md；docs/standards/taskbar-slots.json（位置固定槽位）；docs/standards/status-slots.json（1:1 替换状态位，语义不同）；docs/standards/toolbar-content-standard.md；docs/standards/download-status.md
 created: 2026-12-21
 ---
 
@@ -36,7 +36,7 @@ created: 2026-12-21
 ## 1. 模块定位与边界
 
 - **职责**：任务栏是"任务运行环境面板"，不是单纯的"状态读数栏"。它必须提供四类基础能力：插件支持、显示支持、状态支持、功能划分。
-- **不做什么**：不在顶栏 `ContextBar` 再渲染全局状态读数（BUG-794）；不在底栏上方再造第二套进度横条（`verify_statusbar_no_progress_strip` / M15）；不把 ffmpeg 逐进程明细塞进底栏（M16）；不为同一事实造旁路摘要（`status-slots.json` 机制）。
+- **不做什么**：不在顶栏 `ContextBar` 再渲染全局状态读数（BUG-794）；不在底栏上方再造第二套进度横条（`verify_statusbar_no_progress_strip` / M15）；不把 ffmpeg 逐进程明细塞进底栏（M16）；不为同一事实造旁路摘要（`taskbar-slots.json` 机制）。
 - **单一真源**：
   - 连接态：`store/connState.ts`（`useConnState` 唯一渲染点）。
   - 聚合状态：`activity.overview` + `downloadingCount` 单一派生（`main.status`）。
@@ -76,7 +76,7 @@ created: 2026-12-21
 
 ## 4. 固定位置槽位
 
-沿用 `docs/standards/status-slots.json` 机制：每个槽位有稳定 id、testIds、renderer、mount、verifier。每项 DOM 带 `data-slot="<槽位id>"` 与 `data-slot-order="<序号>"`，**原位 1:1 替换，禁止旁路摘要、禁止随意挪位**。
+沿用 `docs/standards/taskbar-slots.json` 机制（与 `status-slots.json` 的「1:1 替换+唯一确认」语义不同：本表只固定位置与真源，槽位多为只读展示位、无写入广播）：每个槽位有稳定 id、testIds、renderer、mount、verifier。每项 DOM 带 `data-slot="<槽位id>"` 与 `data-slot-order="<序号>"`，**原位替换，禁止旁路摘要、禁止随意挪位**。
 
 ### 4.1 全局底栏槽位（左→右固定序）
 

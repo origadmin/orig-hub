@@ -6,7 +6,7 @@ date: 2026-12-21
 author: AI（三视角独立评审）＋主理人汇编
 decided-by: 用户 2026-12-21 选 A 方案（四类基础能力 + 四类任务栏 + 全槽位固定 + FCL 契约 + 三判据牙齿）
 decided-at: 2026-12-21
-landed-in: commit A 方案实施；docs/design/specs/taskbar.md；docs/standards/status-slots.json（10 槽）；feature-contract/examples/taskbar.contract.json；tauri-shell/verify/verify_taskbar_slots.cjs + verify_taskbar_slots_live.cjs
+landed-in: commit A 方案实施；docs/design/specs/taskbar.md；docs/standards/taskbar-slots.json（10 槽，与 status-slots.json 的 1:1 替换语义分离）；feature-contract/examples/taskbar.contract.json；tauri-shell/verify/verify_taskbar_slots.cjs + verify_taskbar_slots_live.cjs
 scope: 任务栏基础需求（插件支持/显示支持/状态支持/功能划分）+ 逐类任务栏需求评估 + 固定位置槽位；不含产品代码实现
 enforced-by: scripts/check-multi-review.py、scripts/check-docs.py、scripts/check-fcs.py
 ref: docs/standards/status-slots.json（位置固定机制）；docs/standards/toolbar-content-standard.md；docs/standards/download-status.md；docs/design/specs/shell-statusbar.md；docs/design/specs/feature-ingest.md；git-bug BUG-1305 (e8eb72d)、BUG-679、BUG-836
@@ -156,19 +156,19 @@ created: 2026-12-21
 ### 6.3 下载域 / 标题栏槽位
 
 - 下载域任务行状态槽固定行头 Badge（`download-status.md` 6 词），动作槽由 `actions_for()` 派生、固定行尾。
-- 标题栏 / 次级工具栏槽位沿用 `toolbar-content-standard.md §3` 白名单，项固定序按该标准执行；本次不改其内容，仅纳入 `status-slots.json` 统一登记。
+- 标题栏 / 次级工具栏槽位沿用 `toolbar-content-standard.md §3` 白名单，项固定序按该标准执行；本次不改其内容，仅纳入 `taskbar-slots.json` 统一登记。
 
 ### 6.4 槽位登记落地
 
-- 在 `docs/standards/status-slots.json` 的 `slots[]` 增上述槽位条目（每项含 id/testIds/renderer/mount/verifier/verifierSlotAssertions），复用既有机制，不新造第二套。
-- 新增 `taskbar.contract.json`（FCL）作为"任务栏显示什么/固定位置/状态真源/插件支持"的机器真相源，R1 单一来源；`check-fcs.py` 校契约与 `status-slots.json` 一致。
+- 在 `docs/standards/taskbar-slots.json` 的 `slots[]` 登记上述槽位条目（每项含 id/testIds/renderer/mount/verifier/verifierSlotAssertions）。**不塞进 `status-slots.json`**：后者语义是「1:1 替换 + 唯一确认 + 写入广播」，强制 `valueSource`/`writeSource`/`notifier`，而任务栏槽位多为只读展示位、无写入广播，硬填即假绿；两者机制同源（id + 锚点 + verifier）但语义分离，由各自判据守。
+- 新增 `taskbar.contract.json`（FCL）作为"任务栏显示什么/固定位置/状态真源/插件支持"的机器真相源，R1 单一来源；`check-fcs.py` 校契约合法性，`verify_taskbar_slots.cjs` 校契约槽位与 `taskbar-slots.json` 一致。
 
 ---
 
 ## 7. 整体方案（按层，拍板后实施）
 
 1. **需求层**：以 §4 基础需求矩阵 + §5 逐类评估为需求真相源，落 `docs/design/specs/taskbar.md`（新建任务栏模块规格，归并散在四份文档的碎片）。
-2. **槽位层**：§6 槽位登记进 `status-slots.json` + `taskbar.contract.json`，固定每项位置与真源。
+2. **槽位层**：§6 槽位登记进 `taskbar-slots.json` + `taskbar.contract.json`，固定每项位置与真源。
 3. **判据层**：先写三类判据并证红——① 四类基础能力齐全、② 位置固定序无漂移、③ 无重复（同一状态词/插件状态单一真源）；注入牙齿挪位/删项/加旁路摘要必 FAIL+exit1。
 4. **实现层**：按判据逐项对齐"混乱/重复/划分不清/该显示没显示"，原位 1:1 替换，不新增旁路摘要。
 5. **归档层**：提交、追加 BUG-1305 评论、更新 CONFIRM/README；**本轮不含 bin**（未授权）。

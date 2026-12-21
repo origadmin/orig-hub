@@ -2,7 +2,10 @@
   "slots": [
     {
       "id": "episode-source-function-mark",
-      "testIds": ["episode-source-verdict", "episode-source-verdict-alt"],
+      "testIds": [
+        "episode-source-verdict",
+        "episode-source-verdict-alt"
+      ],
       "renderer": "tauri-shell/src/components/media/FunctionMarkBadge.tsx",
       "rendererSlotToken": "data-testid={props.testId}",
       "rendererIdsToken": "data-mark-ids=",
@@ -10,18 +13,31 @@
       "mountAnchor": "<FunctionMarkBadge",
       "minMounts": 2,
       "valueSource": "tauri-shell/src/components/media/useItemMarkLabels.ts",
-      "requiredValueTokens": ["listMarks()", "getItemMarks(itemId)"],
-      "forbiddenValueTokens": ["listTags()", "setItemTags("],
+      "requiredValueTokens": [
+        "listMarks()",
+        "getItemMarks(itemId)"
+      ],
+      "forbiddenValueTokens": [
+        "listTags()",
+        "setItemTags("
+      ],
       "writeSource": "tauri-shell/src/components/media/SourceFunctionMarks.tsx",
       "notifier": "notifyItemMarksChanged()",
       "minNotifierCalls": 5,
-      "forbiddenSiblingTestIds": ["mark-picked-inline"],
+      "forbiddenSiblingTestIds": [
+        "mark-picked-inline"
+      ],
       "verifier": "tauri-shell/verify/verify_bug1279_mark_verdict_exclusive.cjs",
-      "verifierSlotAssertions": ["episode-source-verdict", "data-mark-ids"]
+      "verifierSlotAssertions": [
+        "episode-source-verdict",
+        "data-mark-ids"
+      ]
     },
     {
       "id": "series-ohc-ownership",
-      "testIds": ["series-ohc-packed-badge"],
+      "testIds": [
+        "series-ohc-packed-badge"
+      ],
       "renderer": "tauri-shell/src/components/media/SeriesDetail.tsx",
       "rendererSlotToken": "data-testid=\"series-ohc-packed-badge\"",
       "rendererIdsToken": "data-ohc-count={ohcIds.size}",
@@ -29,129 +45,25 @@
       "mountAnchor": "data-testid=\"series-ohc-packed-badge\"",
       "minMounts": 1,
       "valueSource": "download-engine/crates/orig-media/src/media.rs",
-      "requiredValueTokens": ["packed_ohc_ids", "media_ohc_membership"],
-      "forbiddenValueTokens": ["size_as_ohc_membership"],
+      "requiredValueTokens": [
+        "packed_ohc_ids",
+        "media_ohc_membership"
+      ],
+      "forbiddenValueTokens": [
+        "size_as_ohc_membership"
+      ],
       "writeSource": "download-engine/crates/orig-media/src/routes.rs",
       "notifier": "record_ohc_membership(",
       "minNotifierCalls": 1,
-      "forbiddenSiblingTestIds": ["ohc-badge-bypass-summary"],
+      "forbiddenSiblingTestIds": [
+        "ohc-badge-bypass-summary"
+      ],
       "verifier": "tauri-shell/verify/verify_bug1289_ohc_badge_slot.cjs",
-      "verifierSlotAssertions": ["series-ohc-packed-badge", "data-ohc-count", "OHC"]
-    },
-    {
-      "id": "slot.status.aggregate",
-      "testIds": ["main.status"],
-      "renderer": "tauri-shell/src/shell/MainLayout.tsx",
-      "rendererSlotToken": "data-slot=\"slot.status.aggregate\"",
-      "rendererIdsToken": "data-slot-order={1}",
-      "mount": "tauri-shell/src/shell/MainLayout.tsx",
-      "mountAnchor": "data-testid=\"statusbar\"",
-      "verifier": "tauri-shell/verify/verify_taskbar_slots.cjs",
-      "verifierSlotAssertions": ["slot.status.aggregate", "data-slot-order={1}", "main.status"]
-    },
-    {
-      "id": "slot.library.readout",
-      "testIds": ["files-status-bar"],
-      "renderer": "tauri-shell/src/shell/LibraryReadout.tsx",
-      "rendererSlotToken": "data-slot=\"slot.library.readout\"",
-      "rendererIdsToken": "data-slot-order={2}",
-      "mount": "tauri-shell/src/shell/MainLayout.tsx",
-      "mountAnchor": "<LibraryReadout />",
-      "verifier": "tauri-shell/verify/verify_taskbar_slots.cjs",
-      "verifierSlotAssertions": ["slot.library.readout", "data-slot-order={2}", "files-status-bar"]
-    },
-    {
-      "id": "slot.plugin.tg",
-      "testIds": ["plugin-status-pill", "restart-plugin-action"],
-      "renderer": "tauri-shell/src/shell/PluginStatusPill.tsx",
-      "rendererSlotToken": "data-slot=\"slot.plugin.tg\"",
-      "rendererIdsToken": "data-slot-order={3}",
-      "mount": "tauri-shell/src/shell/MainLayout.tsx",
-      "mountAnchor": "<PluginStatusPill />",
-      "valueSource": "tauri-shell/src/shell/PluginStatusPill.tsx",
-      "requiredValueTokens": ["tgService", "restartTg()"],
-      "verifier": "tauri-shell/verify/verify_taskbar_slots.cjs",
-      "verifierSlotAssertions": ["slot.plugin.tg", "data-slot-order={3}", "restart-plugin-action"]
-    },
-    {
-      "id": "slot.ingest.entry",
-      "testIds": ["tg-cache-manager-entry"],
-      "renderer": "tauri-shell/src/components/TgCacheEntry.tsx",
-      "rendererSlotToken": "data-slot=\"slot.ingest.entry\"",
-      "rendererIdsToken": "data-slot-order={4}",
-      "mount": "tauri-shell/src/shell/MainLayout.tsx",
-      "mountAnchor": "<TgCacheEntry",
-      "forbiddenValueTokens": ["badge", "count"],
-      "verifier": "tauri-shell/verify/verify_taskbar_slots.cjs",
-      "verifierSlotAssertions": ["slot.ingest.entry", "data-slot-order={4}", "tg-cache-manager-entry"]
-    },
-    {
-      "id": "slot.debug.entry",
-      "testIds": ["statusbar-debug"],
-      "renderer": "tauri-shell/src/shell/StatusBarDebug.tsx",
-      "rendererSlotToken": "data-slot=\"slot.debug.entry\"",
-      "rendererIdsToken": "data-slot-order={5}",
-      "mount": "tauri-shell/src/shell/MainLayout.tsx",
-      "mountAnchor": "<StatusBarDebug />",
-      "verifier": "tauri-shell/verify/verify_taskbar_slots.cjs",
-      "verifierSlotAssertions": ["slot.debug.entry", "data-slot-order={5}", "statusbar-debug"]
-    },
-    {
-      "id": "slot.conn.state",
-      "testIds": ["statusbar-conn"],
-      "renderer": "tauri-shell/src/shell/MainLayout.tsx",
-      "rendererSlotToken": "data-slot=\"slot.conn.state\"",
-      "rendererIdsToken": "data-slot-order={6}",
-      "mount": "tauri-shell/src/shell/MainLayout.tsx",
-      "mountAnchor": "data-testid=\"statusbar-conn\"",
-      "valueSource": "tauri-shell/src/store/connState.ts",
-      "requiredValueTokens": ["useConnState()", "resolveConnState"],
-      "verifier": "tauri-shell/verify/verify_taskbar_slots.cjs",
-      "verifierSlotAssertions": ["slot.conn.state", "data-slot-order={6}", "statusbar-conn"]
-    },
-    {
-      "id": "slot.notification",
-      "testIds": ["notification-bell"],
-      "renderer": "tauri-shell/src/shell/NotificationCenter.tsx",
-      "rendererSlotToken": "data-slot=\"slot.notification\"",
-      "rendererIdsToken": "data-slot-order={7}",
-      "mount": "tauri-shell/src/shell/MainLayout.tsx",
-      "mountAnchor": "<NotificationCenter />",
-      "verifier": "tauri-shell/verify/verify_taskbar_slots.cjs",
-      "verifierSlotAssertions": ["slot.notification", "data-slot-order={7}", "notification-bell"]
-    },
-    {
-      "id": "slot.viewer.file",
-      "testIds": ["viewer-status-file"],
-      "renderer": "tauri-shell/src/components/media/PlaybackStatusBar.tsx",
-      "rendererSlotToken": "data-slot=\"slot.viewer.file\"",
-      "rendererIdsToken": "data-slot-order={1}",
-      "mount": "tauri-shell/src/components/media/PlaybackStatusBar.tsx",
-      "mountAnchor": "data-testid=\"viewer-status-bar\"",
-      "verifier": "tauri-shell/verify/verify_taskbar_slots.cjs",
-      "verifierSlotAssertions": ["slot.viewer.file", "data-slot-order={1}", "viewer-status-file"]
-    },
-    {
-      "id": "slot.viewer.progress",
-      "testIds": ["viewer-status-progress"],
-      "renderer": "tauri-shell/src/components/media/PlaybackStatusBar.tsx",
-      "rendererSlotToken": "data-slot=\"slot.viewer.progress\"",
-      "rendererIdsToken": "data-slot-order={2}",
-      "mount": "tauri-shell/src/components/media/PlaybackStatusBar.tsx",
-      "mountAnchor": "data-testid=\"viewer-status-bar\"",
-      "verifier": "tauri-shell/verify/verify_taskbar_slots.cjs",
-      "verifierSlotAssertions": ["slot.viewer.progress", "data-slot-order={2}", "viewer-status-progress"]
-    },
-    {
-      "id": "slot.viewer.cache",
-      "testIds": ["viewer-status-cache"],
-      "renderer": "tauri-shell/src/components/media/PlaybackStatusBar.tsx",
-      "rendererSlotToken": "data-slot=\"slot.viewer.cache\"",
-      "rendererIdsToken": "data-slot-order={3}",
-      "mount": "tauri-shell/src/components/media/PlaybackStatusBar.tsx",
-      "mountAnchor": "data-testid=\"viewer-status-bar\"",
-      "verifier": "tauri-shell/verify/verify_taskbar_slots.cjs",
-      "verifierSlotAssertions": ["slot.viewer.cache", "data-slot-order={3}", "viewer-status-cache"]
+      "verifierSlotAssertions": [
+        "series-ohc-packed-badge",
+        "data-ohc-count",
+        "OHC"
+      ]
     }
   ]
 }
