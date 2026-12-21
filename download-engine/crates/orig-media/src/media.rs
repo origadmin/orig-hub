@@ -11554,23 +11554,37 @@ impl Store {
     /// 墓碑拦住**自动路径**（同组重新缓存 / 自动成剧 / 同步重建）把它重新编回；
     /// 用户**显式**再加会清掉墓碑（见 [`Store::clear_episode_tombstones`]）。
     pub async fn remove_episode(&self, episode_id: i64) -> libsql::Result<()> {
-        // BUG-1394 R-A：删除作用域是「一集」= (series_id, season, episode_no) 槽位，
-        // 而非一条裸 media_episode 行。BUG-1051 允许同一集拆多个 episode_part
-        // （如 E3 part=1 main + part=2 pt），只删 part=1 会让 part=2 仍占 E3，
-        // 后续集号重排又把 E4 变 E3 ⇒ 表现为「错误集无法删除」。
-        // 因此按槽位删除同号全部 part 行，再重排后续集号（BUG-031：不留断层）。
+        // BUG-1394 R-A：删除作用域是「一集」= 同号多个 episode_part 整体删，
+        // 只删 part=1 会让 part=2 仍占 E3，后续重排又使 E4 变 E3（「错误集无法删除」）。
+        //
+        // BUG-1397：**作用域再加 content_type 一维**。同号不同内容类型是两种独立
+        // 内容（如 E3 part=1 main + part=2 pt），显示层已按 `extraEps` 分桶隔离，
+        // 删除层必须同构隔离：删 PT 不得删主集，删主集不得删 PT，两者墓碑与集号
+        // 重排也各走各的。旧实现只按 (series,season,episode_no) 一刀切，点 PT 的
+        // 「移除」把正片主集一起删掉并写墓碑 —— 用户数据被误删且自动路径无法恢复。
         let info = {
             let stmt = self
                 .conn
-                .prepare("SELECT series_id, season, episode_no FROM media_episode WHERE id = ?1")
+                .prepare(
+                    "SELECT e.series_id, e.season, e.episode_no,
+                            COALESCE(i.content_type, 'main')
+                     FROM media_episode e
+                     LEFT JOIN media_item i ON i.id = e.item_id
+                     WHERE e.id = ?1",
+                )
                 .await?;
             let mut rows = stmt.query(params![episode_id]).await?;
             match rows.next().await? {
-                Some(r) => Some((r.get::<i64>(0)?, r.get::<i64>(1)?, r.get::<i64>(2)?)),
+                Some(r) => Some((
+                    r.get::<i64>(0)?,
+                    r.get::<i64>(1)?,
+                    r.get::<i64>(2)?,
+                    r.get::<String>(3)?,
+                )),
                 None => None,
             }
         };
-        let Some((sid, season, no)) = info else {
+        let Some((sid, season, no, content_type)) = info else {
             return Ok(());
         };
         // 该槽位下全部 part 行的主条目 id 必须在删行**之前**读出：BUG-124 的
@@ -11583,10 +11597,13 @@ impl Store {
             let stmt = self
                 .conn
                 .prepare(
-                    "SELECT id, item_id FROM media_episode WHERE series_id = ?1 AND season = ?2 AND episode_no = ?3",
+                    "SELECT e.id, e.item_id FROM media_episode e
+                     LEFT JOIN media_item i ON i.id = e.item_id
+                     WHERE e.series_id = ?1 AND e.season = ?2 AND e.episode_no = ?3
+                       AND COALESCE(i.content_type, 'main') = ?4",
                 )
                 .await?;
-            let mut rows = stmt.query(params![sid, season, no]).await?;
+            let mut rows = stmt.query(params![sid, season, no, content_type.as_str()]).await?;
             let mut out = Vec::new();
             while let Some(r) = rows.next().await? {
                 out.push((r.get::<i64>(0)?, r.get::<i64>(1)?));
@@ -11607,8 +11624,9 @@ impl Store {
         }
         self.conn
             .execute(
-                "DELETE FROM media_episode WHERE series_id = ?1 AND season = ?2 AND episode_no = ?3",
-                params![sid, season, no],
+                "DELETE FROM media_episode WHERE series_id = ?1 AND season = ?2 AND episode_no = ?3
+                   AND item_id IN (SELECT id FROM media_item WHERE COALESCE(content_type, 'main') = ?4)",
+                params![sid, season, no, content_type.as_str()],
             )
             .await?;
         // 墓碑（BUG-126）。写在 `prune_empty_series` **之前**：若这一集是该剧最后一集，
@@ -11622,8 +11640,9 @@ impl Store {
         self.conn
             .execute(
                 "UPDATE media_episode SET episode_no = episode_no - 1
-                  WHERE series_id = ?1 AND season = ?2 AND episode_no > ?3",
-                params![sid, season, no],
+                  WHERE series_id = ?1 AND season = ?2 AND episode_no > ?3
+                    AND item_id IN (SELECT id FROM media_item WHERE COALESCE(content_type, 'main') = ?4)",
+                params![sid, season, no, content_type.as_str()],
             )
             .await?;
         self.conn
@@ -24349,6 +24368,151 @@ mod tests {
             .await,
             2,
             "同号所有 part 的 item 都应写墓碑，拦自动路径重建"
+        );
+    }
+
+    /// BUG-1397：附带内容(PT)与正片(main)同号时必须隔离。
+    /// 点 PT 行的「移除」只删 PT 自己：主集 episode 行、墓碑、后续集号都不受牵连。
+    #[tokio::test]
+    async fn remove_episode_pt_keeps_main_slot_bug1397() {
+        let s = Store::open(tmp_db("bug1397_pt_keeps_main")).await.unwrap();
+        let sid = s.create_series("S", None, "series", None, None).await.unwrap();
+        let main = s
+            .upsert_media_item("tg", "-100:main", "E3-main", "video", None, None, None, None)
+            .await
+            .unwrap();
+        let pt = s
+            .upsert_media_item("tg", "-100:pt", "E3-pt", "video", None, None, None, None)
+            .await
+            .unwrap();
+        let e4 = s
+            .upsert_media_item("tg", "-100:e4", "E4", "video", None, None, None, None)
+            .await
+            .unwrap();
+        s.conn
+            .execute(
+                "UPDATE media_item SET content_type = 'pt' WHERE id = ?1",
+                params![pt],
+            )
+            .await
+            .unwrap();
+        let main_ep = s
+            .add_episode_with_part_ranged(sid, main, 1, 3, 1, None)
+            .await
+            .unwrap();
+        let pt_ep = s
+            .add_episode_with_part_ranged(sid, pt, 1, 3, 2, None)
+            .await
+            .unwrap();
+        let e4_ep = s
+            .add_episode_with_part_ranged(sid, e4, 1, 4, 0, None)
+            .await
+            .unwrap();
+
+        s.remove_episode(pt_ep).await.unwrap();
+
+        assert_eq!(
+            scalar_i64_p(
+                &s.conn,
+                "SELECT COUNT(*) FROM media_episode WHERE id = ?1",
+                params![main_ep],
+            )
+            .await,
+            1,
+            "删 PT 后同号正片主集的 episode 行必须保留"
+        );
+        assert_eq!(
+            scalar_i64_p(
+                &s.conn,
+                "SELECT COUNT(*) FROM media_episode WHERE id = ?1",
+                params![pt_ep],
+            )
+            .await,
+            0,
+            "PT 自己的 episode 行应被删除"
+        );
+        assert_eq!(
+            scalar_i64_p(
+                &s.conn,
+                "SELECT COUNT(*) FROM media_episode_removed WHERE series_id = ?1 AND item_id = ?2",
+                params![sid, main],
+            )
+            .await,
+            0,
+            "正片主集不得被写摘除墓碑（否则自动入库再也回不来）"
+        );
+        assert_eq!(
+            scalar_i64_p(
+                &s.conn,
+                "SELECT COUNT(*) FROM media_episode_removed WHERE series_id = ?1 AND item_id = ?2",
+                params![sid, pt],
+            )
+            .await,
+            1,
+            "PT 自己应写墓碑，防自动路径重建"
+        );
+        assert_eq!(
+            scalar_i64_p(
+                &s.conn,
+                "SELECT episode_no FROM media_episode WHERE id = ?1",
+                params![e4_ep],
+            )
+            .await,
+            4,
+            "删附带内容不得重排正片集号"
+        );
+    }
+
+    /// BUG-1397 反向：删正片主集只删 main 组，同号 PT 保留且不写墓碑。
+    #[tokio::test]
+    async fn remove_episode_main_keeps_pt_slot_bug1397() {
+        let s = Store::open(tmp_db("bug1397_main_keeps_pt")).await.unwrap();
+        let sid = s.create_series("S", None, "series", None, None).await.unwrap();
+        let main = s
+            .upsert_media_item("tg", "-100:main", "E3-main", "video", None, None, None, None)
+            .await
+            .unwrap();
+        let pt = s
+            .upsert_media_item("tg", "-100:pt", "E3-pt", "video", None, None, None, None)
+            .await
+            .unwrap();
+        s.conn
+            .execute(
+                "UPDATE media_item SET content_type = 'pt' WHERE id = ?1",
+                params![pt],
+            )
+            .await
+            .unwrap();
+        let main_ep = s
+            .add_episode_with_part_ranged(sid, main, 1, 3, 1, None)
+            .await
+            .unwrap();
+        let pt_ep = s
+            .add_episode_with_part_ranged(sid, pt, 1, 3, 2, None)
+            .await
+            .unwrap();
+
+        s.remove_episode(main_ep).await.unwrap();
+
+        assert_eq!(
+            scalar_i64_p(
+                &s.conn,
+                "SELECT COUNT(*) FROM media_episode WHERE id = ?1",
+                params![pt_ep],
+            )
+            .await,
+            1,
+            "删正片主集后同号 PT 必须保留"
+        );
+        assert_eq!(
+            scalar_i64_p(
+                &s.conn,
+                "SELECT COUNT(*) FROM media_episode_removed WHERE series_id = ?1 AND item_id = ?2",
+                params![sid, pt],
+            )
+            .await,
+            0,
+            "PT 不得因主集被删而写墓碑"
         );
     }
 
