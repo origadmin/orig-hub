@@ -442,6 +442,7 @@ flowchart LR
 - 判据 `verify_bug1360_toolbar_density.cjs`：T1–T4 + G1–G5（紧凑行高 + 三控件/两按钮/样式命中区）+ G1/G2/G3/G4/G5 五组牙齿 + `--self-test` 5/5；`--live` 14/14（标题栏直接子元素 ≤ 5、无探测/计数、水印功能 1 个节点、三行高度仍紧凑、每个控件 ±18px 命中测试通过）。
 - 剧集槽顺序（BUG-1387 二次 NG / 2026-12-21 用户截图 `S1E1 S1E10 … S1E9`）：`filterCounts.ts::resolveFilterCounts` 的 `episodeCounts` 必须按 `season:episode` 两段**数值升序**，与 `episodeSlotKey` 上游 `a.season-b.season||a.n-b.n` 同序；禁 `localeCompare` 字典序（会把 `1:10` 排到 `1:2` 前）。`verify_tg_filter_count_source.cjs` L1 断言顺序 + teeth 反向必红。三行 `h-10` 几何与剧集条横向滚动口径不变（BUG-1387 已定稿）。
 - 剧集条内层滚动区宽度（BUG-1387/1391 三次 NG / 2026-12-21 用户「宽度没有撑满，收缩是错误样式」）：`TgFilterPanel.tsx` 剧集条内层 `overflow-x-auto` div 在父 flex 容器里必须带 `flex-1 min-w-0`，使内层 `clientWidth` 恒等于父容器可用宽度（`clientWidth - paddingLeft - paddingRight`，±2px），禁 `flex-grow:0` 的 shrink-to-fit 按内容收缩（否则滚动条只画到内容宽度、右侧留白）；内容超出时由 `overflow-x-auto` 横向滚动，不得撑破父容器。`verify_bug1387_tg_panel_capacity.cjs` L3 真 DOM 宽度断言 + teeth 反向必红。
+- 内容不溢出即无滚动条（BUG-1387 四次 NG / 2026-12-22 用户「内容没撑满，滚动条倒是出来了」）：`.tg-compact-hit::after` 的透明命中区 `inset: -8px -3px`（BUG-1360 M39 定稿）水平 `-3px` 会参与 `scrollWidth` 计算。收缩态下内容宽 < 容器可用宽时，该 3px 使 `scrollWidth = clientWidth + 2`，凭空造出横向滚动条（thumb 只覆盖内容宽、右侧大片留白）。故撑满态是结构性前提：当内容右边界 < 容器可用宽 - 8px 时必须 `scrollWidth <= clientWidth`（无虚假滚动条），仅内容真溢出才允许横向滚动；命中区尺寸不动。`verify_bug1387_tg_panel_capacity.cjs` L3 `noGhostScrollbar` 真 DOM 断言 + teeth（旧收缩态几何必红）守门；修复须出 bin 才算交付（AGENTS.md §2）。
 
 ## 9.14 订阅分组：三组 + 收藏快捷入口（BUG-1364，2026-12-14）
 

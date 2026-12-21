@@ -130,7 +130,8 @@
         "episode_bar.order"
       ],
       "episodeCountsOrder": "season:episode 两段数值升序（与 episodeSlotKey 上游 a.season-b.season||a.n-b.n 同序；禁 localeCompare 字典序）",
-      "episodeBarWidth": "内层 overflow-x-auto div 必须 flex-1 min-w-0，clientWidth = 父容器可用宽度（±2px），禁 flex-grow:0 shrink-to-fit 按内容收缩；内容超出走横向滚动不撑破父容器（BUG-1387/1391）"
+      "episodeBarWidth": "内层 overflow-x-auto div 必须 flex-1 min-w-0，clientWidth = 父容器可用宽度（±2px），禁 flex-grow:0 shrink-to-fit 按内容收缩；内容超出走横向滚动不撑破父容器（BUG-1387/1391）",
+      "episodeBarNoGhostScrollbar": "内容右边界 < 容器可用宽 - 8px 时必须 scrollWidth <= clientWidth（无虚假横向滚动条）；::after 命中区水平 -3px 不得在收缩态造出滚动条；仅真溢出才允许横向滚动（BUG-1387 四次 NG）"
     }
   ],
   "actions": [

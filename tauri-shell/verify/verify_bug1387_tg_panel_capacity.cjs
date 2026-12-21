@@ -68,6 +68,18 @@ function episodeInnerClass(src) {
   const m = src.match(/data-testid="tg-filter-episode-bar"[\s\S]{0,160}?<div className="([^"]+)"/)
   return m ? m[1] : ''
 }
+/**
+ * BUG-1387 四次报「内容没撑满，滚动条倒是出来了」：
+ * 内容明显未占满整行（contentRight - innerX < available - 8）时，绝不允许出现
+ * 横向滚动条（scrollW <= clientW）；收缩态下 ::after 的 -3px 会让 scrollW=clientW+2
+ * 凭空造出滚动条，此谓词必红。内容真溢出时才允许滚动。
+ */
+function noGhostScrollbar(g) {
+  if (g.innerW === null || g.innerScrollW === null || g.contentSpan === null || g.epAvailable === null) return false
+  const contentFits = g.contentSpan < g.epAvailable - 8
+  if (!contentFits) return true // 真溢出，允许横向滚动
+  return g.innerScrollW <= g.innerW
+}
 
 function teeth() {
   const panel = read('tauri-shell/src/components/TgPanel.tsx')
@@ -91,6 +103,11 @@ function teeth() {
   ok('TEETH 变异后去掉 flex-1 撑满谓词必红', !innerFitsBar(episodeInnerClass(noFlex)) && noFlex !== tgFilter)
   const noMinW = tgFilter.replace(epCls, epCls.replace(/\bmin-w-0\b/, ''))
   ok('TEETH 变异后去掉 min-w-0 撑满谓词必红', !innerFitsBar(episodeInnerClass(noMinW)) && noMinW !== tgFilter)
+  // BUG-1387 四次报「内容没撑满却出滚动条」：喂旧 bin 收缩态实测几何，虚假滚动条谓词必红
+  const ghost = { innerW: 211, innerScrollW: 213, epAvailable: 936, contentSpan: 211 }
+  const stretched = { innerW: 936, innerScrollW: 936, epAvailable: 936, contentSpan: 211 }
+  ok('TEETH 旧收缩态（scrollW=clientW+2）虚假滚动条必红', !noGhostScrollbar(ghost))
+  ok('TEETH 撑满态（无溢出）无虚假滚动条必绿', noGhostScrollbar(stretched))
 }
 
 async function live() {
@@ -220,7 +237,11 @@ async function live() {
         epClientH: inner ? inner.clientHeight : null,
         epAvailable: ep && ecs ? ep.clientWidth - parseFloat(ecs.paddingLeft) - parseFloat(ecs.paddingRight) : null,
         innerW: inner ? inner.clientWidth : null,
+        innerScrollW: inner ? inner.scrollWidth : null,
         innerFlexGrow: inner ? getComputedStyle(inner).flexGrow : null,
+        contentSpan: inner && inner.children.length
+          ? Math.round(Math.max(...[...inner.children].map((c) => c.getBoundingClientRect().right)) - inner.getBoundingClientRect().left)
+          : null,
       }
     })
     ok('L3 真栈三行同高 36–44px',
@@ -237,6 +258,9 @@ async function live() {
     ok('L3 真栈剧集条内层滚动区撑满整行可用宽度',
       geo.innerW !== null && geo.epAvailable !== null
       && Math.abs(geo.innerW - geo.epAvailable) <= 2,
+      JSON.stringify(geo))
+    ok('L3 真栈内容未撑满时不得出现虚假横向滚动条',
+      noGhostScrollbar(geo),
       JSON.stringify(geo))
   } finally {
     await browser.close()
