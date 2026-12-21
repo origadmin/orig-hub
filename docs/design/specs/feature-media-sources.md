@@ -169,3 +169,13 @@ i18n 现有 6 个键：`media.source.recommend` / `.recommendFlag` / `.recommend
 | `M4` | **已被 M16 推翻**。旧结论：把用户质疑「为什么文件管理有这个」解读成「列表不渲染水印筛选」→ 结论：**恢复四选项筛选并保留来源行写入口** → 该结论把「选项被阉割」误读成「文件域入口必须恢复」，写进规格 S5 与判据 A4/A15，现予推翻 | 本文件 §0 S5 / §6.4；git-bug BUG-1198 评论 3 | 2026-11-27「功能阉割了,截图是多少选项? 现在呢? 而且截图选项可能都有缺失,更不要说只有一个不能选择的死按钮了」 |
 | `M16` | 旧结论（M4）：文件管理 Explorer 工具条与媒体库网格各一份内容源筛选 → 新结论：**文件管理零需求、零功能**，内容源标记只属媒体库全域工具条一份；为什么：用户第 5 次纠正字段归属，且文件域按路径对齐 `media_item` 恒失败、旧判据 A15 在现数据模型下无解 | 本文件 §0 S5 / §6.4；`MediaLibraryPanel.tsx`；判据 `verify_bug1085_watermark_verdict.cjs` A4/A15/T7/T9；git-bug BUG-1198 | 2026-12-02「文件管理0需求,不应有任何功能对应. 全部都是媒体库的需求和功能」 |
 | `M17` | 用户纠正 AI 汇报口径：**水印→标记仍是定稿需求**；「恢复旧入口」是 M4 已否方案，没有详细理由推翻不得重提。真实问题是 `verify_bug1085` C 段把旧媒体网格筛选落点冒充标记链路，且落进文件域违反 S5/M16；只修判据，不改产品需求 | 本文件 §0 S5 / §6.4；`docs/design/decisions/files-managed-redesign-assessment-2026-12-21.md` §4.1；`tauri-shell/verify/verify_bug1085_watermark_verdict.cjs` C 段；`docs/bugs/CONFIRM.md` §七十三 | 2026-12-21「不对, 水印->标记,这是定稿需求. 你说的问题是什么? 方案是已否的拒绝方案...」 |
+| `M18` | 用户报「错误集无法删除 / 播放 E3X2 / 想删集点删除剧集全局误删」，定性「基础逻辑不完整、整条逻辑链错乱」；拍板 **R-A 全链根治**：建 EpisodeSlot 聚合真源 + 删除作用域声明 + 确认框回显，后端 remove_episode 按槽位删同号全部 part | `docs/design/decisions/episode-delete-play-ingest-logic-chain-assessment-2026-12-22.md` §5；本文件「删除作用域与确认回显」；`docs/design/specs/feature-episode-slot.md` | 2026-12-22「1. 错误集无法删除. 2. ...播放出现了E3X2... 3. 想删集,点了删除剧集,全局被错误删除了」+ 拍板「R-A 全链根治（推荐）」 |
+
+## 删除作用域与确认回显（BUG-1394 R-A）
+
+> 来源分层从「谁当主版本」扩展到「删的是哪一层对象」：内容（item）/ 槽位（episode 行，含 part）/ 剧集（series）三层身份与删除作用域必须显式声明，不得靠按钮位置与颜色让用户猜。
+
+- **集级删除**（`data-testid="episode-remove"`、`data-scope="episode"`）：`DELETE /api/media/episodes/:id` → `Store::remove_episode` 按 `(series_id, season, episode_no)` 删同号全部 part 行、写墓碑并重排后续集号；删 part=1 不再留 part=2 占住 E3（「错误集无法删除」根因）。
+- **剧级删除**（`data-testid="series-delete"`、`data-scope="series"`）：`confirmDelete` 状态机带 `scope: 'series'`，确认框回显 `data-testid="confirmDeleteTarget" data-scope="series"` 的作用域声明与将删剧名/集数；用户误点删剧时可在确认前看清影响面并取消（`media.confirmDeleteScopeSeries`）。
+- **禁止**：两个层级删除按钮无作用域声明；剧级确认框不回显目标剧名与集数；删集只删裸行导致同号残留 part。
+- **契约 / 判据**：`docs/standards/feature-contract/examples/media-episode-slot.contract.json` D3；`tauri-shell/verify/verify_episode_slot_logic_chain.cjs` A3/B1/B2/T4/T5；后端单测 `remove_episode_deletes_whole_slot_no_residue_bug1394`。

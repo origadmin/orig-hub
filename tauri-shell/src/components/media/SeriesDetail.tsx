@@ -46,6 +46,8 @@ import type {
 } from '../../api/media'
 // BUG-1368 / V11：标签溢出的「前 2 行可见数 / +N」纯计算唯一真源。
 import { hiddenCount, visibleCountInRows } from '../../domains/media/tagOverflow'
+// BUG-1394 R-A：分集槽位聚合真源（同号多 part 收敛为一个集行）。
+import { aggregateEpisodeSlots } from '../../domains/media/episodeSlot'
 import {
   backfillContentHashes,
   contentTypeLabel,
@@ -1118,9 +1120,12 @@ export function SeriesDetail(props: {
    * 不能挤进正片集号，否则「S1E3」会指向一段预告 —— 它们单独进「附带内容」桶。
    * 老后端不下发 `contentType` 时一律按 `main` 兜底 ⇒ 存量剧集外观不变。
    */
-  const mainEps = detail.episodes.filter(
-    (e) => (e.contentType ?? 'main') === 'main',
-  )
+  // BUG-1394 R-A：同号多 part 先聚合为一个「集」，再取主条目（正片 main 优先）
+  // 进入正片选集器 —— 否则 E3 part1/part2 会平铺成两个集行，
+  // 且删掉 part1 后 part2 仍占 E3，表现为「错误集无法删除」。
+  const mainEps = aggregateEpisodeSlots(detail.episodes)
+    .filter((slot) => (slot.primary.contentType ?? 'main') === 'main')
+    .map((slot) => slot.primary)
   const extraEps = detail.episodes.filter(
     (e) => (e.contentType ?? 'main') !== 'main',
   )
@@ -3244,6 +3249,7 @@ export function SeriesDetail(props: {
               title={t('media.series.deleteHint')}
               aria-label={t('media.series.delete')}
               data-testid="series-delete"
+              data-scope="series"
             >
               <Trash2 className="h-4 w-4" />
               {t('media.series.delete')}
@@ -4812,6 +4818,7 @@ export function SeriesDetail(props: {
                       onClick={() => props.onRemoveEpisode(cur)}
                       title={t('media.episode.removeFromSeriesHint')}
                       data-testid="episode-remove"
+                      data-scope="episode"
                     >
                       <Trash2 className="h-3.5 w-3.5" />
                       {t('media.episode.removeFromSeries')}

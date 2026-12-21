@@ -11554,72 +11554,85 @@ impl Store {
     /// 墓碑拦住**自动路径**（同组重新缓存 / 自动成剧 / 同步重建）把它重新编回；
     /// 用户**显式**再加会清掉墓碑（见 [`Store::clear_episode_tombstones`]）。
     pub async fn remove_episode(&self, episode_id: i64) -> libsql::Result<()> {
-        // 先取出归属与位置，删后重排该季后续集号（BUG-031：此前删中间一集会留下断层，
-        // 出现 S1E1、S1E3 这种编号跳跃）。
+        // BUG-1394 R-A：删除作用域是「一集」= (series_id, season, episode_no) 槽位，
+        // 而非一条裸 media_episode 行。BUG-1051 允许同一集拆多个 episode_part
+        // （如 E3 part=1 main + part=2 pt），只删 part=1 会让 part=2 仍占 E3，
+        // 后续集号重排又把 E4 变 E3 ⇒ 表现为「错误集无法删除」。
+        // 因此按槽位删除同号全部 part 行，再重排后续集号（BUG-031：不留断层）。
         let info = {
             let stmt = self
                 .conn
-                .prepare(
-                    "SELECT series_id, season, episode_no, item_id FROM media_episode WHERE id = ?1",
-                )
+                .prepare("SELECT series_id, season, episode_no FROM media_episode WHERE id = ?1")
                 .await?;
             let mut rows = stmt.query(params![episode_id]).await?;
             match rows.next().await? {
-                Some(r) => Some((
-                    r.get::<i64>(0)?,
-                    r.get::<i64>(1)?,
-                    r.get::<i64>(2)?,
-                    r.get::<i64>(3)?,
-                )),
+                Some(r) => Some((r.get::<i64>(0)?, r.get::<i64>(1)?, r.get::<i64>(2)?)),
                 None => None,
             }
         };
-        // 该集挂的**全部来源**（主条目 + 备用源）必须在删行**之前**读出：BUG-124 的
-        // `trg_media_episode_cleanup_sources` 会在 DELETE 时把备用源行一并清掉，之后再也
-        // 反查不到它们挂过哪一集。
+        let Some((sid, season, no)) = info else {
+            return Ok(());
+        };
+        // 该槽位下全部 part 行的主条目 id 必须在删行**之前**读出：BUG-124 的
+        // `trg_media_episode_cleanup_sources` 会在 DELETE 时把备用源行一并清掉，
+        // 之后再也反查不到它们挂过哪一集。
         //
-        // 备用源一并封住的理由：用户删的是「**这一集**」，备用源是这一集的组成部分；
-        // 不一并封住，它们会以「另一集」的形态回来。
-        let alt_item_ids: Vec<i64> = {
+        // 备用源一并封住的理由：用户删的是「**这一集**」，所有 part 与备用源都是
+        // 这一集的组成部分；不一并封住，它们会以「另一集」的形态回来。
+        let slot_rows: Vec<(i64, i64)> = {
+            let stmt = self
+                .conn
+                .prepare(
+                    "SELECT id, item_id FROM media_episode WHERE series_id = ?1 AND season = ?2 AND episode_no = ?3",
+                )
+                .await?;
+            let mut rows = stmt.query(params![sid, season, no]).await?;
+            let mut out = Vec::new();
+            while let Some(r) = rows.next().await? {
+                out.push((r.get::<i64>(0)?, r.get::<i64>(1)?));
+            }
+            out
+        };
+        let mut tombstone_items: Vec<i64> = Vec::new();
+        for (ep_id, item_id) in &slot_rows {
+            tombstone_items.push(*item_id);
             let stmt = self
                 .conn
                 .prepare("SELECT item_id FROM media_episode_source WHERE episode_id = ?1")
                 .await?;
-            let mut rows = stmt.query(params![episode_id]).await?;
-            let mut out = Vec::new();
+            let mut rows = stmt.query(params![ep_id]).await?;
             while let Some(r) = rows.next().await? {
-                out.push(r.get::<i64>(0)?);
+                tombstone_items.push(r.get::<i64>(0)?);
             }
-            out
-        };
-        self.conn
-            .execute("DELETE FROM media_episode WHERE id = ?1", params![episode_id])
-            .await?;
-        if let Some((sid, season, no, item_id)) = info {
-            // 墓碑（BUG-126）。写在 `prune_empty_series` **之前**：若这一集是该剧最后一集，
-            // 剧集会被删 —— 但墓碑里带了该剧 `source_key` 的**快照**，而触发器只清
-            // `source_key IS NULL` 的行，故带键墓碑能活过剪枝；自动路径按 key 重建剧集后
-            // 仍认得它（见 `migrate` 中该表的「跨剪枝存活」注释）。
-            let key = self.series_source_key(sid).await?;
-            self.tombstone_episode(sid, item_id, key.as_deref()).await?;
-            for alt in &alt_item_ids {
-                self.tombstone_episode(sid, *alt, key.as_deref()).await?;
-            }
-            self.conn
-                .execute(
-                    "UPDATE media_episode SET episode_no = episode_no - 1
-                      WHERE series_id = ?1 AND season = ?2 AND episode_no > ?3",
-                    params![sid, season, no],
-                )
-                .await?;
-            self.conn
-                .execute(
-                    "UPDATE media_series SET updated_at = ?2 WHERE id = ?1",
-                    params![sid, now_secs()],
-                )
-                .await?;
-            self.prune_empty_series(sid).await?;
         }
+        self.conn
+            .execute(
+                "DELETE FROM media_episode WHERE series_id = ?1 AND season = ?2 AND episode_no = ?3",
+                params![sid, season, no],
+            )
+            .await?;
+        // 墓碑（BUG-126）。写在 `prune_empty_series` **之前**：若这一集是该剧最后一集，
+        // 剧集会被删 —— 但墓碑里带了该剧 `source_key` 的**快照**，而触发器只清
+        // `source_key IS NULL` 的行，故带键墓碑能活过剪枝；自动路径按 key 重建剧集后
+        // 仍认得它（见 `migrate` 中该表的「跨剪枝存活」注释）。
+        let key = self.series_source_key(sid).await?;
+        for item_id in &tombstone_items {
+            self.tombstone_episode(sid, *item_id, key.as_deref()).await?;
+        }
+        self.conn
+            .execute(
+                "UPDATE media_episode SET episode_no = episode_no - 1
+                  WHERE series_id = ?1 AND season = ?2 AND episode_no > ?3",
+                params![sid, season, no],
+            )
+            .await?;
+        self.conn
+            .execute(
+                "UPDATE media_series SET updated_at = ?2 WHERE id = ?1",
+                params![sid, now_secs()],
+            )
+            .await?;
+        self.prune_empty_series(sid).await?;
         Ok(())
     }
 
@@ -24258,6 +24271,85 @@ mod tests {
         assert_eq!(again.episodes.len(), 2);
         assert_eq!(again.episodes[0].id, ep0);
         assert_eq!(again.episodes[1].id, ep1);
+    }
+
+    /// BUG-1394 R-A：删集按 (series,season,episode_no) 槽位删同号全部 part，
+    /// 不留残留错槽，且后续集号重排无断层、所有 part 的 item 都写墓碑。
+    #[tokio::test]
+    async fn remove_episode_deletes_whole_slot_no_residue_bug1394() {
+        let s = Store::open(tmp_db("bug1394_slot_delete")).await.unwrap();
+        let sid = s.create_series("S", None, "series", None, None).await.unwrap();
+        let main = s
+            .upsert_media_item("tg", "-100:main", "E3-main", "video", None, None, None, None)
+            .await
+            .unwrap();
+        let pt = s
+            .upsert_media_item("tg", "-100:pt", "E3-pt", "video", None, None, None, None)
+            .await
+            .unwrap();
+        let e4 = s
+            .upsert_media_item("tg", "-100:e4", "E4", "video", None, None, None, None)
+            .await
+            .unwrap();
+        let ep3_p1 = s.add_episode_with_part_ranged(sid, main, 1, 3, 1, None).await.unwrap();
+        let ep3_p2 = s.add_episode_with_part_ranged(sid, pt, 1, 3, 2, None).await.unwrap();
+        let ep4 = s.add_episode_with_part_ranged(sid, e4, 1, 4, 0, None).await.unwrap();
+
+        // 前置：E3 同号两行 part（main + pt）
+        assert_eq!(
+            scalar_i64_p(
+                &s.conn,
+                "SELECT COUNT(*) FROM media_episode WHERE series_id = ?1 AND season = 1 AND episode_no = 3",
+                params![sid],
+            )
+            .await,
+            2,
+            "前置：E3 应有 main/pt 两条 part 行"
+        );
+
+        // 用户点「删这一集」，作用在 part=1 上；作用域是整槽而非裸行。
+        s.remove_episode(ep3_p1).await.unwrap();
+
+        assert_eq!(
+            scalar_i64_p(
+                &s.conn,
+                "SELECT COUNT(*) FROM media_episode WHERE id = ?1",
+                params![ep3_p2],
+            )
+            .await,
+            0,
+            "删 part=1 后同号 part=2 行不得残留"
+        );
+        assert_eq!(
+            scalar_i64_p(
+                &s.conn,
+                "SELECT COUNT(*) FROM media_episode WHERE item_id = ?1",
+                params![pt],
+            )
+            .await,
+            0,
+            "删整槽后附带内容 item 不得仍占任何分集"
+        );
+        assert_eq!(
+            scalar_i64_p(
+                &s.conn,
+                "SELECT COUNT(*) FROM media_episode WHERE id = ?1 AND season = 1 AND episode_no = 3",
+                params![ep4],
+            )
+            .await,
+            1,
+            "原 E4 应重排为 E3（无编号断层）"
+        );
+        assert_eq!(
+            scalar_i64_p(
+                &s.conn,
+                "SELECT COUNT(*) FROM media_episode_removed WHERE series_id = ?1 AND item_id IN (?2, ?3)",
+                params![sid, main, pt],
+            )
+            .await,
+            2,
+            "同号所有 part 的 item 都应写墓碑，拦自动路径重建"
+        );
     }
 
     /// BUG-1051 ②：剧级挂图写入/读出往返正确，且挂过的 item 不再落入 ZERO_CLAIM_SQL 未认领集合。

@@ -1,0 +1,143 @@
+{
+  "identity": {
+    "id": "media.episodeSlot",
+    "name": "分集槽位聚合、播放内容类型接线与删除作用域",
+    "domain": "media",
+    "owner": "",
+    "anchor": "docs/design/decisions/episode-delete-play-ingest-logic-chain-assessment-2026-12-22.md"
+  },
+  "entrypoints": [
+    {
+      "kind": "route",
+      "path": "/series",
+      "file": "tauri-shell/src/components/media/SeriesDetail.tsx",
+      "primary": true
+    },
+    {
+      "kind": "route",
+      "path": "/items",
+      "file": "tauri-shell/src/components/MediaLibraryPanel.tsx",
+      "primary": false,
+      "reason_if_secondary": "播放序列构造与剧集删除确认框由主面板驱动，详情页只消费聚合真源"
+    }
+  ],
+  "display": [
+    {
+      "id": "D1",
+      "widget": "episode-slot-picker",
+      "label": "正片选集器：同号多 part 聚合为单一集行（BUG-1394）",
+      "fields": [
+        "episodeAggregation",
+        "slotPrimary"
+      ],
+      "source": "S1",
+      "episodeAggregation": "同 (season, episode_no) 多 part 必须先聚合为一个集行再渲染，主条目按正片 main 优先、否则 part 升序、再 id 升序确定；未展开时同号只出现一次，禁平铺裸 episode 行（BUG-1394 R-A）",
+      "slotPrimary": "slot.primary 提供集代表行（UI 聚焦 / 删除目标）；slot.parts 保留全部 part 供展开，slotContentTypes 供附带桶判定"
+    },
+    {
+      "id": "D2",
+      "widget": "playlist-sequence",
+      "label": "播放序列：只收正片主条目且有字节（BUG-1356 / BUG-1394）",
+      "fields": [
+        "playlistContentTypeSource"
+      ],
+      "source": "S2",
+      "playlistContentTypeSource": "episodesToItems 必须先经 aggregateEpisodeSlots 取主条目并透传 contentType，playableEpisodes 只收 isMainPlaylistItem && bytesPresence==='present'；playableEpisodes(episodesToItems(d)) 与 playableEpisodes(episodesToItems(detail)) 为唯一播放序列接线，禁旁路拼装（否则 PT 分集如 item4476 进播放造成 E3X2）"
+    },
+    {
+      "id": "D3",
+      "widget": "delete-confirm-dialog",
+      "label": "删除作用域与确认回显（BUG-1394）",
+      "fields": [
+        "deleteScope",
+        "deleteConfirmTarget"
+      ],
+      "source": "S3",
+      "deleteScope": "episode-remove 声明 data-scope='episode'（删当前聚焦的整槽所有 part），series-delete 声明 data-scope='series'（删整部剧编排）；两个层级不得同区同形混淆",
+      "deleteConfirmTarget": "剧集级删除确认框必须回显 data-testid='confirmDeleteTarget' data-scope='series' 的作用域声明与将删剧名/集数，用户误点删剧时可在确认前核对并取消"
+    }
+  ],
+  "actions": [
+    {
+      "id": "A1",
+      "label": "移除单集（按槽位删同号全部 part）",
+      "position": "episode-toolbar",
+      "precondition": "分集存在且用户确认",
+      "endpoint": "/api/media/episodes/:id",
+      "impl": "download-engine/crates/orig-media/src/routes.rs:17244",
+      "result": "按 (series_id, season, episode_no) 删除同号所有 part 行、写墓碑并重排后续集号，不留残留错槽",
+      "error": "删除失败保留原编排并提示",
+      "status": "wired"
+    },
+    {
+      "id": "A2",
+      "label": "删除整部剧集（确认框回显作用域与目标）",
+      "position": "series-toolbar",
+      "precondition": "剧集存在且用户在回显目标的确认框确认",
+      "endpoint": "/api/media/series/:id",
+      "impl": "download-engine/crates/orig-media/src/routes.rs:16219",
+      "result": "删除剧集编排并刷新列表，确认前回显作用域与目标剧名/集数",
+      "error": "失败保留剧集并提示",
+      "status": "wired"
+    }
+  ],
+  "data_sources": [
+    {
+      "id": "S1",
+      "endpoint": "local://episode-slot",
+      "method": "DERIVE",
+      "provider": "tauri-shell/src/domains/media/episodeSlot.ts:aggregateEpisodeSlots",
+      "provides": [
+        "episodeAggregation",
+        "slotPrimary"
+      ],
+      "truth_source": "前端本地聚合纯函数：按 (season, episode_no) 收敛同号多 part 行，UI / 播放 / 删除共用同一槽位身份"
+    },
+    {
+      "id": "S2",
+      "endpoint": "local://playlist-content-type",
+      "method": "DERIVE",
+      "provider": "tauri-shell/src/components/MediaLibraryPanel.tsx:episodesToItems",
+      "provides": [
+        "playlistContentTypeSource"
+      ],
+      "truth_source": "MediaEpisode.contentType（api/media.ts:579）经 episodesToItems 透传到 MediaItem，playableEpisodes 按真值过滤"
+    },
+    {
+      "id": "S3",
+      "endpoint": "local://delete-scope",
+      "method": "DERIVE",
+      "provider": "tauri-shell/src/components/MediaLibraryPanel.tsx:confirmDeleteTarget",
+      "provides": [
+        "deleteScope",
+        "deleteConfirmTarget"
+      ],
+      "truth_source": "删除动作 data-scope 声明 + confirmDelete.scope 状态机，确认框唯一出口回显作用域与目标"
+    }
+  ],
+  "flow": {
+    "steps": [
+      {"n": 1, "actor": "前端", "action": "加载剧集详情，按 (season, episode_no) 聚合同号多 part 行", "async": false},
+      {"n": 2, "actor": "前端", "action": "episodesToItems 取主条目并透传 contentType，playableEpisodes 过滤出正片有字节序列", "async": false},
+      {"n": 3, "actor": "用户", "action": "删集（data-scope=episode）或删剧（data-scope=series），后者在回显作用域与剧名的确认框确认", "async": false},
+      {"n": 4, "actor": "后端", "action": "remove_episode 按槽位删同号全部 part 并写墓碑、重排后续集号", "async": true}
+    ],
+    "state_machine": "confirmDelete: null | {kind:'series', scope:'series', id|ids} | {kind:'items'|'files'}",
+    "error_branches": [
+      "同号多 part 无正片时主条目取 part 最小者，不误选附带内容",
+      "删集后同号不得残留 part 行，后续集号连续无断层",
+      "删剧确认框未回显作用域/目标时不得视为合规"
+    ]
+  },
+  "acceptance": {
+    "script": "tauri-shell/verify/verify_episode_slot_logic_chain.cjs",
+    "assertions": [
+      "L1 真跑聚合纯函数：同号多 part 聚合成一槽、主条目正片优先",
+      "L2 episodesToItems 透传 contentType 且消费聚合真源、播放序列唯一接线",
+      "L2 两个删除动作声明作用域 + 确认框回显目标",
+      "L3 remove_episode 按槽位删同号全部 part 并写墓碑"
+    ],
+    "evidence_dir": "tauri-shell/verify/evidence"
+  },
+  "deviations": []
+}

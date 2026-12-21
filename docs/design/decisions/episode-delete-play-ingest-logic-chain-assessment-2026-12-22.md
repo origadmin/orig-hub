@@ -1,9 +1,12 @@
 ---
-status: draft
+status: decided
 topic: media-library
 module: engine+shell
 date: 2026-12-22
 author: AI（V1 领域设计 / V2 规则契约 / V3 验收判据三视角独立评审）＋主理人汇编
+decided-by: 主理人 2026-12-22 拍板 R-A 全链根治（R-B 只修症状仍缺真源、R-C 只判据不解决当前卡住问题）
+decided-at: 2026-12-22
+landed-in: tauri-shell/src/domains/media/episodeSlot.ts；tauri-shell/src/components/MediaLibraryPanel.tsx；tauri-shell/src/components/media/SeriesDetail.tsx；docs/standards/feature-contract/examples/media-episode-slot.contract.json；tauri-shell/verify/verify_episode_slot_logic_chain.cjs
 scope: 用户报「错误集无法删除 / 播放出现 E3X2 仍播放 / 想删集点删除剧集导致全局误删」三问题；覆盖删除集、删除剧集、播放序列、入库落位、切分 part 五条链的真源一致性，不含单条 UI 样式
 enforced-by: scripts/check-multi-review.py、scripts/check-docs.py
 ref: docs/design/specs/feature-tg.md §9.10.4；docs/design/specs/feature-content-types.md；git-bug BUG-1393 `a0f5b6d`、BUG-1356 `db6ec49`、BUG-1195 `2fa2c6c`、BUG-1051、BUG-414 `33838a2`
@@ -82,7 +85,7 @@ created: 2026-12-22
 
 ## 4. 整体方案
 
-按层拆解（本档只定方案与判据，代码待拍板后实施）：
+按层拆解（本档 R-A 已拍板，按 4.1–4.5 实施）：
 
 ### 4.1 领域层（真源）
 - 定义 `EpisodeSlot` 聚合真源：`(series_id, season, episode_no)` → `{ parts: [...], primary: episode行, contentType: 主条目的 }`。前端 `SeriesDetail` 与播放序列都从聚合视图出发。

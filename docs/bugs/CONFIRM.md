@@ -1519,3 +1519,22 @@ sha256：`bin/orig-hub.exe` = `3e4eae0cea0f3aba355794b5aa93595ae1cf20fd9e5670dec
 **出 bin（2026-12-22 01:54，引擎改动全量重建）**：`bin-update.py probe` 初 occupied=true（release sidecar orig-tg pid 58816 / orig-daemon pid 19364），`hub.py release stop` 停壳后释放 → `bash scripts/deliver.sh --engine` → `check-delivery: PASS` → probe 复核无占用。sha256：`bin/orig-hub.exe` = `71c908548d8e5874cbda69c82319a930d2d069ab7a9f019b4f6ba14a9bc9e5ae`（旧 `20a0cc34...`）；`bin/orig-daemon.exe` = `f6adc68db429d662e4d17293948c1af69afc8aef60fda50d403752b5852f5dcf`（旧 `c25363d3...`，含引擎修复）；`bin/orig-tg.exe` = `c4abd824398c96cae0fb2694ad5e64e854bab6a68e5ff0261cc0e965e2ac54ab`（旧 `07425ed9...`）。`bin/*.pending` 为 dev/bin 副本待替换产物，不阻断交付。
 
 **回填与待确认**：BUG-1393（`a0f5b6d`）已追加修复评论，状态 / 标签未动（fixed ≠ closed）。请用户双击 `bin/orig-hub.exe` 验收「媒体库把 E3 改成 PT → 按规则入库 1,2,3,4 正片 → E3 显示 main 正片 3、原 PT 降备用、3 不再全入 PT」，并按编号确认 OK / NG。release 未由 agent 拉起（agent 环境 exit 5 已定性环境问题），已停壳释放端口。
+
+## 八十六、2026-12-22 BUG-1394 R-A 全链根治：删集 / 播放 E3X2 / 删剧误删全局
+
+用户报「1. 错误集无法删除. 2. 随上一条,播放出现了E3X2,仍然出现播放,入库逻辑错误,整条逻辑链错乱. 基础逻辑不完整,重新梳理检测. 3. 想删集,点了删除剧集,全局被错误删除了,这是设计逻辑不严谨和错误导致的用户操作流程导致的严重错误.」。命中 T2 整体设计裁定 + T3 判据假绿（BUG-1356 声称附带内容不进播放全绿，真库 PT 分集仍被实播）。三视角评审档 `episode-delete-play-ingest-logic-chain-assessment-2026-12-22.md`，新建 BUG-1394（`c55dea3`），主理人拍板 **R-A 全链根治**。
+
+**根因归一**：内容 item / 槽位 episode 行（含 part）/ 剧集 series 三层身份与动作作用域无单一真源，UI 按钮、播放序列、删除链各自直接消费裸 episode 行。真库剧 1541 S1E3 有 `ep2762 part=1 item4707 main` + `ep2763 part=2 item4476 pt`；shell-client.log 18:00:17/18:00:21 两次实播 item4476(pt)。
+
+**判据先行证红**：升级 `verify_episode_slot_logic_chain.cjs` 为 L1 真跑聚合纯函数 + L2 接线 + L3 后端槽位删除 + T 反向，先对当前实现证红 `13 pass / 5 fail`（A1/A2/A3/B1/B2 全红）。
+
+**实现（R-A 全链）**：
+- 领域层：新建 `tauri-shell/src/domains/media/episodeSlot.ts`（`aggregateEpisodeSlots` / `slotContentTypes` / `flattenSlots`），按 `(season, episode_no)` 收敛同号多 part，主条目正片 main 优先、否则 part 升序、id 升序兜底。
+- 播放链：`MediaLibraryPanel.tsx::episodesToItems` 先消费聚合真源取主条目并透传 `contentType`，`playableEpisodes(episodesToItems(...))` 唯一接线不变，PT 不再被当 main 播放（E3X2 根因）。
+- 选集器：`SeriesDetail.tsx::mainEps` 消费聚合真源，同号多 part 只出一个集行。
+- 删除链：后端 `media.rs::remove_episode` 按 `(series_id, season, episode_no)` 删同号全部 part 行、写墓碑并重排后续集号（错误集无法删除根因）；前端 `episode-remove` 声明 `data-scope="episode"`、`series-delete` 声明 `data-scope="series"`，剧级确认框回显 `confirmDeleteTarget` 作用域与剧名/集数（`media.confirmDeleteScopeSeries`，zh-CN/en-US）。
+- 契约 / 规格：新增 `media-episode-slot.contract.json`（D1/D2/D3 + `episodeAggregation`/`playlistContentTypeSource`/`deleteScope`/`deleteConfirmTarget`），新增 `feature-episode-slot.md`，`feature-content-types.md §9`、`feature-media-sources.md M18` 同步。
+
+**验证**：`verify_episode_slot_logic_chain.cjs` 19 pass / 0 fail（L1 7 + L2 4 + L3 静态 2 + B3 真 SQLite 单测 1 + T 反向 5）；`verify_bug1356_main_only_playlist.cjs` 5/5；`cargo test -p orig-media --lib -- --test-threads=2` 586 passed / 0 failed；`npm run build` 通过；`check-docs` OK、`check-fcs` 23 契约 0 违规、`check-multi-review` 135/135、`check-pollution` 干净、`git diff --check` 干净。
+
+**出 bin**：待执行（引擎改动，需 `bash scripts/deliver.sh --engine` 全量重建）。

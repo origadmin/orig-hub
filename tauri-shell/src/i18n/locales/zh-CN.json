@@ -631,6 +631,7 @@
   "media.confirm": "确认",
   "media.confirmDeleteSeries": "删除剧集",
   "media.confirmDeleteSeriesHint": "将删除该剧集及其分集编排，剧集内的内容条目会保留在资料库中（变为散片）。",
+  "media.confirmDeleteScopeSeries": "作用域：整部剧集（不是单集）—— 下列剧集的全部分集编排将被删除，请核对剧名后再确认。",
   "media.confirmGroupedWarn": "其中 {m} 条已归入剧集，删除后对应剧集可能变空。",
   "media.confirmRemoveItems": "移出资料库",
   "media.confirmRemoveItemsHint": "将从资料库移除 {n} 条内容（标签与剧集归属一并解除）；磁盘上的原文件不会被删除，缓存字节请在「清理缓存」里处理。",

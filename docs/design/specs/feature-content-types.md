@@ -107,3 +107,14 @@ canPlay = !photo && withBytes && contentTypePlayable(ep.contentType, contentType
 | 时间 | 变更 |
 |---|---|
 | 2026-12-05 | 首版：方案 D 落地，内置只禁用、自定义删回填 other；替代 BUG-1283 前三轮草案 |
+| 2026-12-22 | §9 增播放序列内容类型接线（BUG-1394 R-A）：episodesToItems 透传 contentType 并消费聚合真源 |
+
+## §9 播放序列内容类型接线（BUG-1394 R-A）
+
+> 内容类型表本身（§1–§8）不变；本节钉死「内容类型如何一路传到播放序列」的接线判据，
+> 消解 BUG-1356 判据假绿与真库 PT 分集（item4476）进播放造成 E3X2 的根因。
+
+- **真源**：`MediaEpisode.contentType`（`api/media.ts:579`）由主版本 `media_item.content_type` 投影。
+- **唯一接线**：`MediaLibraryPanel.tsx::episodesToItems` 先经 `aggregateEpisodeSlots(d.episodes)` 取每集主条目（正片 main 优先），**透传 `contentType: e.contentType ?? 'main'`** 到 MediaItem；播放序列唯一入口 `playableEpisodes(episodesToItems(d))` / `playableEpisodes(episodesToItems(detail))` 只收 `isMainPlaylistItem && bytesPresence === 'present'`。
+- **禁止**：裸 `d.episodes.map(...)` 直出 MediaItem 而不透传 contentType（会把 `?? 'main'` 兜底施加在 PT 上）；旁路拼装播放序列；判据只测 `playableEpisodes` 纯函数而不测 `episodesToItems` 接线（BUG-1356 T3 假绿机制）。
+- **契约 / 判据**：`docs/standards/feature-contract/examples/media-episode-slot.contract.json` D2；`tauri-shell/verify/verify_episode_slot_logic_chain.cjs` A1/W1/T3。

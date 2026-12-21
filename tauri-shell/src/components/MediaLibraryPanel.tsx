@@ -40,6 +40,7 @@ import { cacheKey, cached, invalidateCache, peek } from '../lib/fetchCache'
 import { filterSeriesCatalogByTag, loadSeriesCatalog } from '../lib/seriesCatalog'
 import { seriesLabel } from '../lib/displayTitle'
 import { playableEpisodes } from '../domains/media/playlist'
+import { aggregateEpisodeSlots } from '../domains/media/episodeSlot'
 
 /**
  * BUG-1296：「去媒体库查看」焦点的消费标记必须是**模块级**的。
@@ -844,7 +845,9 @@ export function MediaLibraryPanel({ mode, onModeChange, onCounts, onOpenTg }: Pr
    */
   const [confirmDelete, setConfirmDelete] = useState<
     | { kind: 'items'; ids?: number[] }
-    | { kind: 'series'; id?: number; ids?: number[] }
+    // BUG-1394 R-A：`scope` 显式声明删除层级（整部剧集），确认框据此回显作用域，
+    // 防止用户想删单集却误点成删整剧（全局编排被删）。
+    | { kind: 'series'; id?: number; ids?: number[]; scope?: 'series' }
     // BUG-299 M2-T00a：受管下载成品（file facts）删除。ids 可能混入合成 id，
     // 执行路径按行上是否带 `fileFact` 标记分派（见 doDeleteItems）。
     | { kind: 'files'; paths: string[] }
@@ -1219,31 +1222,40 @@ export function MediaLibraryPanel({ mode, onModeChange, onCounts, onOpenTg }: Pr
    * 「它指向条目的那一份」（分集只表示位置）。这里不再做 `ep.title || ep.itemTitle`
    * 之类的兜底链 —— 那正是「同一个视频两个名字、介绍一边有一边空」的来源。
    */
+  // BUG-1394 R-A：播放序列的条目映射与详情页选集器共用同一个「分集槽位」真源。
+  // 先按 (season, episode_no) 聚合同号多 part 行，只取每集主条目（正片 main 优先），
+  // 再透传 contentType —— 这样附带内容（pt/pv/...）不可能被 playableEpisodes 当 main 播放
+  // （E3X2 根因），同号多 part 也不会在播放序列里出现两次。
   const episodesToItems = (d: MediaSeriesDetail): MediaItem[] =>
-    d.episodes.map((e) => ({
-      id: e.itemId,
-      // BUG-254：透传真实来源与定位符，使无字节分集的「重新缓存」能定位到正确来源
-      // （此前一律填 'local' / itemId，导致重缓存走错适配器）。
-      source: e.source ?? 'local',
-      ref: e.ref ?? String(e.itemId),
-      // 原始文件名（photo--123_456）不是标题：留空交给展示层给可读占位。
-      title: isRawFileName(e.title) ? '' : (e.title ?? ''),
-      description: e.description ?? null,
-      // **不**兜底成 'video'：后端对每条内容必下发 kind，兜底成视频会把图片静默当视频播
-      // （正是「加入剧集后图片全被当视频」的成因之一）。未知类型归入 'file'，
-      // 由播放器显示「不支持预览」——让异常可见，而不是伪装成可播内容。
-      kind: (e.kind ?? 'file') as MediaKind,
-      poster: e.poster,
-      duration: e.duration,
-      // BUG-254：无落盘路径；字节态由后端 probe 真值驱动，转成 bytesPresence
-      // 供 `hasMediaBytes` 统一判定（与条目视图同源）。
-      filePath: null,
-      bytesPresence: e.hasBytes ? 'present' : e.hasBytes === false ? 'absent' : null,
-      addedAt: 0,
-      tags: [],
-      seriesId: d.id,
-      seriesTitle: d.title,
-    }))
+    aggregateEpisodeSlots(d.episodes).map((slot) => {
+      const e = slot.primary
+      return {
+        id: e.itemId,
+        // BUG-1394 R-A：透传主条目的内容类型，让 playableEpisodes 按真值过滤附带内容。
+        contentType: e.contentType ?? 'main',
+        // BUG-254：透传真实来源与定位符，使无字节分集的「重新缓存」能定位到正确来源
+        // （此前一律填 'local' / itemId，导致重缓存走错适配器）。
+        source: e.source ?? 'local',
+        ref: e.ref ?? String(e.itemId),
+        // 原始文件名（photo--123_456）不是标题：留空交给展示层给可读占位。
+        title: isRawFileName(e.title) ? '' : (e.title ?? ''),
+        description: e.description ?? null,
+        // **不**兜底成 'video'：后端对每条内容必下发 kind，兜底成视频会把图片静默当视频播
+        // （正是「加入剧集后图片全被当视频」的成因之一）。未知类型归入 'file'，
+        // 由播放器显示「不支持预览」——让异常可见，而不是伪装成可播内容。
+        kind: (e.kind ?? 'file') as MediaKind,
+        poster: e.poster,
+        duration: e.duration,
+        // BUG-254：无落盘路径；字节态由后端 probe 真值驱动，转成 bytesPresence
+        // 供 `hasMediaBytes` 统一判定（与条目视图同源）。
+        filePath: null,
+        bytesPresence: e.hasBytes ? 'present' : e.hasBytes === false ? 'absent' : null,
+        addedAt: 0,
+        tags: [],
+        seriesId: d.id,
+        seriesTitle: d.title,
+      }
+    })
 
   /**
    * 打开一组条目。
@@ -2449,7 +2461,7 @@ export function MediaLibraryPanel({ mode, onModeChange, onCounts, onOpenTg }: Pr
                 setError(e instanceof Error ? e.message : String(e))
               }
             }}
-            onDeleteSeries={() => setConfirmDelete({ kind: 'series', id: detail.id })}
+            onDeleteSeries={() => setConfirmDelete({ kind: 'series', id: detail.id, scope: 'series' })}
             onMerge={() => setMergeOpen(true)}
             /* BUG-576：onBack prop 已删 —— 返回按钮迁页面标题行（ContextBar），动作体
                经 filesActions 注册表接线（见 backFromSeriesRef）。 */
@@ -3259,6 +3271,15 @@ export function MediaLibraryPanel({ mode, onModeChange, onCounts, onOpenTg }: Pr
                 用户无从核对删的是哪三个（BUG-214 修复方向：两步确认 + 明示影响面）。 */}
             {confirmDelete.kind === 'series' ? (
               <>
+                {/* BUG-1394 R-A：显式回显删除作用域（整部剧集，不是单集）+ 目标剧名与集数，
+                    用户误点删剧按钮时能在确认前看清影响面并取消。 */}
+                <div
+                  data-testid="confirmDeleteTarget"
+                  data-scope="series"
+                  className="mt-2 rounded-md border border-red-500/40 bg-red-500/10 px-2 py-1.5 text-[11.5px] font-medium leading-relaxed text-red-600 dark:text-red-400"
+                >
+                  {t('media.confirmDeleteScopeSeries')}
+                </div>
                 <div
                   data-testid="series-confirm-delete-list"
                   className="mt-2 max-h-40 space-y-0.5 overflow-y-auto rounded-md border border-border-subtle bg-surface-2/40 p-1.5"
