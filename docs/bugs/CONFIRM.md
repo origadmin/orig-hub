@@ -1461,3 +1461,13 @@ release 自动拉起未完成健康验证：壳进程 UP，但 `/api/config` 与
 **提交**：`e56dbeaa fix(shell): restore numeric order for tg episode slots`（Refs: BUG-1387 BUG-1391，7 files changed）。
 
 **已回填**：BUG-1387（`f1f7242`）、BUG-1391（`68365a2`）各追加修复评论，状态 / 标签未动。判据已登记 MANIFEST。待用户双击 bin 桌面态验收并按编号确认 OK / NG；本轮改动**尚未出 bin**（排序修复只在 dev 源码 + 判据层，需用户出 bin 指令才进桌面）。
+
+## 八十一、2026-12-21 23:34 出 bin：剧集槽排序修复（BUG-1387 / BUG-1391）
+
+用户报「过滤规则10以后仍然有问题」并附截图（槽序 `S1E1 S1E10 … S1E18` 字典序，仍为旧 bin）。上一轮排序修复 `e56dbeaa` 只在源码层、未出 bin，故桌面看不到。本轮出 bin 让修复生效。
+
+`bin-update.py probe` 初探 occupied=true（用户桌面实例 orig-hub pid 44764 + sidecar daemon 61460/tg 23020），经 `hub.py release stop` 停壳后 sidecar 一并退出、占用释放 → `bash scripts/deliver.sh`（前端交付模式，本轮无引擎改动）→ `check-delivery: PASS` → probe 复核无 pending。
+
+sha256：`bin/orig-hub.exe` = `3e4eae0cea0f3aba355794b5aa93595ae1cf20fd9e5670dec6440afc8cbff3ce`（旧 `24d4e4ab...`）；`bin/orig-daemon.exe` = `c25363d3193571255df6b57e630f4b213f39c2c078fd19a705d727820e67ea73`（与 cargo 产物一致，未改）；`bin/orig-tg.exe` = `07425ed9a57e40d552afaabfef3be7dea94e24f04220b8d79545f6ce5cbc4ea0`（与 cargo 产物一致，未改）。
+
+**验收**：源码排序判据 `verify_tg_filter_count_source.cjs` 常态 PASS + teeth 5/5 全红；真栈 dev 数据未就绪（命中 0），几何证据用截图 + 静态判据（三行 h-10 全绿）。请用户双击 `bin/orig-hub.exe` 验收剧集槽顺序应为 `S1E1 S1E2 … S1E9 S1E10 …`（数值序），并按编号确认 BUG-1387 / BUG-1391 OK / NG。release 未由 agent 拉起（agent 环境 exit 5 已定性环境问题），已停止避免端口占用。
