@@ -129,22 +129,21 @@ created: 2026-12-21
 
 ## 6. 固定位置槽位设计（用户第 2 点：什么在哪个位置需固定）
 
-沿用 `status-slots.json` 的"槽位 id + testIds + renderer + mount + verifier"机制，给每类任务栏的每项基础能力固定槽位。**槽位固定 = 原位 1:1 替换，禁止旁路摘要、禁止随意挪位。**
+沿用 `docs/standards/taskbar-slots.json` 的"槽位 id + testIds + renderer + mount + verifier"机制，给每类任务栏的每项基础能力固定槽位。**槽位固定 = 原位 1:1 替换，禁止旁路摘要、禁止随意挪位。**
 
 ### 6.1 全局底栏槽位（左→右固定序）
 
 | 槽位 id | 能力 | 固定位置 | testIds | 真源 | 是否常驻 | 当前位置 |
 |---|---|---|---|---|---|---|
 | `slot.status.aggregate` | 状态支持 | 左组第 1 | `main.status` | `activity.overview`+`downloadingCount`（须单一派生） | 常驻 | 左1（保留） |
-| `slot.progress.global` | 状态支持 | 左组第 2 | 全局进度条 | `doneTasks/totalTasks` | 有任务才显 | 左（保留） |
-| `slot.library.readout` | 显示支持 | 左组第 3 | `files-status-bar` | `libraryReadout` store | `stats!==null` | 左（保留） |
-| `slot.plugin.tg` | 插件支持 | 左组第 4 | `plugin-status-pill`+`restart-plugin-action` | `tgService` | 常驻 | 左（保留，位置固定） |
+| `slot.library.readout` | 显示支持 | 左组第 2 | `files-status-bar` | `libraryReadout` store | 槽位常驻，缺值显示 `—` | 左2（保留） |
+| `slot.plugin.tg` | 插件支持 | 左组第 3 | `plugin-status-pill`+`restart-plugin-action` | `tgService` | 常驻 | 左3（保留，位置固定） |
 | `slot.ingest.entry` | 功能划分 | 右组第 1 | `tg-cache-manager-entry` | — | 常驻 | 右1（保留） |
 | `slot.debug.entry` | 显示支持 | 右组第 2 | `statusbar-debug` | — | 常驻 | 右2（保留，位置固定） |
 | `slot.conn.state` | 状态支持 | 右组第 3 | `statusbar-conn` | `useConnState()` | 常驻 | 右3（保留） |
 | `slot.notification` | 显示支持 | 右组第 4 | `notification-bell` | notification store | 常驻 | 右4（保留） |
 
-**位置固定判据**：每项 `data-slot="<槽位id>"` + `data-slot-order="<序号>"`，判据读真 DOM 断言 8 槽按固定序出现、无缺、无重复、无外来项；把任一槽挪位/删除/加旁路摘要 → FAIL+exit1。
+**位置固定判据**：每项 `data-slot="<槽位id>"` + `data-slot-order="<序号>"`，判据读真 DOM 断言 7 槽按固定序出现、无缺、无重复、无外来项；把任一槽挪位/删除/加旁路摘要 → FAIL+exit1。M15 已删除全局进度横条，本表不设 `slot.progress.global`。
 
 ### 6.2 播放栏槽位（固定三栏 + 能力槽）
 

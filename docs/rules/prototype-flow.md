@@ -58,7 +58,7 @@ superseded-by: —
 | 插件 manifest | `http://localhost:4400/manifest.json` | vite preview 提供，200 |
 | 工具面 | `execute_code` / `high_level_overview` / `penpot_api_info` / `export_shape` / `import_image` | `execute_code` 在插件未连接时返回 `No Penpot plugin instances are currently connected` |
 | Docker daemon | 已运行（`Server Version 29.7.2`） | 五容器由 `scripts/penpot/docker-compose.yml` 编排 |
-| 自托管实例 | **已跑通**（`http://localhost:9090`） | 用户裁定完整迁移后启动；`import-binfile` RPC 已把两张 `.penpot` 导入并做导出往返验证 |
+| 自托管实例 | **已跑通**（`http://localhost:9090`） | 用户裁定完整迁移后启动；`import-binfile` RPC 已把前两张 `.penpot` 导入并做导出往返验证；任务栏原型待用户确认前就地导入 |
 | RPC 直连 | `POST /api/main/methods/<method>` | `login-with-password` / `import-binfile` / `export-binfile` / `get-file` 已验证；不依赖插件连接 |
 
 **新配置生效条件**：连接器管理页右上角自定义连接器入口点「信任」，并重启会话后工具列表出现 `penpot` 才算接入成功。
@@ -68,10 +68,10 @@ superseded-by: —
 
 | 门禁 | 判据 |
 |---|---|
-| `python scripts/verify_prototypes.py` | 常态：两张 `.penpot` 为合法 zip（manifest+file+page+shape 片段齐全、shape 数达标、每片段 JSON 合法）、每个 text 的 `content` 树 + `fontId/fontVariantId` + `positionData` + `growType=auto-height` 齐全（缺一画布文字为空白，BUG-1154）、映射表来源、`docs/README.md` 入口、`.gitignore` 放行、本流程文档入口与配置路径 |
-| `python scripts/verify_prototypes.py --teeth` | 十二种反向变异全红：断入口 / 删映射行 / 删 Penpot 格式声明 / 资产仍被忽略 / 断流程入口 / 配置写回旧路径 / shape 清空 / 文件损坏 / text 全缺 fontId / text 部分缺 fontVariantId / text 缺 positionData / 内容退回 text 字段；缺一即 FAIL |
+| `python scripts/verify_prototypes.py` | 常态：已登记的三张 `.penpot` 为合法 zip（manifest+file+page+shape 片段齐全、shape 数达标、每片段 JSON 合法）、每个 text 的 `content` 树 + `fontId/fontVariantId` + `positionData` + `growType=auto-height` 齐全（缺一画布文字为空白，BUG-1154）、映射表来源、`docs/README.md` 入口、`.gitignore` 放行、本流程文档入口与配置路径 |
+| `python scripts/verify_prototypes.py --teeth` | 十六种反向变异全红：断入口 / 删映射行 / 删任务栏映射行 / 删 Penpot 格式声明 / 资产仍被忽略 / 断流程入口 / 配置写回旧路径 / shape 清空 / 任务栏 shape 清空 / 文件损坏 / text 全缺 fontId / text 部分缺 fontVariantId / text 缺 positionData / 内容退回 text 字段 / 任务栏 text 字体与定位缺项；缺一即 FAIL |
 | `python scripts/verify_prototype_style.py` | 常态：每个 text 的 `positionData.fills` 颜色 == `content` run fills（BUG-1155：canvas 只认 positionData，写死黑色 ⇒ 蓝底黑字）、`positionData.height ≈ fontSize×1.3`（写死 31.5px ⇒ 文字下沉）、非结构性 rect 圆角 ≥6、stream 三张卡片 x 不重复（曾全 (0,0) 重叠）；结构性 rect-1/2/16/13 贴边豁免 |
-| `python scripts/verify_prototype_style.py --teeth` | BUG-1155 七种 + BUG-1173 八种反向变异全红（两文件各 color / lineheight / radius / nostroke / noalign / offgrid / badsize + stream 专属 overlap，共 15 组）；缺一即 FAIL |
+| `python scripts/verify_prototype_style.py --teeth` | BUG-1155 七种 + BUG-1173 八种反向变异全红（已登记三文件各 color / lineheight / radius / nostroke + stream 专属 overlap，共 13 组）；缺一即 FAIL |
 | `python scripts/check-bug-lifecycle.py --check` | 本批 BUG `## 关联` 须指向 `docs/prototypes/` 或本文件（`docs/rules/prototype-flow.md`）等真实前期文档 |
 
 ## 6. Penpot 原型的 UI 配置规范（BUG-1173 用户裁定）

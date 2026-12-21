@@ -56,10 +56,10 @@
 - **自托管实例已跑通**：`scripts/penpot/docker-compose.yml` 起五容器（backend/frontend/exporter/postgres/redis），UI `http://localhost:9090` 返回 200，backend workers 全部 started。
   - 根因修复：本地 backend 镜像的 PG JDBC 拒绝 URL userinfo（`penpot:penpot@host` 被误当端口），改为 URI 不含凭据 + `PENPOT_DATABASE_USERNAME/PASSWORD` 独立字段。
   - 两个已知坑：frontend nginx 的 `PENPOT_MCP_URI_WS` 不能写 `ws://`（用 Upgrade 头）；exporter 必须有 `PENPOT_SECRET_KEY`。
-- **RPC 直连可用（迁移主路径）**：`POST /api/main/methods/login-with-password` → cookie；`import-binfile` / `export-binfile` 为 SSE 流；原生 `.penpot` = zip（manifest + file + page + 每 shape 一个 JSON 片段）。两张文件已通过导出往返验证（59/69 个 shape 片段完整保留）。
+- **RPC 直连可用（迁移主路径）**：`POST /api/main/methods/login-with-password` → cookie；`import-binfile` / `export-binfile` 为 SSE 流；原生 `.penpot` = zip（manifest + file + page + 每 shape 一个 JSON 片段）。前两张文件已通过导出往返验证（59/69 个 shape 片段完整保留）；任务栏原型待用户确认前就地导入。
 - 官方 MCP Server：`http://localhost:4401/mcp`，合法握手须 `POST` + `Accept: application/json, text/event-stream`；manifest `http://localhost:4400/manifest.json` 返回 200。配置已从无效的 `~/.workbuddy-ai/mcp.json` 合并到生效路径 `~/.workbuddy/mcp.json`（需在连接器页信任 + 会话重启后工具才出现）。
 - MCP 工具 `execute_code` 依赖**设计文件内加载插件并点「Connect to MCP server」**（GUI 操作）；RPC 直连路径不受此限制。
-- **资产可见性**：本目录 `.penpot` 与 README 已在 `.gitignore` 显式放行，`scripts/verify_prototypes.py` 常态校验原生文件 zip/shape 完整性与 text 渲染字段，`--teeth` 注入 12 组反向变异全部判红。
+- **资产可见性**：本目录 `.penpot` 与 README 已在 `.gitignore` 显式放行，`scripts/verify_prototypes.py` 常态校验原生文件 zip/shape 完整性与 text 渲染字段，`--teeth` 注入 16 组反向变异全部判红。
 - **文字渲染字段铁律（2026-11-24 用户两次截图事故，最终定稿）**：Penpot 2.x 的 text shape 必须同时满足四项，缺一画布就只剩占位块、文字全空：
   1. 文字内容在顶层 `content`（root → paragraph-set → paragraph → run），**不是** `text` 字段；
   2. run 的 typography 用 camelCase 且带 `fontId=sourcesanspro` + `fontVariantId` + `fontFamily`（内置字体；实例无 Arial）；
@@ -81,7 +81,7 @@
 
 - 流程规格：`docs/rules/prototype-flow.md`（UI 改动的评审闸门，映射缺陷生命周期 `stage:方案评审 → 确定`）。
 - 原型真源：`docs/rules/bug-lifecycle.md §三` 已改为指向 `docs/prototypes/` 与本流程文档。
-- 门禁：`scripts/verify_prototypes.py`（zip 结构 + shape 数 + text 字体字段，12 组反向变异）+ `scripts/verify_prototype_style.py`（颜色/行高/圆角/卡片几何 + BUG-1173 的 stroke，9 组反向变异），两者 `--teeth` 均须全红；**最终判据是用户会话就地覆盖后的真实画布截图**。
+- 门禁：`scripts/verify_prototypes.py`（zip 结构 + shape 数 + text 字体字段，15 组反向变异）+ `scripts/verify_prototype_style.py`（颜色/行高/圆角/卡片几何 + BUG-1173 的 stroke，13 组反向变异），两者 `--teeth` 均须全红；**最终判据是用户会话就地覆盖后的真实画布截图**。
 - 既有资产：`index.html` / 两张 SVG 已按完整迁移裁定删除，不再作为过渡形态保留。
 
 ## 7. 验收判据
