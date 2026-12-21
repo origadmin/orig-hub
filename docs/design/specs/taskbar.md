@@ -1,9 +1,9 @@
 ---
-status: draft
+status: implemented
 topic: ux
 module: shell
 date: 2026-12-21
-decided-by: 用户 2026-12-21 选 A 方案（四类基础能力 + 四类任务栏 + 全槽位固定 + FCL 契约 + 三判据牙齿）
+decided-by: 用户 2026-12-21 选 A 方案（四类基础能力 + 四类任务栏 + 全槽位固定 + FCL 契约 + 三判据牙齿）；2026-12-21 20:10「OK」确认任务栏 HTML 原型
 decided-at: 2026-12-21
 landed-in: docs/standards/taskbar-slots.json（槽位登记）；docs/standards/feature-contract/examples/taskbar.contract.json（FCL）；tauri-shell/verify/verify_taskbar_slots.cjs（判据）
 superseded-by: —
@@ -19,7 +19,7 @@ created: 2026-12-21
 > 立项原因：用户 2026-12-21 二次 NG「插件支持、显示支持、状态支持、功能划分，这些是任务栏基础需求……位置占用固定，什么在哪个位置，需要固定……评估任务栏需求，下载工具任务栏、播放工具任务栏等等，评估任务到底需要什么，而不是受到当前实现影响」。
 > 上一版把"插件重启/调试"当错位模块动作移出底栏，方向错误，已由 `taskbar-requirements-assessment-2026-12-21.md` 推翻，本档按 A 方案落地。
 >
-> **2026-12-21 19:50 原型闸门 NG**：A 方案缺改代码前原型，状态由 `implemented` 暂降为 `draft`。在 `docs/prototypes/taskbar-status-plugin.html` 被用户确认前，本档只能作为现状取证，不得作为产品代码改动依据；详见 `docs/design/decisions/taskbar-prototype-gate-ng-assessment-2026-12-21.md`。
+> **2026-12-21 20:10 原型确认收口**：用户「OK」确认 `docs/prototypes/taskbar-status-plugin.html` 为任务栏唯一目标态，冻结解除，本档恢复为代码前置规格。后续任务栏改动必须先对齐该 HTML 原型；详见 `docs/design/decisions/taskbar-prototype-gate-ng-assessment-2026-12-21.md`。
 
 ---
 

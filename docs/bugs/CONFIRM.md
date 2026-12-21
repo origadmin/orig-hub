@@ -1416,4 +1416,4 @@ release 自动拉起未完成健康验证：壳进程 UP，但 `/api/config` 与
 
 **验收实数**：`verify_prototypes --teeth` 常态 PASS + 16/16 全红；`verify_prototype_style --teeth` 常态 PASS + 13/13 全红；`check-docs.py --fix` OK（fail=0）；`check-multi-review` 81/81；`check-fcs` 22 contracts 0 violations。已向 `BUG-1305`（`e8eb72d`）追加事实评论，状态 / 标签未动。本轮未改产品代码、未出 bin。
 
-**待拍板**：① D1 任务栏 HTML 原型是否作为后续 UI 改动的唯一目标态——推荐 A 确认，改动只在原型与映射表，可逆；② D2 已落地任务栏 A 方案如何处置——推荐 A 标「代码冻结，待原型确认」，不回退代码，原型确认后再恢复实施。两条同源：`docs/design/decisions/taskbar-prototype-gate-ng-assessment-2026-12-21.md` §5。用户按编号回 OK / NG 后再动产品代码。
+**用户裁定（2026-12-21 20:10「OK」）**：D1-A / D2-A 均确认。`taskbar-status-plugin.html` 成为任务栏后续 UI 改动的唯一目标态；既有槽位实现不回退，任务栏产品代码冻结解除。后续具体 UI 改动必须先对齐该原型，并另行点名范围。依据：`docs/design/decisions/taskbar-prototype-gate-ng-assessment-2026-12-21.md` §5。`BUG-1305` 状态 / 标签未动，不提前关闭。

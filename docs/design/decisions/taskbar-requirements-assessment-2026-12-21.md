@@ -1,10 +1,10 @@
 ---
-status: draft
+status: implemented
 topic: ux
 module: engine+shell
 date: 2026-12-21
 author: AI（三视角独立评审）＋主理人汇编
-decided-by: 用户 2026-12-21 选 A 方案（四类基础能力 + 四类任务栏 + 全槽位固定 + FCL 契约 + 三判据牙齿）
+decided-by: 用户 2026-12-21 选 A 方案（四类基础能力 + 四类任务栏 + 全槽位固定 + FCL 契约 + 三判据牙齿）；2026-12-21 20:10「OK」确认 HTML 原型
 decided-at: 2026-12-21
 landed-in: commit A 方案实施；docs/design/specs/taskbar.md；docs/standards/taskbar-slots.json（10 槽，与 status-slots.json 的 1:1 替换语义分离）；feature-contract/examples/taskbar.contract.json；tauri-shell/verify/verify_taskbar_slots.cjs + verify_taskbar_slots_live.cjs
 scope: 任务栏基础需求（插件支持/显示支持/状态支持/功能划分）+ 逐类任务栏需求评估 + 固定位置槽位；不含产品代码实现
@@ -21,7 +21,7 @@ created: 2026-12-21
 >
 > 命中 `multi-review.md` T1（二次 NG）+ T2（整体设计裁定）+ T4（显式要求）。三视角独立评审。**本档只交付评估与设计，不授权改产品代码。**
 >
-> **2026-12-21 19:50 原型闸门 NG**：A 方案缺改代码前原型，状态由 `implemented` 暂降为 `draft`。用户确认 `docs/prototypes/taskbar-status-plugin.html` 前，本档不得作为产品代码改动依据；详见 `docs/design/decisions/taskbar-prototype-gate-ng-assessment-2026-12-21.md`。
+> **2026-12-21 20:10 原型确认收口**：用户「OK」确认 `docs/prototypes/taskbar-status-plugin.html` 为任务栏唯一目标态，本档恢复 `implemented`；后续改动仍须先对齐该原型，详见 `docs/design/decisions/taskbar-prototype-gate-ng-assessment-2026-12-21.md`。
 
 ---
 

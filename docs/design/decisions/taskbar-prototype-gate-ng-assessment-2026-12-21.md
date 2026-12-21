@@ -1,13 +1,13 @@
 ---
-status: draft
+status: decided
 topic: ux
 module: shell
 date: 2026-12-21
 author: AI（V1 领域设计 / V2 规则契约 / V3 验收判据三视角独立评审）＋主理人汇编
-decided-by: —
-decided-at: —
-landed-in: 原型资产 docs/prototypes/taskbar-status-plugin.html（待用户确认；产品代码冻结）
-scope: 任务栏 A 方案缺改代码前原型的 NG 复核；工具路线按用户裁定迁移为 HTML-in-Git 静态原型；不含继续修改产品代码
+decided-by: 用户 2026-12-21 20:10「OK」（确认 D1-A / D2-A）
+decided-at: 2026-12-21
+landed-in: 原型资产 docs/prototypes/taskbar-status-plugin.html（用户已确认，作为任务栏唯一目标态）
+scope: 任务栏 A 方案缺改代码前原型的 NG 复核；工具路线按用户裁定迁移为 HTML-in-Git 静态原型；确认收口，不含继续修改产品代码
 enforced-by: scripts/verify_prototypes.py、scripts/verify_prototype_style.py、scripts/check-multi-review.py、scripts/check-docs.py
 ref: docs/rules/prototype-flow.md；docs/prototypes/README.md；docs/design/specs/taskbar.md；docs/design/decisions/taskbar-requirements-assessment-2026-12-21.md；docs/standards/taskbar-slots.json；docs/design/decisions/tg-precheck-filter-numbering-assessment-2026-12-21.md
 created: 2026-12-21
@@ -79,12 +79,12 @@ created: 2026-12-21
 
 | 层 | 处置 | 落点 | 状态 |
 |---|---|---|---|
-| 原型 | 新建 `taskbar-status-plugin.html`：全局底栏 7 槽真实文本、插件总览 6 项、播放栏 3 槽、评审锚点 | `docs/prototypes/taskbar-status-plugin.html` | 已生成，待用户确认 |
+| 原型 | 新建 `taskbar-status-plugin.html`：全局底栏 7 槽真实文本、插件总览 6 项、播放栏 3 槽、评审锚点 | `docs/prototypes/taskbar-status-plugin.html` | 用户已确认（OK），作为唯一目标态 |
 | 映射 | 把原型元素映射到真 DOM、`taskbar.md`、`taskbar-slots.json`、`feature-tg-precheck.md` | `docs/prototypes/README.md` §3 | 已补 4 行 |
 | 门禁 | 三份 HTML 纳入结构 / 语义门禁，常态与 teeth 全绿 | `scripts/verify_prototypes.py`、`scripts/verify_prototype_style.py`、`.gitignore` | 已改，常态 + teeth 已过 |
 | 工具 | 旧画布工具链、资产、端点与门禁引用整体退出；改用浏览器直接打开的 HTML/CSS | `docs/rules/prototype-flow.md`、`docs/prototypes/README.md` | 已迁移 |
-| 确认 | 用户按编号确认原型表达；未确认则产品代码冻结 | 本档 D1 | 待确认 |
-| 代码 | 仅在原型确认后，按确认版改任务栏或预检态；D2 冻结解除 | `docs/design/decisions/tg-precheck-filter-numbering-assessment-2026-12-21.md` D2 | 冻结中 |
+| 确认 | 用户 2026-12-21 20:10「OK」确认 D1-A / D2-A | 本档 D1/D2 | 已收口 |
+| 代码 | 原型确认条件已满足，任务栏产品代码冻结解除；后续按确认原型实施 | `docs/design/decisions/tg-precheck-filter-numbering-assessment-2026-12-21.md` D2 | 冻结解除 |
 
 ---
 
@@ -96,8 +96,9 @@ created: 2026-12-21
 - **现状与代价**：原型已生成并通过静态 / 反向门禁，但尚未获用户确认。不定就不能改代码，否则重复本次 NG。
 - **设计锚点**：`docs/rules/prototype-flow.md`、`docs/prototypes/README.md` §2/§3；本档 §4。
 - **请求**：选 A、B 还是 C？推荐 A。
+- **裁定**：用户 2026-12-21 20:10「OK」⇒ **A 已确认**；`taskbar-status-plugin.html` 成为任务栏后续 UI 改动的唯一目标态。
 
-**A. 确认当前原型为目标态（推荐）**
+**A. 确认当前原型为目标态（推荐，已确认）**
 - 涉及: `docs/prototypes/taskbar-status-plugin.html`、`docs/prototypes/README.md`
 - 量化: 7 个全局槽 + 6 项插件状态 + 3 个播放槽 + 4 条评审锚点
 - 回归风险: 低 — 只确认前期依据，不改产品代码
@@ -121,8 +122,9 @@ created: 2026-12-21
 - **现状与代价**：代码和槽位已存在，但缺原型前置；继续声称 implemented 会让后续改动绕过闸门。
 - **设计锚点**：`docs/design/specs/taskbar.md`、`docs/rules/prototype-flow.md`；本档 §8。
 - **请求**：选 A、B 还是 C？推荐 A。
+- **裁定**：用户 2026-12-21 20:10「OK」⇒ **A 已确认**；冻结条件已满足，任务栏产品代码冻结解除，不回退既有槽位实现。
 
-**A. 标记「代码冻结，待原型确认」（推荐）**
+**A. 标记「代码冻结，待原型确认」（推荐，已确认）**
 - 涉及: `docs/design/specs/taskbar.md`、`docs/design/decisions/taskbar-requirements-assessment-2026-12-21.md`、本档
 - 量化: 改 3 份文档状态 / 说明；产品代码 0 改动
 - 回归风险: 低 — 只调整流程口径，不改运行态
@@ -177,7 +179,7 @@ created: 2026-12-21
 
 ## 8. 红线
 
-1. 用户确认原型前，不改任务栏产品代码，不继续 D2-A / D2-B 实施。
+1. 用户 2026-12-21 20:10「OK」已确认原型；冻结解除后，任务栏改动必须先对齐 `taskbar-status-plugin.html`，不得绕开确认版。
 2. 不用「真 DOM 存在」代替「用户确认的目标态」。
 3. 不把原型退回截图、文字描述或被否定的画布工具。
 4. 不把 `verify_taskbar_slots_live.cjs` 5/5 当成 UI 设计验收通过。
@@ -193,6 +195,7 @@ created: 2026-12-21
 | `TB-6` | 新建任务栏 HTML 静态原型，三份资产纳入门禁与映射表 | 本文 §4；`docs/prototypes/README.md` §2/§3 |
 | `TB-7` | 用户否定旧画布工具，工具路线迁移为 HTML-in-Git 静态原型 | 本文 §4；`docs/rules/prototype-flow.md` |
 | `TB-8` | D2 冻结；产品代码不改，等原型确认 | 本文 §8；`tg-precheck-filter-numbering-assessment-2026-12-21.md` D2 |
+| `TB-9` | 用户「OK」确认 D1-A / D2-A；原型成为唯一目标态，冻结解除 | 本文 §5；`docs/prototypes/taskbar-status-plugin.html` |
 
 ---
 
@@ -202,5 +205,5 @@ created: 2026-12-21
 |---|---|---|---|
 | T01 | 无 | 生成 `taskbar-status-plugin.html` 并补映射 / 门禁 | 已做：7 槽 + 6 插件项 + 3 播放槽 + 4 锚点，常态 + teeth 全过 |
 | T02 | 工具迁移 | 旧画布工具链与资产退出，HTML 原型可直接打开 | `verify_prototypes.py --teeth` + `verify_prototype_style.py --teeth` 全红 |
-| T03 | D1 确认 | 用户按编号确认 HTML 原型 | BUG 评论记确认结论 |
-| T04 | T03 | 解除 D2 冻结，按确认版实施 | TG5 绿，产品代码判据重跑 |
+| T03 | D1 确认 | 用户 2026-12-21 20:10「OK」确认 HTML 原型 | 已收口：BUG 评论记确认结论 |
+| T04 | T03 | 解除 D2 冻结；具体 UI 改动按确认版另行立项 / 点名 | 冻结解除已记录；TG5 留待后续代码改动时执行 |

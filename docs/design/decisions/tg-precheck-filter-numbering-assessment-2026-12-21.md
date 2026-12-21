@@ -21,7 +21,7 @@ created: 2026-12-21
 >
 > 本轮命中 `multi-review.md` T2（跨预检 / 筛选 / 编号的整体需求裁定）与 T3（既有判据无法覆盖用户仍可复现的破坏）。三视角独立评审。**本档只交付评审、判据草案与缺陷归档建议，不改产品代码。**
 >
-> **2026-12-21 19:50 NG 更正**：用户指出任务栏缺改代码前原型，方案不可执行。D2 的推荐组合因此冻结；在 `docs/prototypes/taskbar-status-plugin.html` 被用户按编号确认前，不得按 D2-A 或 D2-B 改产品代码。详见 `docs/design/decisions/taskbar-prototype-gate-ng-assessment-2026-12-21.md`。
+> **2026-12-21 20:10 冻结解除**：用户「OK」确认 `docs/prototypes/taskbar-status-plugin.html` 为任务栏唯一目标态，任务栏前置冻结解除。D2 的具体处置（A/B）仍待用户按编号拍板；拍板前不改产品代码。详见 `docs/design/decisions/taskbar-prototype-gate-ng-assessment-2026-12-21.md`。
 
 ---
 
