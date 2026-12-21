@@ -171,7 +171,7 @@ async function main() {
           for (const el of document.querySelectorAll('[data-testid="' + this.sel.row + '"]')) {
             const id = el.getAttribute('data-item-id')
             if (id != null && !seen.has(id)) {
-              seen.set(id, el.getAttribute('data-source') || '')
+              seen.set(id, el.getAttribute('data-origin') || '')
             }
           }
         }
@@ -191,7 +191,8 @@ async function main() {
           ok: true,
           total: Number(scroll.getAttribute('data-total') || NaN),
           count: seen.size,
-          download: [...seen.values()].filter((s) => s === 'download').length,
+          // BUG-1389 后来源真源是 fileFact.origin（managed/legacy），不再是硬编码 data-source。
+          download: [...seen.values()].filter((s) => s === 'managed' || s === 'legacy').length,
         }
       },
       scrollFileListToTop() {
@@ -213,7 +214,7 @@ async function main() {
         header: window.__b299.present(`[data-testid="${s.header}"]`),
         rows: window.__b299.present(`[data-testid="${s.row}"]`),
         grid: window.__b299.present(`[data-testid="${s.grid}"]`),
-        checks: document.querySelectorAll(`[data-testid="${s.list}"] input[type="checkbox"]`).length,
+        checks: document.querySelectorAll('[data-testid^="file-list-check-"]').length,
         selectedRows: document.querySelectorAll(`[data-testid="${s.row}"][data-selected="true"]`).length,
         headerText: (document.querySelector(`[data-testid="${s.header}"]`) || {}).innerText || '',
       }
@@ -248,10 +249,10 @@ async function main() {
     check('⑤ 详情给出名称与可操作入口', afterClick.name.trim().length > 0 && afterClick.actions >= 2,
       `name=${afterClick.name} actions=${afterClick.actions}`)
 
-    await page.evaluate(() => document.querySelector('[data-testid="item-detail-close"]')?.click())
+    await page.evaluate(() => document.querySelector('[data-testid="dialog-close"]')?.click())
     const afterCheck = await page.evaluate(async () => {
       const s = window.__b299.sel
-      const cb = document.querySelector(`[data-testid="${s.row}"] input[type="checkbox"]`)
+      const cb = document.querySelector('[data-testid^="file-list-check-"]')
       if (!cb) return { sel: -1, dialog: -1 }
       cb.click()
       await new Promise((r) => setTimeout(r, 300))
@@ -266,7 +267,7 @@ async function main() {
     // 复位选中：后续断言（尤其「选择模式下打开按钮禁用」）不该受这里影响。
     await page.evaluate(async () => {
       const s = window.__b299.sel
-      document.querySelector(`[data-testid="${s.row}"] input[type="checkbox"]`)?.click()
+      document.querySelector('[data-testid^="file-list-check-"]')?.click()
       await new Promise((r) => setTimeout(r, 250))
     })
 
@@ -317,34 +318,37 @@ async function main() {
 
     await page.screenshot(path.join(OUT, '01_cat_all_list.png'))
 
-    /* ── ⑦ 反证：分类子行仍是网格（互斥类的另一半） ── */
+    /* ── ⑦ 分类子行仍是文件列表（BUG-1389 二次 NG 后的域界限口径） ──
+     * 2026-11-14 起文件域分类不进 tab、不回落媒体库海报墙；cat:video 是
+     * 「受管成品按 kind=video 过滤」的列表。旧判据要求 media-grid，已随域分离退役。 */
     await page.evaluate(() => window.__b299.enterCatVideo())
     const vid = await page.evaluate(() => {
       const s = window.__b299.sel
+      const rows = [...document.querySelectorAll('[data-testid="file-list-row"]')]
       return {
         list: window.__b299.present(`[data-testid="${s.list}"]`),
         grid: window.__b299.present(`[data-testid="${s.grid}"]`),
-        cards: document.querySelectorAll(`[data-testid="${s.grid}"] > *`).length,
+        rows: rows.length,
+        types: rows.map((r) => [...r.querySelectorAll(':scope > span')][2]?.textContent.trim() || ''),
       }
     })
-    check('⑦ 反证：视频分类子行渲染 media-grid（分派挂 cat-all，非恒列表）',
-      vid.grid === 1 && vid.cards > 0, `grid=${vid.grid} cards=${vid.cards}`)
-    check('⑦ 反证：视频分类子行不渲染 file-list', vid.list === 0, `count=${vid.list}`)
+    check('⑦ 视频分类子行渲染受管成品列表且类型一致（域界限）',
+      vid.list === 1 && vid.grid === 0 && vid.rows > 0
+        && vid.types.every((x) => x === vid.types[0]) && vid.types[0].length > 0,
+      `list=${vid.list} grid=${vid.grid} rows=${vid.rows} types=${[...new Set(vid.types)].join('/')}`)
 
-    /* ── ⑨ 文件树子项顺序：剧集在视频之前 ──
-     * 2026-10-15 用户裁定「剧集作为核心」：文件域组织形态以剧集为纲，普通下载的
-     * 扁平视频库次之。判据用 DOM 文档序（compareDocumentPosition），换回去即 FAIL。 */
+    /* ── ⑨ 剧集与视频分类分属两个域 ──
+     * 剧集已独立成一级域（BUG-604 / 2026-10-30 裁定），视频是文件树子项；
+     * 旧「剧集行在视频行之前」的文档序判据已不适用，改为两域互不嵌套。 */
     const order = await page.evaluate(() => {
       const s = document.querySelector('[data-testid="nav-series"]')
       const v = document.querySelector('[data-testid="nav-child-cat-video"]')
       if (!s || !v) return null
-      return {
-        seriesBeforeVideo: !!(s.compareDocumentPosition(v) & Node.DOCUMENT_POSITION_FOLLOWING),
-      }
+      return { distinct: !s.contains(v) && !v.contains(s) }
     })
-    check('⑨ 文件树子项顺序：剧集在视频之前（剧集为核心）',
-      order !== null && order.seriesBeforeVideo === true,
-      order ? `seriesBeforeVideo=${order.seriesBeforeVideo}` : 'rows=missing')
+    check('⑨ 剧集与视频分类分属两个一级/子项域（互不嵌套）',
+      order !== null && order.distinct,
+      order ? `distinct=${order.distinct}` : 'rows=missing')
     await page.screenshot(path.join(OUT, '02_cat_video_grid.png'))
 
     const errs = page.pageErrors()

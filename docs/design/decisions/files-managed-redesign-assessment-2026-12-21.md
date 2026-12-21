@@ -1,13 +1,13 @@
 ---
-status: draft
+status: implemented
 topic: ux
 module: engine+shell
 date: 2026-12-21
-decided-by: 待用户拍板（二次 NG 后重新评估）
-decided-at: —
-landed-in: —
+decided-by: 用户二次 NG（「摆脱当前实现，从需求入手重评；规则与文档必须遵守」）+ 规则裁定 A
+decided-at: 2026-12-21
+landed-in: BUG-1389（3311b1be 评审档 / eb0f85e1 规则与 UI 门禁 / 17b1dc76 实现重写 / feb3ed68 判据重写；本轮陈旧判据对齐）
 scope: 文件管理「全部文件」域：需求重估、目标设计、规则合规、规则自身缺陷、验收判据
-enforced-by: tauri-shell/verify/verify_bug1389_files_managed_content.cjs（待重写）
+enforced-by: tauri-shell/verify/verify_bug1389_files_managed_content.cjs（47 项真栈 + 17 反向牙齿）、scripts/check_ui_rules.py、scripts/check-files-fixture-isolation.py、verify_bug299/334/400/403（已按域界限更新）
 ref: git-bug BUG-1389（二次 NG）；取代 files-managed-content-assessment-2026-12-21.md
 superseded-by: —
 created: 2026-12-21
@@ -111,3 +111,5 @@ created: 2026-12-21
 | **A（推荐）** | 按本档全量执行：先修规则缺陷并提交 → 重写实现（行零按钮/详情唯一动作家/选择条/确认 DialogShell/零媒体请求）→ 重写判据与门禁并登记 | 一次治根；触及规则文档、前后端与门禁，改动面最大，但能证明「按规则可自主发现」 |
 | B | 只重写实现与判据，规则缺陷先记录不修订 | 实现能合规，但规则矛盾仍在，下次仍可能「按规则做也踩雷」；不满足用户「说明规则没问题」的验证要求 |
 | C | 维持上一轮实现，只补判据暴露问题后再逐条修 | 最小改动，但按钮重复/布局/功能问题仍在，用户已二次 NG，不可接受 |
+
+**裁定**：按 A 执行并已落地（`3311b1be` → `eb0f85e1` → `17b1dc76` → `feb3ed68` → 本轮陈旧判据对齐）。B 不满足「说明规则没问题」的验证要求；C 与已报缺陷不得「保持现状」的 `context-actions.md` A3 冲突。

@@ -78,12 +78,15 @@ const dialogActions =
   /data-testid="item-detail-open"/.test(SRC.dialog) &&
   /data-testid="item-detail-reveal"/.test(SRC.dialog) &&
   /data-testid="item-detail-delete"/.test(SRC.dialog)
-/** 编辑入口必须由「非成品」门控（受管成品没有可编辑的库字段）。 */
-const dialogEditGated = /\{!fact && onEdit \?/.test(SRC.dialog)
+/** BUG-1389 二次 NG：受管成品没有可编辑的库字段，详情里不渲染编辑入口（P9）。 */
+const dialogNoEdit = !/item-detail-edit/.test(SRC.dialog) && !/onEdit/.test(SRC.dialog)
 const hintZh = SRC.zh['media.fileList.dblHint'] || ''
 const hintEn = SRC.en['media.fileList.dblHint'] || ''
 const hintNoDouble = !/双击/.test(hintZh) && !/double-?click/i.test(hintEn)
-const revealUnified = /import \{ revealItemPath \} from '\.\.\/\.\.\/lib\/reveal'/.test(SRC.fileList)
+/** 打开目录走 lib/reveal 单通道；入口归详情（P8），列表行零常驻动作。 */
+const revealUnified = /import \{ revealItemPath/.test(SRC.panel)
+  && /void revealItemPath\(/.test(SRC.panel)
+  && !/item-detail-reveal/.test(SRC.fileList)
 
 async function httpOk(url) {
   try {
@@ -101,9 +104,9 @@ async function main() {
   check('S1 FileRow 声明 onOpenDetail', rowHasDetailProp)
   check('S2 面板接线 onOpenDetail + 渲染 ItemDetailDialog', panelWired)
   check('S3 详情动作入口齐全（open/reveal/delete）', dialogActions)
-  check('S3 编辑入口由 !fact 门控', dialogEditGated)
+  check('S3 详情无编辑死入口（成品无库字段）', dialogNoEdit)
   check('S4 提示语不再宣称双击打开', hintNoDouble, `zh="${hintZh}" en="${hintEn}"`)
-  check('S5 行内打开目录走 lib/reveal 单通道', revealUnified)
+  check('S5 打开目录走 lib/reveal 单通道且入口归详情（行内零动作）', revealUnified)
 
   if (failures > 0) {
     console.log('\n源码判据已红，运行时段不再执行（先修实现，别拿页面绿盖过源码红）')
@@ -141,26 +144,23 @@ async function main() {
       { timeoutMs: 20000 },
     )
 
-    /** 挑一行：媒体行（source !== 'download'）与成品行（source === 'download'）。 */
+    /** 文件域只列受管成品（BUG-334/BUG-1389）：挑第一条有 origin 锚的行。 */
     const pick = () =>
       page.evaluate(() => {
         const rows = [...document.querySelectorAll('[data-testid="file-list-row"]')]
-        const media = rows.find((r) => r.getAttribute('data-source') !== 'download')
-        const fact = rows.find((r) => r.getAttribute('data-source') === 'download')
+        const fact = rows.find((r) => ['managed', 'legacy'].includes(r.getAttribute('data-origin') || ''))
         const name = (r) =>
           (r?.querySelector('span.min-w-0.truncate')?.textContent || '').trim()
         return {
-          mediaId: media?.getAttribute('data-item-id') || '',
-          mediaName: name(media),
           factId: fact?.getAttribute('data-item-id') || '',
           factName: name(fact),
           total: rows.length,
         }
       })
     const p = await pick()
-    if (!p.mediaId) {
-      check('存在媒体行（否则 ①③④⑤⑦ 全部无从谈起）', false, `rows=${p.total}`)
-      throw new Error('没有媒体行')
+    if (!p.factId) {
+      check('存在受管成品行（文件域单源；否则 ①②④⑤⑥ 无从谈起）', false, `rows=${p.total}`)
+      throw new Error('没有受管成品行')
     }
 
     const snap = () =>
@@ -171,58 +171,57 @@ async function main() {
         name: (document.querySelector('[data-testid="item-detail-name"]')?.textContent || '').trim(),
         edit: document.querySelectorAll('[data-testid="item-detail-edit"]').length,
         open: document.querySelectorAll('[data-testid="item-detail-open"]').length,
+        reveal: document.querySelectorAll('[data-testid="item-detail-reveal"]').length,
+        delete: document.querySelectorAll('[data-testid="item-detail-delete"]').length,
       }))
 
-    // ① 单击媒体行
+    // ① 单击成品行
     await page.evaluate(async (id) => {
       document.querySelector(`[data-testid="file-list-row"][data-item-id="${id}"]`)?.click()
       await new Promise((r) => setTimeout(r, 350))
-    }, p.mediaId)
+    }, p.factId)
     const s1 = await snap()
     check('① 单击行 ⇒ 打开内容详情', s1.dialog === 1, `dialog=${s1.dialog}`)
     check('① 单击行不改选中（选中只走复选框）', s1.selected === 0, `selected=${s1.selected}`)
     check('① 单击行不打开播放器', s1.viewer === 0, `viewer=${s1.viewer}`)
 
     // ② 标题与行名对齐（行名可能带「缺字节」徽标，取前缀）
-    check('② 详情标题 == 该行名称', p.mediaName !== '' && s1.name.startsWith(p.mediaName.slice(0, 8)),
-      `row="${p.mediaName}" dialog="${s1.name}"`)
+    check('② 详情标题 == 该行名称', p.factName !== '' && s1.name.startsWith(p.factName.slice(0, 8)),
+      `row="${p.factName}" dialog="${s1.name}"`)
 
-    // ⑦ 媒体行详情必须有「编辑信息」（为 ⑥ 提供反证）
-    check('⑦ 媒体行详情有「编辑信息」', s1.edit === 1 && s1.open === 1,
-      `edit=${s1.edit} open=${s1.open}`)
+    // ⑦ 成品行详情是单条动作唯一承载者（P8：打开/定位/删除都在详情，行内零按钮）
+    check('⑦ 成品行详情承载打开/定位/删除、无编辑入口',
+      s1.edit === 0 && s1.open === 1 && s1.reveal === 1 && s1.delete === 1,
+      `edit=${s1.edit} open=${s1.open} reveal=${s1.reveal} delete=${s1.delete}`)
 
-    await page.screenshot(path.join(OUT, '01-media-detail.png'))
+    await page.screenshot(path.join(OUT, '01-file-fact-detail.png'))
 
-    // ③ 关闭
+    // ③ 关闭（DialogShell 唯一关闭控件）
     await page.evaluate(async () => {
-      document.querySelector('[data-testid="item-detail-close"]')?.click()
+      document.querySelector('[data-testid="dialog-close"]')?.click()
       await new Promise((r) => setTimeout(r, 300))
     })
     const s2 = await snap()
     check('③ 关闭 ⇒ 详情消失', s2.dialog === 0, `dialog=${s2.dialog}`)
 
-    // ④ 复选框 = 选中
+    // ④ 复选框 = 选中（共享 RowCheckbox 的 testid 锚点）
     const s3 = await page.evaluate(async (id) => {
-      const cb = document.querySelector(
-        `[data-testid="file-list-row"][data-item-id="${id}"] input[type="checkbox"]`,
-      )
+      const cb = document.querySelector(`[data-testid="file-list-check-${id}"]`)
       cb?.click()
       await new Promise((r) => setTimeout(r, 350))
       return {
         dialog: document.querySelectorAll('[data-testid="item-detail-dialog"]').length,
         selected: document.querySelectorAll('[data-testid="file-list-row"][data-selected="true"]').length,
       }
-    }, p.mediaId)
+    }, p.factId)
     check('④ 复选框 ⇒ 选中 1 行', s3.selected === 1, `selected=${s3.selected}`)
     check('④ 复选框不弹详情', s3.dialog === 0, `dialog=${s3.dialog}`)
 
-    // 复位选中（否则 selectionMode 打开，行内打开按钮会禁用，影响后续动作判据）
+    // 复位选中（选择模式下打开按钮会禁用，影响后续动作判据）
     await page.evaluate(async (id) => {
-      document
-        .querySelector(`[data-testid="file-list-row"][data-item-id="${id}"] input[type="checkbox"]`)
-        ?.click()
+      document.querySelector(`[data-testid="file-list-check-${id}"]`)?.click()
       await new Promise((r) => setTimeout(r, 300))
-    }, p.mediaId)
+    }, p.factId)
 
     // ⑤ 双击不再打开播放器（真双击 = 两次 click + dblclick）
     const s4 = await page.evaluate(async (id) => {
@@ -236,35 +235,14 @@ async function main() {
         dialog: document.querySelectorAll('[data-testid="item-detail-dialog"]').length,
         viewer: document.querySelectorAll('[data-testid="media-viewer"]').length,
       }
-    }, p.mediaId)
+    }, p.factId)
     check('⑤ 双击 ⇒ 仍只有一个详情（覆盖层不叠加）', s4.dialog === 1, `dialog=${s4.dialog}`)
     check('⑤ 双击 ⇒ 播放器仍不打开（「双击打开」已撤销）', s4.viewer === 0, `viewer=${s4.viewer}`)
 
     await page.evaluate(async () => {
-      document.querySelector('[data-testid="item-detail-close"]')?.click()
+      document.querySelector('[data-testid="dialog-close"]')?.click()
       await new Promise((r) => setTimeout(r, 250))
     })
-
-    // ⑥ 受管成品行：详情无「编辑信息」
-    if (p.factId) {
-      const s5 = await page.evaluate(async (id) => {
-        document.querySelector(`[data-testid="file-list-row"][data-item-id="${id}"]`)?.click()
-        await new Promise((r) => setTimeout(r, 350))
-        return {
-          dialog: document.querySelectorAll('[data-testid="item-detail-dialog"]').length,
-          edit: document.querySelectorAll('[data-testid="item-detail-edit"]').length,
-          open: document.querySelectorAll('[data-testid="item-detail-open"]').length,
-          reveal: document.querySelectorAll('[data-testid="item-detail-reveal"]').length,
-        }
-      }, p.factId)
-      check('⑥ 成品行详情可开', s5.dialog === 1, `dialog=${s5.dialog}`)
-      check('⑥ 成品行详情无「编辑信息」（无可编辑库字段）', s5.edit === 0, `edit=${s5.edit}`)
-      check('⑥ 成品行详情仍有打开/定位', s5.open === 1 && s5.reveal === 1,
-        `open=${s5.open} reveal=${s5.reveal}`)
-      await page.screenshot(path.join(OUT, '02-fact-detail.png'))
-    } else {
-      check('⑥ 成品行存在（`/api/files` 有成品才有这一行可验）', false, 'no fact row in cat-all')
-    }
 
     /*
      * 排除 `favicon.ico` 的 404：浏览器对每个页面隐式探测该文件，与产品行为无关

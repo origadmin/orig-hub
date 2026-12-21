@@ -23,8 +23,9 @@
  *  ⑤ 反证：往页面注入一条内部库路径的行 ⇒ 必须被判红（证明 ③ 不是恒绿）
  *
  * ②③ 的路径在 Node 侧按 `/api/files` 的 `roots` 与 `ENGINE_OWNED` 常量实算，
- * 不依赖页面自述；④ 用行上是否带 `data-source="download"` 这个 DOM 锚判定
- * （不靠文案，靠锚点）。
+ * 不依赖页面自述；④ 用行上 `data-origin`（managed/legacy）这个 DOM 锚判定
+ * （BUG-1389 二次 NG 后 `data-source="download"` 硬编码已撤，来源真源是 `fileFact.origin`；
+ * 不靠文案，靠锚点）。
  *
  * 用法：node tauri-shell/verify/verify_bug334_managed_only.cjs
  *   （需 vite :5180 + orig-daemon :19786；栈未起 ⇒ 直接 FAIL 退出，不静默跳过）
@@ -128,7 +129,7 @@ async function main() {
           if (id == null || seen.has(id)) continue
           const name = el.querySelector('span.min-w-0.truncate')?.textContent || ''
           seen.set(id, {
-            source: el.getAttribute('data-source') || '',
+            origin: el.getAttribute('data-origin') || '',
             name: name.replace('缺字节', '').trim(),
             title: el.getAttribute('title') || '',
           })
@@ -179,8 +180,8 @@ async function main() {
     check('③ 续传身份票不得当成品显示', resumeRows.length === 0,
       `resume=${resumeRows.length}${resumeRows.length ? ' 例:' + resumeRows[0] : ''}`)
 
-    const byteLess = collected.rows.filter(([, r]) => r.source !== 'download')
-    check('④ 每一行都带 fileFact 锚（`data-source="download"`）：无「只登记、没字节」的条目',
+    const byteLess = collected.rows.filter(([, r]) => !['managed', 'legacy'].includes(r.origin))
+    check('④ 每一行都带 fileFact 来源锚（`data-origin`）：无「只登记、没字节」的条目',
       byteLess.length === 0, `byteLess=${byteLess.length}`)
 
     const nonMedia = expected.files.filter(
@@ -200,7 +201,7 @@ async function main() {
       if (!scroll) return { injected: false, hit: -1 }
       const row = document.createElement('div')
       row.setAttribute('data-testid', 'file-list-row')
-      row.setAttribute('data-source', 'download')
+      row.setAttribute('data-origin', 'managed')
       row.setAttribute('data-item-id', '-999999')
       // 路径由运行时的受管根拼出（不写死任何盘符：本仓禁机器绝对路径）
       row.title = args.roots[0].replace(/\/+$/, '') + '/' + args.engineDir

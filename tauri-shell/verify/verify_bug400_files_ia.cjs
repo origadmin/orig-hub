@@ -91,65 +91,88 @@ async function main() {
       `headers with search=${b1.headerCount} (期望恰 1 = 顶栏)`,
     )
 
-    // ── B2：输入 → wire q=；清除 → 清空 ──
+    // ── B2：输入 → 文件域本地过滤（零 /api/media/* 请求，BUG-1389）；清除 → 恢复 ──
+    const rowsBefore = await page.evaluate(
+      () => document.querySelectorAll('[data-testid="file-list-row"]').length,
+    )
     await page.evaluate(() => {
       const input = document.querySelector('[data-testid="media-search-input"]')
       const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set
       setter.call(input, 'bug322')
       input.dispatchEvent(new Event('input', { bubbles: true }))
     })
-    const qUrls = await waitForResource(page, 'q=bug322')
-    check('B2_search_issues_q_request', qUrls.length > 0, 'no resource URL with q=bug322')
+    await delay(500)
+    const searched = await page.evaluate(() => ({
+      rows: document.querySelectorAll('[data-testid="file-list-row"]').length,
+      mediaQueries: performance
+        .getEntriesByType('resource')
+        .map((e) => e.name)
+        .filter((u) => /\/api\/media\/items\?/.test(u) && /q=/.test(u)),
+    }))
+    check(
+      'B2_search_filters_file_rows_locally',
+      searched.rows < rowsBefore && searched.mediaQueries.length === 0,
+      `rows ${rowsBefore}->${searched.rows}; mediaQueries=${searched.mediaQueries.length}`,
+    )
     await page.evaluate(() => {
       const btn = document.querySelector('[data-testid="files-global-search-clear"]')
       if (btn) btn.click()
     })
     await delay(400)
-    const cleared = await page.evaluate(
-      () => document.querySelector('[data-testid="media-search-input"]').value,
-    )
-    check('B2_clear_empties_input', cleared === '', `value="${cleared}"`)
+    const cleared = await page.evaluate(() => ({
+      value: document.querySelector('[data-testid="media-search-input"]').value,
+      rows: document.querySelectorAll('[data-testid="file-list-row"]').length,
+    }))
+    check('B2_clear_empties_input', cleared.value === '' && cleared.rows === rowsBefore,
+      `value="${cleared.value}" rows=${cleared.rows}/${rowsBefore}`)
 
-    // ── B3：占用/登记在页脚状态栏（全局 footer）内、footer 贴视口底部 ──
-    // 注意：files-status-bar 是 footer 里垂直居中的 chip，其自身 bottom 自然高于
-    // 视口底 —— 「贴底」判据量的是**所属 footer** 的底边。
+    // ── B3：页脚仍贴视口底部；文件域不再显示媒体库占用/登记读数（BUG-1389 二次 NG 后口径） ──
+    // 旧口径要求 `page-secondary-info` 在 footer 内；文件域现在零 /api/media/* 请求，
+    // LibraryReadout 无 stats ⇒ 不渲染。判据改为「footer 锚点存在 + 文件域零媒体读数」，
+    // 原先的媒体读数断言已随域界限退役（见 files-managed-redesign-assessment §2.3）。
     const b3 = await page.evaluate(() => {
-      const info = document.querySelector('[data-testid="page-secondary-info"]')
-      const bar = info && info.closest('[data-testid="files-status-bar"]')
-      const foot = info && info.closest('footer')
-      if (!info || !bar || !foot) {
-        return { ok: false, detail: 'page-secondary-info/files-status-bar/global footer not found' }
-      }
+      const foot = document.querySelector('footer')
+      if (!foot) return { ok: false, detail: 'global footer not found' }
+      const hasMediaReadout = !!document.querySelector('[data-testid="files-status-bar"]')
       const diff = Math.abs(foot.getBoundingClientRect().bottom - window.innerHeight)
-      return { ok: diff <= 4, detail: `footer bottom diff=${diff}px`, text: info.textContent.trim() }
+      return {
+        ok: diff <= 4 && !hasMediaReadout,
+        detail: `footer bottom diff=${diff}px; mediaReadout=${hasMediaReadout}`,
+        text: foot.textContent.trim(),
+      }
     })
     check('B3_stats_in_bottom_status_bar', b3.ok, b3.detail || '')
     results.B3_text = b3.text
 
-    // ── B4：列头排序 ──
+    // ── B4：列头排序（文件域本地排序，零 /api/media/* 请求） ──
+    const order = () => page.evaluate(() =>
+      [...document.querySelectorAll('[data-testid="file-list-row"]')]
+        .slice(0, 5)
+        .map((r) => r.querySelector('span.min-w-0.truncate')?.textContent || ''),
+    )
     const pressed0 = await page.evaluate(
       () => document.querySelector('[data-testid="file-sort-title"]').getAttribute('aria-pressed'),
     )
+    const orderBefore = await order()
     await page.evaluate(() => document.querySelector('[data-testid="file-sort-title"]').click())
-    const titleUrls = await waitForResource(page, 'sort=title')
+    await delay(300)
     const pressed1 = await page.evaluate(
       () => document.querySelector('[data-testid="file-sort-title"]').getAttribute('aria-pressed'),
     )
-    check('B4_title_sort_click', pressed0 === 'false' && pressed1 === 'true' && titleUrls.length > 0,
-      `pressed ${pressed0}->${pressed1}, sort=title requests=${titleUrls.length}`)
+    const orderTitle = await order()
+    check('B4_title_sort_click',
+      pressed0 === 'false' && pressed1 === 'true' && orderBefore.join('|') !== orderTitle.join('|'),
+      `pressed ${pressed0}->${pressed1}; order ${orderBefore[0]} -> ${orderTitle[0]}`)
 
     await page.evaluate(() => document.querySelector('[data-testid="file-sort-date"]').click())
     await delay(300)
-    const arrowDesc = await page.evaluate(
-      () => document.querySelector('[data-testid="file-sort-date"]').textContent.trim(),
-    )
+    const orderRecent = await order()
     await page.evaluate(() => document.querySelector('[data-testid="file-sort-date"]').click())
     await delay(300)
-    const arrowAsc = await page.evaluate(
-      () => document.querySelector('[data-testid="file-sort-date"]').textContent.trim(),
-    )
-    check('B4_date_toggle_direction', /↓/.test(arrowDesc) && /↑/.test(arrowAsc),
-      `date header "${arrowDesc}" -> "${arrowAsc}"`)
+    const orderOldest = await order()
+    check('B4_date_toggle_direction',
+      orderRecent.join('|') !== orderOldest.join('|'),
+      `date order ${orderRecent[0]} -> ${orderOldest[0]}`)
 
     // ── B5：cat:video 的行集口径 ──
     /*
@@ -194,24 +217,19 @@ async function main() {
       `total=${b5rows.total} badge=${b5rows.badge}`,
     )
 
-    // ── 验牙 T1：把读数节点移出 footer ⇒ B3「在 footer 内」必红 ──
+    // ── 验牙 T1：隐藏 footer ⇒ B3「贴底」必红 ──
     const t1 = await page.evaluate(() => {
-      const info = document.querySelector('[data-testid="page-secondary-info"]')
-      const parent = info.parentElement
-      document.body.appendChild(info)
-      const foot = info.closest('footer')
-      const ok = (() => {
-        if (!foot) return false
-        const diff = Math.abs(foot.getBoundingClientRect().bottom - window.innerHeight)
-        return diff <= 4
-      })()
-      parent.appendChild(info)
-      return { ok }
+      const foot = document.querySelector('footer')
+      if (!foot) return { ok: true }
+      const old = foot.style.display
+      foot.style.display = 'none'
+      const diff = Math.abs(foot.getBoundingClientRect().bottom - window.innerHeight)
+      foot.style.display = old
+      // 返回「B3 仍会判绿」的布尔值；隐藏后 diff>4 ⇒ false ⇒ 牙齿咬住。
+      return { ok: diff <= 4 }
     })
     check('T1_teeth_footer_hidden_trips_B3', t1.ok === false, 'B3 did NOT trip when footer hidden (恒绿!)')
-    await page.evaluate(() => {
-      document.querySelector('[data-testid="files-status-bar"]').style.display = ''
-    })
+    // T1 已在 evaluate 内恢复 footer 原样式；文件域无 files-status-bar，无需额外清理。
 
     // ── 验牙 T2：context-bar 改名 ⇒ B1 断言必红 ──
     await page.evaluate(() => {
