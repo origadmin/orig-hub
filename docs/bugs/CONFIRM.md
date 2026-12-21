@@ -1553,4 +1553,6 @@ sha256：`bin/orig-hub.exe` = `3e4eae0cea0f3aba355794b5aa93595ae1cf20fd9e5670dec
 
 **验证**：`verify_episode_source_preview_direct.cjs` S1–S6/W1/T 全绿 + `--live` 真 DOM 12/12（D0 找到多来源集、D1 点主版本预览无 picker、D2 直接打开查看器）；`verify_bug1069_1071_media_detail.cjs` 13/13；`verify_bug1259_source_regression.cjs` 34/0；`npm run build` 通过；`check-docs` OK、`check-multi-review` 144/144、`check-fcs` 23 契约 0 违规、`check-pollution` 干净、`git diff --check` 干净。
 
-**出 bin**：待执行（前端改动，`bash scripts/deliver.sh`）。
+**出 bin（2026-12-22 02:51，前端改动）**：`bin-update.py probe` occupied=false（dev sidecar 持有但文件未锁）→ `bash scripts/deliver.sh` → `check-delivery: PASS`。sha256：`bin/orig-hub.exe` = `f0fad1d4ae77fdddeb3feee4711ee7377d6b9fab2e2ba4b9044f8a861e6bc498`（旧 `22fb0841...`）；`bin/orig-daemon.exe` = `eab843b890ed08ad7e35d28f29f928fc84d41034ffdc32a36ab15f51fc0a0151`（未改）；`bin/orig-tg.exe` = `102f2f29e39edd4c2194d94bb5c5b9c157de4193a1552026e8ad9843bc5ef047`（未改）。提交 `46b6354c`。
+
+**回填与待确认**：BUG-1395（`5fc78dc`）已追加修复评论，状态 / 标签未动（fixed ≠ closed）。请用户双击 `bin/orig-hub.exe` 验收「各自源 → 预览 → 直接播放，主版本预览不再弹『选择缓存来源』确认框，重缓存的多来源选择仍保留」，并按编号确认 OK / NG。
