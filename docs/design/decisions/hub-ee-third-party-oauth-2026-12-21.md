@@ -1,10 +1,11 @@
 ---
-status: draft
+status: decided
 topic: delivery
 module: engine+shell
 date: 2026-12-21
-decided-by: 用户 2026-12-21「协议形态你先按常见做法定一版，我再看」
-landed-in: 待评审（方案定稿后落 BUG）
+decided-by: 用户 2026-12-21「OK,按规则设计. 1,2 把流程图和验收结果整理成一页评审材料」（确认协议形态与 EE 侧改动边界）
+decided-at: 2026-12-21
+landed-in: 方案已定稿；实现落点见 §3 两侧改动清单（EE 侧 orig-cms-ee 授权端点/后台设置页 + hub 侧 orig-hub 设置分区/授权面板/上传改造），待建 BUG 跟踪
 supersedes: docs/design/decisions/studio-upload-orchestration-2026-12-16.md（账号密码直传形态）
 ---
 
@@ -84,11 +85,13 @@ P6 导出完成 → 上传到 Studio → 用已授权 token 调 initiate→parts
 - **跳转可达**：点击"前往 EE 后台设置"打开的是 EE 后台 OAuth 客户端管理页（真浏览器打开看，不用 401 推断）。
 - **失败分支**：用户拒绝授权 / redirect_uri 不在白名单 / code 过期 → hub 显示明确原因，不静默。
 
-## 5. 待拍板（用户评审本方案）
+## 5. 评审结论（2026-12-21 用户裁定）
 
-1. **协议形态**：是否采纳 OAuth 2.0 Authorization Code + PKCE 作为 v1。
-2. **EE 侧改动边界**：本方案需 EE 侧新增授权端点与后台设置页（改变了旧"studio 零改动"假设）。请确认是否接受 EE 侧改动，还是 hub 侧需另找不依赖 EE 改动的授权形态。
-3. **回环 vs 深链重定向**：v1 采用回环 `127.0.0.1`（RFC 8252 标准）。若后续需多实例/沙箱环境，可补 `orig-hub://oauth/callback` 深链，本期不做。
+1. **协议形态 → 采纳**：OAuth 2.0 Authorization Code + PKCE 作为 v1。用户原话「协议形态你先按常见做法定一版，我再看」→「OK,按规则设计」，确认按本文档 §1 执行。
+2. **EE 侧改动边界 → 接受**：用户确认接受 EE 侧新增授权端点与后台设置页（推翻旧"studio 零改动"假设）。§3 EE 侧四项改动进入实施范围。
+3. **回环 vs 深链重定向 → 按 §1 默认值**：v1 采用回环 `127.0.0.1`（RFC 8252 标准）。用户未另行指定 ⇒ 按方案默认值定案，不回抛；`orig-hub://oauth/callback` 深链留待多实例/沙箱需求出现时再补。
+
+以上三项均为已定案，不再是待拍板项。实施中的方案内执行细节（端点路径命名、scope 字符串、UI 文案）属工程师自决，按 `AGENTS.md §7` 不回抛。
 
 ## 6. 与原 BUG-1379 的关系
 
