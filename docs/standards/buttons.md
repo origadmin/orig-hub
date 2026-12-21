@@ -101,7 +101,7 @@ enforced-by: 共享组件（`components/ui/button.tsx`）+ 验收探针几何断
 | 语言 | 规则 |
 |---|---|
 | 中文 | **理想 ≤4 字，最多不超过 6 字**。超限改用更短动词：「刷新」而非「重新加载全部」。 |
-| 英文/其他 | **另行单列规范**（字符/词口径、是否允许缩写、大小写与空格），不套用中文 4 字。 |
+| 英文/其他 | 动词开头、Sentence case；**≤3 个英文词或 ≤20 字符**（取先到者）；动态数量类同中文例外，须在按钮注释标明。超限改短动词（「Refresh」而非「Reload everything」）。其他语言按同样「短动词 + 可截断」口径，不套用中文 4 字。 |
 
 - 按钮文案必须**表意**（动词/动词+对象），不得为了凑字数而用无意义缩写。
 - 数量类按钮文案须带数量（如「下载选中 3 项」按既有 `download.ingest.downloadSelectedN` 口径，允许略超 6 字，
@@ -113,6 +113,7 @@ enforced-by: 共享组件（`components/ui/button.tsx`）+ 验收探针几何断
 - **每条按钮必须有边框或显式变体底色**（`Button` 的 `outline`/`default`/`destructive` 任一，或
   `border border-border-subtle`）。禁止「`rounded` 无 border + 纯图标」的裸按钮。
 - 纯图标按钮**默认禁止**；确需（空间绝对不足且语义无歧义）须**单独裁定**并在代码注释写明理由与 testid。
+- **唯一例外：对话框关闭 ✕**。`DialogShell` 内置头部右端关闭按钮是 ghost 纯图标（无边框无文字），须带 `aria-label="关闭 <title>"`；仅此形态豁免本条，见 `dialog.md` D3。
 - **带圈 ?（帮助入口）**：全仓统一为**无边框**圆形 —— `rounded-full` + hover 底色
   （`hover:bg-surface-2 hover:text-fg-mid`），**不加** `border`（2026-10-29 用户裁定
   「带圈?不需要边框，这点样式标准需要统一」；先例：入库 Sheet `ingest-sheet-help`，
@@ -128,7 +129,7 @@ enforced-by: 共享组件（`components/ui/button.tsx`）+ 验收探针几何断
   - `xs` = `h-7 px-2 text-[12px]`（更紧的行内工具；**不得与 `sm` 混排在同一动作组**）
   - `default` = `h-9 px-4 text-sm`（主要动作）
   - 字号下限 12px（BUG-363：`xs` 原为 11px 已上调；不得再下调）
-- 命中区 ≥36×36（BUG-327）。
+- 命中区 ≥36×36（BUG-327）：**视觉高度按 token，命中区由共享 `Button` 内置的 `.btn-hit` 伪元素扩展**（`styles.css` 中以 `width:max(100%,36px); height:max(100%,36px)` 居中铺开，不改变布局占位），因此 `sm`(32px)/`xs`(28px) 不违反本条。非 `Button` 的自绘交互控件必须自行达到 ≥36×36 命中区（如 `RowCheckbox` 由行级热区或自身尺寸承载）。
 
 > 历史坑（BUG-541 根因之一）：本节此前写的是「次要按钮 `size="sm"` + `h-7 px-2 text-[11px]`」，
 > 而 token 里 `sm` 早已是 `h-8 px-3 text-xs` —— 标准描述的是**不存在的尺寸**，
@@ -149,7 +150,8 @@ enforced-by: 共享组件（`components/ui/button.tsx`）+ 验收探针几何断
 1. 标题区：标题与功能按钮 `offsetTop` 差值 ≈0（同一行），动作在右。
 2. 中文按钮文案 `length ≤ 6`（理想 ≤4）。
 3. 每条按钮 `border-width ≥ 1px`（或显式变体底色）且 `textContent` 非空。
-4. 反向证伪：出现第二行动作 / 文案 >6 字 / 纯图标无字按钮 ⇒ FAIL。
+4. 命中区：按钮 `getBoundingClientRect` 视觉尺寸按 token；**命中区**用 `elementFromPoint` 在按钮中心上下/左右 18px 处命中同一按钮（或读 `.btn-hit` 伪元素计算尺寸 ≥36×36）。
+5. 反向证伪：出现第二行动作 / 文案 >6 字 / 纯图标无字按钮 / 命中区 <36×36 ⇒ FAIL。
 
 ## 7. 禁止项
 

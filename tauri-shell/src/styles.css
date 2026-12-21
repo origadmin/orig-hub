@@ -10,6 +10,20 @@
   position: absolute;
   inset: -10px -3px;
 }
+/* BUG-1389 / buttons.md §4：共享 Button 的命中区扩展。
+   视觉高度按 token（sm=32px、xs=28px），命中区统一扩到 ≥36×36，不改布局占位。 */
+.btn-hit {
+  position: relative;
+}
+.btn-hit::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: max(100%, 36px);
+  height: max(100%, 36px);
+  transform: translate(-50%, -50%);
+}
 /* BUG-1387：筛选工作台三行统一 h-10（40px）。全局 -10px 伪命中区会越过 40px 行，
    在 `overflow-x-auto` 的剧集条上生成纵向滚动条（上下箭头）；作用域内收到 -8px。 */
 .tg-workbench-row .tg-compact-hit::after {

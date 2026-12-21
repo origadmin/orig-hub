@@ -41,7 +41,9 @@ superseded-by: —
 | 功能普查总账 | `python scripts/scan-features.py --root . --adapter docs/standards/feature-contract/fcs.adapter.json --out-json docs/standards/feature-contract/fcs.registry.json --out-md docs/standards/feature-contract/FEATURE_REGISTRY.md --baseline docs/standards/feature-contract/fcs.registry.baseline.json` | E1–E7 枚举 + B1–B7 断链；HARD 断链与基线比对，新增 HARD 即 FAIL（棘轮）。规则见 `04-ENUMERATION.md`，实测分诊见同目录 `ADAPTER-NOTES.md` | — | — |
 | dev/bin 更新安全 | `python scripts/bin-update.py [probe\|prepare\|apply\|cancel\|watch\|self-test]` | 处理前只读占用探测（文件写锁）/ 同意与取消两条不同路径 / 占用时拒绝替换 / 替换失败回滚 / 全程不杀进程不重启；`self-test` 10/10 | — | — |
 | 并行实例一致 | `python scripts/dev-sandbox.py [create\|list\|drop\|check\|self-test]` | worktree ↔ registry 双向一致 / 端口段不重叠 / 脏树禁止 drop / 主工作树不得注册为实例；`self-test` 9/9 | — | — |
-| 对话门禁关闭契约 | `python scripts/verify_dialog_dismiss.py` | 浮层**禁止点击框外关闭**，遮罩关闭必须 0 ERROR（`docs/standards/dialog.md`） | — | `registry` |
+| 对话门禁关闭契约 | `python scripts/verify_dialog_dismiss.py` | 浮层**禁止点击框外关闭**，遮罩关闭必须 0 ERROR（`docs/standards/dialog.md`）；Esc/可见关闭缺失对裸遮罩为 WARN（存量），使用共享 `DialogShell` 的浮层由原语保证且不再误报（BUG-1389） | — | `registry` |
+| 文件域 UI 规则 | `python scripts/check_ui_rules.py [--self-test]` | 文件域组件禁止 emoji 冒充图标 / 原生 `<button>`（须共享 `Button`）/ 原生 checkbox（须 `RowCheckbox`）/ 10-11px 交互文本；`--self-test` 四类反向证伪各自必须 FAIL（BUG-1389） | — | `registry` |
+| 测试夹具隔离 | `python scripts/check-files-fixture-isolation.py [--self-test]` | `tauri-shell/verify/*.cjs` 对 `/api/downloads` 的 POST 必须带临时 `output_path` 并清理，不得写入受管下载根（BUG-1389） | — | `registry` |
 | 检查清单全绿异常 | `python scripts/bug_checklist_audit.py [--gitbug URL] [--self-test]` | 判定行 ≥100 且 NG=0 ⇒ **ANOMALY** 退出 1；全未判定 / 无判定行给 WARN + 覆盖率缺口（含旧口径行数）。扫 `docs/bugs/CONFIRM.md` 与 git-bug 实体评论（BUG-1339） | — | — |
 | 状态三查 | `scripts/bug_create.py::validate_state_triad` | 状态类正文缺 `## 状态三查`（字段/写入点/读取点/提交派生）或写入点/提交派生无 `file:line` ⇒ 拒收；明确写「不进提交集」合法（BUG-1343） | — | — |
 

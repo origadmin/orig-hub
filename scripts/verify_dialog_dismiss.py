@@ -77,7 +77,10 @@ def scan_file(path: Path) -> tuple[list[tuple[int, str]], list[str]]:
                 continue
             errors.append((i + 1, body.strip()))
 
-    if has_backdrop:
+    # 使用共享 DialogShell 的浮层：Esc 与 ✕ 由原语保证（dialog.tsx），
+    # 不再对本文件里透传的 overlayClassName="fixed inset-0 …" 误报（BUG-1389）。
+    uses_shell = "DialogShell" in text
+    if has_backdrop and not uses_shell:
         if not ESC_RE.search(text):
             warns.append("遮罩弹窗缺少 Escape 关闭（dialog.md D2）")
         if not CANCEL_RE.search(text):

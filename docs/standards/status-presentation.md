@@ -32,6 +32,7 @@ text-[11px] leading-4 tabular-nums
 ```
 
 - 高度基准约 20px（11px 字 + 16px 行高 + 上下各 2px padding）。
+- 11px 是 `style.md` §3 唯一字号档位表中的「状态徽标」档：**列表行内唯一允许 11px 的场景**，除此之外不得出现 11px 文本。
 - 只允许覆盖：`border-*`、`bg-*`、`text-*`（颜色）。
 - **禁止**覆盖：`text-[Npx]`（字号）、`py-*`（纵向 padding）、`leading-*`（行高）、`rounded-*`（圆角）。
 - 语义配色建议：

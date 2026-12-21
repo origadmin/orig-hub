@@ -40,10 +40,12 @@ enforced-by: 共享组件（`components/ui/*`）+ 验收探针几何断言
 - 计数（`count` 可选）：传了才渲染 `text-[11px] font-medium text-fg-strong` 的语义文案；
   `count=0` 不渲染整条。**动作条不传 `count`**（下载域，BUG-1367）——
   裸数字与「可重试/可取消」统计不是操作，不进动作条。
+- **选择生命周期**（2026-12-21 补订）：切换分类 / 切换 tab / 修改搜索词 / 切换筛选条件时**必须清空选择**（默认清空；如保留则必须只保留仍可见项并同步 `count`）。选择条的 `count` 必须等于「当前将对之执行动作的集合大小」，不得用全量选择数冒充（BUG-1389 实测：全选 2 项切分类后仅 1 行可见却仍显示「已选 2 项」）。
+- **清除选择**：`SelectAllButtons` 成对提供全选/全不选，或由行复选框逐条取消；动作条自身不得承载「清除选择」。
 - 内容：**动作条只放真实动作按钮**（对选中集执行写操作）。全选 / 全不选 / 清除选择 /
   计数 / 统计读数属选择管理，不属于动作条；选择由行复选框逐条完成。
   各域动作不同，以 children 传入，组件不内置按钮。
-- 按钮：`size="sm"`（`h-8 px-3 text-[12px]`）；变体按 `buttons.md` §0-2 语义表选（`primary` / `subtle` / `secondary` / `toolbar` / `danger`），不在此处另立一套。
+- 按钮：`size="sm"`（`h-8 px-3 text-[12px]`）；**禁止**在调用点覆盖 `h-*` / `text-[Npx]`（如 `h-7 px-2 text-[11px]`）；变体按 `buttons.md` §0-2 语义表选（`primary` / `subtle` / `secondary` / `toolbar` / `danger`），删除类用 `danger`（`destructive`），不得用 `secondary` + `text-destructive` 冒充。
 - **模态内嵌批量条**（`CacheManagerDialog` 的 `cache-batch-bar` 等）：在对话框内、相对对话框定位，
   套用同一胶囊/边框/背景形态，使视觉与全屏视图一致。
 
@@ -58,8 +60,8 @@ enforced-by: 共享组件（`components/ui/*`）+ 验收探针几何断言
 |---|---|
 | 次要按钮（条内/工具条） | `size="sm"` = `h-8 px-3 text-[12px]`；更紧的行内工具用 `size="xs"` = `h-7 px-2 text-[12px]`（**同一动作组内只用一种**，见 `buttons.md` §1.1） |
 | 主要按钮 | `size="default"`，`h-9 px-4 text-[13px] font-semibold` |
-| 正文 | `text-[13px]`；次要说明 `text-[12px] text-muted`；微标签 `text-[10px]` |
-| 命中区 | 交互元素 ≥36×36（BUG-327）；行内次要动作同样适用。TG 筛选工作台紧凑行例外（BUG-1360 / M39）：视觉行高不变，用 `.tg-compact-hit` 伪元素把可点区扩到 ≥36px，见 `toolbar-content-standard.md` §3 L6 |
+| 字号档位（**唯一真源**，2026-12-21） | 正文 13px（`text-[13px]`）｜次级/说明/列头/单元格/来源列/按钮下限 12px（`text-[12px] text-muted`）｜状态徽标 11px（**仅限** `status-presentation.md` §1 唯一基类，不可覆盖）｜微标签 10px（**仅限**非交互静态元信息，不得用于按钮/可点击文本/状态） |
+| 命中区 | 交互元素 ≥36×36（BUG-327）；共享 `Button` 由 `.btn-hit` 伪元素统一扩展（视觉高度按 token，见 `buttons.md` §4）；自绘控件自行满足或由行级热区承载。TG 筛选工作台紧凑行例外（BUG-1360 / M39）：视觉行高不变，用 `.tg-compact-hit` 伪元素把可点区扩到 ≥36px，见 `toolbar-content-standard.md` §3 L6 |
 | 行选择框 | `h-4 w-4 accent-accent`（**不用** `h-3.5`） |
 | 圆角 | 卡片 `rounded-2xl`；行/块 `rounded-lg`；浮层/胶囊 `rounded-full` |
 

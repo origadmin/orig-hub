@@ -107,6 +107,8 @@ enforced-by: `shell/ContextBar.tsx`（四件套 testid）+ 验收探针几何断
 - 判据：新增任何按钮，必须能一句话回答两问 —— **受体是谁？为什么是这一层，而不是
   上一层/下一层？** 答不上来就是没想清楚，不许写代码。
 
+> 与旧判据冲突时以 P6/P8/P10 为准：BUG-299/305/403 中要求「行内常驻动作按钮」或「在 TG 查看」的断言已按本条退役/改写（见 `files-managed-redesign-assessment-2026-12-21.md` §2.3）。
+
 **P10 「删掉一个入口」必须连它的专用通路一起删。** 只把按钮藏起来、留着一个只服务它的
 `onXxx` / `useMemo` / 序列构造，等于给下一个人留好了重新接上的插头。删完 `tsc` 仍然
 通过（`noUnusedLocals`）才算删干净。
@@ -115,7 +117,7 @@ enforced-by: `shell/ContextBar.tsx`（四件套 testid）+ 验收探针几何断
 
 | 项 | 下限 | 说明 |
 | --- | --- | --- |
-| 正文/次级文字 | **12px** | 10px/11px 一律不合格（BUG-363 已在 `xs` token 层上调） |
+| 正文/次级文字 | **12px** | 字号唯一档位表见 `style.md` §3：正文 13px、次级 12px；11px 仅限 `status-presentation.md` §1 状态徽标基类；10px 仅限非交互静态微标签。按钮/可点击文本/状态文字一律 ≥12px（BUG-363 已在 `xs` token 层上调） |
 | 图标 | lucide 16px（`h-4 w-4`）或 14px（`h-3.5`） | **禁止用 Unicode 字形冒充图标**（`x` `✓` `✕` `↺` 全是反例：形状随字体变、基线不齐） |
 | 图标钮热区 | ≥ 24×24 | 行内次要动作 ≥ 36×36（BUG-327/360），但见 P6：可只在悬停时出现 |
 | `input[type=search]` | 必须隐藏原生 cancel | `::-webkit-search-cancel-button` 不隐藏 = 一个没有 `aria-label`、没有样式的 ✕ 与自绘清除并存（BUG-665） |

@@ -33,7 +33,7 @@ export interface DialogShellProps {
 const OVERLAY = 'fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-6'
 const SHELL = 'w-full max-w-md'
 const CLOSE_BTN =
-  'absolute right-3 top-3 z-30 flex h-8 w-8 items-center justify-center rounded-md text-muted transition-colors hover:bg-surface-2 hover:text-fg-mid focus:outline-none focus:ring-2 focus:ring-accent'
+  'btn-hit absolute right-3 top-3 z-30 flex h-8 w-8 items-center justify-center rounded-md text-muted transition-colors hover:bg-surface-2 hover:text-fg-mid focus:outline-none focus:ring-2 focus:ring-accent'
 
 /**
  * 所有模态弹窗的**唯一外壳原语**（BUG-560）。
