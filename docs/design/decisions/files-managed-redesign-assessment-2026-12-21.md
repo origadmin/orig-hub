@@ -104,6 +104,13 @@ created: 2026-12-21
 | 判据 | 重写 `verify_bug1389`（1200×780、几何/规则/功能/零媒体请求/页脚/0 字节/清选择/DialogShell/牙齿/`--self-test`）；退役/更新陈旧判据 `verify_bug299`(⑦⑨)、`verify_bug403`、`verify_bug1085`(C 段)、`verify_bug305`(文件域 TG)、`verify_bug334`/`verify_bug400`/`verify_bug1367` 视口与锚点；登记 `MANIFEST.md` | `tauri-shell/verify/`、`docs/standards/verify/MANIFEST.md` |
 | 提交/复核 | 每轮英文 commit（`fix:` 带 BUG-1389）；先红后绿；dev 真栈（`VERIFY_DAEMON_BASE=http://127.0.0.1:29786`）复核；更新 `CONFIRM.md` | git |
 
+### 4.1 口径勘误：水印→标记不是已否入口恢复（2026-12-21 用户纠正）
+
+- 用户明确指出「水印→标记」是定稿需求；上一条把 `verify_bug1085` C 段说成「入口不可达，建议恢复媒体库内可达入口」，等于把 M4 已否方案重新包装成建议，属错误口径。
+- 真实问题只有判据：`verify_bug1085` C 段从 `nav-files → files-chevron → nav-child-cat-video` 找 `media-watermark-verdict-select`，把旧媒体网格筛选冒充标记链路；该落点属于文件域，与 S5/M16「文件管理零需求」冲突。
+- 处置边界：C 段保留文件域零筛选实测，改到媒体域剧集详情来源行验证三态标记入口；服务层写入 / 筛选 / 回读继续由 A/B 段与牙齿约束。不恢复文件域筛选，不删水印→标记需求，不把已否方案当作可选方案。
+- 真栈证据：`BUG1085_DAEMON=http://127.0.0.1:29786`、`BUG1085_UI=http://127.0.0.1:5180/` 下 `verify_bug1085 --teeth` = 51/51 PASS、0 SKIP，详见 `docs/bugs/CONFIRM.md` §七十三。
+
 ## 5. 待拍板项
 
 | 选项 | 内容 | 取舍 |

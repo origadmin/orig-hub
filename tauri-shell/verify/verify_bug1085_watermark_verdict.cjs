@@ -1,11 +1,15 @@
 'use strict'
 /**
- * BUG-1085 验收：水印判定三态（人工标注）必须可写、可筛、可见。
+ * BUG-1085 验收：水印判定三态必须可写、可筛、可见；水印→标记链路不回退。
  *
  * A. 静态源码门：三态常量、PATCH/筛选入参、批量标注、卡片/来源/对比徽标全部存在。
  * B. HTTP 真栈：PATCH 1/2、按判定筛选、非法值 422、回退 0、标题零改动。
- * C. CDP 真机：文件视图选择「第三方脏水印」后，目标卡片出现可读徽标；截图留证。
- * D. 反向变异：删掉筛选控件 / 砍掉选项 / 去掉文件域收敛等关键分支，静态契约必须变红。
+ * C. CDP 真机：文件域零内容源筛选；媒体域剧集详情来源行可见三态标记入口并给全三态。
+ * D. 反向变异：删掉筛选控件 / 砍掉选项 / 装回文件域入口等关键分支，静态契约必须变红。
+ *
+ * 口径：S5/M16（2026-12-02 定稿）文件管理零需求；「水印→标记」落点是媒体域来源行 /
+ * ItemEditDialog 候选裁定，不是文件域筛选。旧 C 段从文件域分类找 media 网格筛选，
+ * 把已否的「文件域入口恢复」当成问题，已退役；不得据此删判据或改产品需求。
  *
  * 用法：node tauri-shell/verify/verify_bug1085_watermark_verdict.cjs [--static-only] [--teeth]
  */
@@ -121,9 +125,9 @@ async function httpGate() {
   ok('B1 daemon 列表可达', list.status === 200 && Array.isArray(list.data.items),
     'status=' + list.status)
 
-  // 真机夹具必须是「文件域看得见的成品」：归仓后 media_item.filePath 会变成
-  // `.blobs/<hash>`，只有 `ref` 还保留原始成品路径（BUG-1160）。拿纯库内条目
-  // 做夹具只会证明筛选 API 活着，证明不了用户看到的文件行能一眼见真。
+  // B 段夹具取真实受管成品路径：归仓后 media_item.filePath 会变成 `.blobs/<hash>`，
+  // 只有 `ref` 还保留原始成品路径（BUG-1160）。这里只证明服务层写入 / 筛选 / 回读为真，
+  // 不恢复文件域判定入口：文件域零需求已由 S5/M16 定稿。
   const files = await api('GET', '/api/files?limit=10000&offset=0')
   const fact = (files.data.files || [])
     .filter((f) => f && f.kind === 'video')
@@ -178,7 +182,7 @@ async function httpGate() {
     ok('B13 回读恢复值一致', (final.data.watermarkVerdict ?? 0) === before,
       'got=' + final.data.watermarkVerdict + ' want=' + before)
   }
-  return { id, created }
+  return { id, created, seriesId: target?.seriesId ?? null }
 }
 
 async function cdpGate(fixture) {
@@ -189,76 +193,75 @@ async function cdpGate(fixture) {
   const marked = await api('PATCH', '/api/media/items/' + id, { watermarkVerdict: 2 })
   ok('C0 真机夹具标记为第三方脏水印', marked.status === 200, 'status=' + marked.status)
   const cdp = require(path.join(ROOT, 'tauri-shell/verify/lib/cdp.cjs'))
-  const b = await cdp.launch({ args: ['--disable-web-security'], viewport: { width: 1400, height: 950 } })
+  const b = await cdp.launch({ args: ['--disable-web-security'], viewport: { width: 1200, height: 780 } })
   try {
     const p = await b.newPage()
     await p.goto(UI, { timeout: 60000, waitForRoot: false })
+    const wait = async (fn, timeout = 8000) => {
+      try {
+        await p.waitForFunction(fn, { timeout, intervalMs: 200 })
+        return true
+      } catch (_) {
+        return false
+      }
+    }
+
+    // C0a/C0b：文件域零内容源筛选（M16）。视频分类仍属文件域，旧 C 段在此找筛选是错落点。
     await p.evaluate(() => document.querySelector('[data-testid="nav-files"]')?.click())
-    await new Promise((r) => setTimeout(r, 900))
-    // M16（2026-12-02）：文件管理零需求——工具条不得出现任何内容源标记筛选。
+    await wait(() => !!document.querySelector('[data-testid="file-list"]'), 12000)
+    await new Promise((r) => setTimeout(r, 600))
     const fileHasFilter = await p.evaluate(() => {
       const el = document.querySelector('[data-testid="media-watermark-verdict-select"]')
       return !!el && el.offsetParent !== null
     })
     ok('C0a 文件管理工具条零内容源筛选入口', !fileHasFilter)
-    // 内容源标记的唯一验证落点：媒体库网格分类视图。
-    // 侧栏文件分类默认收起；展开后进「视频」分类。
     await p.evaluate(() => document.querySelector('[data-testid="files-chevron"]')?.click())
     await new Promise((r) => setTimeout(r, 400))
     await p.evaluate(() => document.querySelector('[data-testid="nav-child-cat-video"]')?.click())
-    await new Promise((r) => setTimeout(r, 2200))
-    const gridHasFilter = await p.evaluate(() => {
+    await wait(() => !!document.querySelector('[data-testid="file-list"]'), 12000)
+    await new Promise((r) => setTimeout(r, 600))
+    const catHasFilter = await p.evaluate(() => {
       const el = document.querySelector('[data-testid="media-watermark-verdict-select"]')
       return !!el && el.offsetParent !== null
     })
-    ok('C3 媒体库网格分类视图保留唯一内容源筛选入口', gridHasFilter)
-    await p.evaluate(() => document.querySelector('[data-testid="media-watermark-verdict-select"]')?.click())
-    await new Promise((r) => setTimeout(r, 350))
-    const optionTexts = await p.evaluate(() =>
-      Array.from(document.querySelectorAll('[role="option"]')).map((o) => (o.textContent || '').trim()))
-    ok('C0b 四选项一次给全（全部内容源/未标注/原厂/脏）',
-      optionTexts.length === 4
-      && optionTexts.some((x) => x.includes('全部内容源'))
-      && optionTexts.some((x) => x.includes('未标注'))
-      && optionTexts.some((x) => x.includes('官方'))
-      && optionTexts.some((x) => x.includes('污染')),
-      JSON.stringify(optionTexts))
-    const picked = await p.evaluate(() => {
-      const opts = Array.from(document.querySelectorAll('[role="option"]'))
-      const el = opts.find((o) => (o.textContent || '').includes('污染'))
-      if (!el) return false
-      el.click(); return true
-    })
-    ok('C1 可点选「第三方脏水印」', picked)
-    await p.waitForFunction(
-      () => {
-        const rows = Array.from(document.querySelectorAll('[data-testid="media-card"]'))
-        return rows.length > 0 && rows.every((row) => {
-          const badge = row.querySelector('[data-testid="item-watermark-verdict"]')
-          return badge && badge.getAttribute('data-verdict') === '2'
-            && (badge.textContent || '').includes('脏')
-        })
-      },
-      { timeout: 15000, intervalMs: 200 },
-    )
-    ok('C2 媒体库筛选结果只有脏水印行（真收敛）', true)
-    const dump = await p.evaluate(() => {
-      const rows = Array.from(document.querySelectorAll('[data-testid="media-card"]'))
-      const badges = rows
-        .map((row) => row.querySelector('[data-testid="item-watermark-verdict"]'))
-        .filter(Boolean)
-      const badge = badges.find((el) => el.getAttribute('data-verdict') === '2')
-      return {
-        rows: rows.length,
-        count: badges.length,
-        text: badge?.textContent || '',
-        display: badge ? getComputedStyle(badge).display : 'none',
-      }
-    })
-    ok('C4 徽标可见且非纯 DOM 假象', dump.display !== 'none' && dump.count > 0, JSON.stringify(dump))
-    ok('C5 徽标文案含「脏」', dump.text.includes('脏'), dump.text)
-    fs.mkdirSync(path.join(ROOT, 'verify_shots'), { recursive: true })
-    await p.screenshot(path.join(ROOT, 'verify_shots', 'bug1085-watermark-verdict.png'))
+    ok('C0b 视频分类仍属文件域，零内容源筛选入口', !catHasFilter)
+
+    // C3/C4：「水印→标记」定稿落点在媒体域剧集详情来源行，不在文件域筛选。
+    // 用 dev-only openSeries 钩子命中指定剧集，避免墙分页导致假绿/假红；
+    // 它不是产品入口，产品入口是刚才真实点击过的 nav-series。
+    await p.evaluate(() => document.querySelector('[data-testid="nav-series"]')?.click())
+    const hookReady = await wait(() => Boolean(window.__origPanel && window.__origPanel.openSeries), 15000)
+    ok('C3 媒体域可达剧集详情（dev 验收钩子就绪）', hookReady)
+    const seriesRes = await api('GET', '/api/media/series?limit=30&offset=0')
+    const candidates = [
+      fixture.seriesId,
+      ...(seriesRes.data.items || []).map((s) => s.id),
+    ].filter((n) => Number.isFinite(n) && n > 0)
+    let opened = null
+    for (const sid of candidates.slice(0, 12)) {
+      await p.evaluate((seriesId) => window.__origPanel?.openSeries?.(seriesId), sid)
+      if (!await wait(() => !!document.querySelector('[data-testid="episode-source-primary-row"]'), 7000)) continue
+      await p.evaluate(() => document.querySelector('[data-testid="episode-source-toggle"]')?.click())
+      const expanded = await wait(() => !!document.querySelector('[data-testid="episode-source-primary-actions"]'), 7000)
+      if (expanded) { opened = sid; break }
+    }
+    ok('C4 剧集详情来源行可见功能标记入口', Boolean(opened), 'series=' + JSON.stringify(candidates.slice(0, 12)))
+    if (opened) {
+      await p.evaluate(() => document.querySelector('[data-testid="episode-source-function-marks"]')?.click())
+      await wait(() => !!document.querySelector('[data-testid="episode-source-mark-float"]'), 7000)
+      const marks = await p.evaluate(() => ({
+        float: !!document.querySelector('[data-testid="episode-source-mark-float"]'),
+        original: !!document.querySelector('[data-testid="episode-source-verdict-original"]'),
+        dirty: !!document.querySelector('[data-testid="episode-source-verdict-dirty"]'),
+        clear: !!document.querySelector('[data-testid="episode-source-verdict-clear"]'),
+        inheritedFileFilter: !!document.querySelector('[data-testid="media-watermark-verdict-select"]'),
+      }))
+      ok('C5 水印→标记三态在媒体域一次给全',
+        marks.float && marks.original && marks.dirty && marks.clear && !marks.inheritedFileFilter,
+        JSON.stringify(marks))
+      fs.mkdirSync(path.join(ROOT, 'verify_shots'), { recursive: true })
+      await p.screenshot(path.join(ROOT, 'verify_shots', 'bug1085-watermark-function-marks.png'))
+    }
   } finally {
     await b.close()
     const reset = await api('PATCH', '/api/media/items/' + id, { watermarkVerdict: before })

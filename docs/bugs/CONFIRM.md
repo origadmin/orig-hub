@@ -1350,4 +1350,12 @@ release 自动拉起未完成健康验证：壳进程 UP，但 `/api/config` 与
 
 **验收实数**：重写后的 `verify_bug1389` 静态 21/21 + 17 个反向牙齿、真栈（1200×780）26/26，共 `RESULT pass=47 fail=0`（几何、字号、lucide、零媒体请求、选择生命周期、D7/Esc、0 字节、取消不误删逐项实测）；`verify_bug299` / `verify_bug334` / `verify_bug400` / `verify_bug403` 按域界限更新后均 ALL PASS；`verify_bug399`、BUG-859、BUG-1367 回归通过；`check_ui_rules --self-test`、`check-files-fixture-isolation` self-test、`check-docs`、`check-fcs` 21 contracts 0 violations、`check-multi-review` 45/45、`cargo test -p orig-daemon files::` 8/8、`tauri-shell npm run build` 通过。期间 dev 与 release 同开导致 media store 只读、媒体路由未注册（`/api/media/stats` 404），按 `hub.py` 停 release 后 dev 路由恢复，验证结束需恢复 release。
 
-**仍未清的既有债（非本轮引入，逐项可查）**：`check_ui_entries.py` 仍有 238 个存量未登记入口（本轮新增 8 个全部已登记）；`verify_dialog_dismiss.py` 8 项存量 WARN；`verify_bug1085` 真机 C 段仍按旧媒体网格导航，域分离后该入口不可达；`check_ui_entries.py` 与 `audit_surfaces.py` 的基线化尚未做。未出 bin。
+**仍未清的既有债（非本轮引入，逐项可查）**：`check_ui_entries.py` 仍有 238 个存量未登记入口（本轮新增 8 个全部已登记）；`verify_dialog_dismiss.py` 8 项存量 WARN；`check_ui_entries.py` 与 `audit_surfaces.py` 的基线化尚未做。未出 bin。
+
+## 七十三、2026-12-21 用户纠正：水印→标记是定稿需求，不是已否入口恢复
+
+上一条把 `verify_bug1085` 真机 C 段说成「入口不可达，建议恢复媒体库内可达入口」，用户当场判错：「水印->标记，这是定稿需求；方案是已否的拒绝方案，如果没有详细理由推翻，这就是功能回退」。按 `docs/design/specs/feature-media-sources.md` S5/M4/M16、`docs/design/specs/feature-watermark-function-marks.md` WM10–WM14 与 `docs/design/decisions/watermark-detection-plugin-assessment-2026-12-02.md` WM5/WM6 回查：用户链路是「视频 → 水印识别候选 → 人工判定/标记 → 徽标/筛选读数」，不是恢复文件域筛选；M4 的「文件域入口必须恢复」已被 M16 推翻。
+
+**真正的问题只有一个**：`verify_bug1085` C 段仍从 `nav-files → files-chevron → nav-child-cat-video` 找 `media-watermark-verdict-select`，把旧媒体网格筛选落点冒充水印→标记链路；该导航落在文件域，与 S5/M16「文件管理零需求」直接冲突。产品需求没有被推翻，已否方案也不得重新包装成建议。
+
+**处置**：`tauri-shell/verify/verify_bug1085_watermark_verdict.cjs` C 段退役旧网格断言，保留文件域零筛选实测（含 `nav-child-cat-video` 分类仍为零入口），改到媒体域剧集详情来源行验证功能标记入口与三态一次给全；服务层可写/可筛/回读由 B 段与静态牙齿继续约束。dev 真栈（`BUG1085_DAEMON=http://127.0.0.1:29786`、`BUG1085_UI=http://127.0.0.1:5180/`）跑 `verify_bug1085 --teeth` = **51/51 PASS，0 SKIP**。未改产品功能入口，未恢复已否文件域方案。
