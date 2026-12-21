@@ -356,6 +356,7 @@
 | `docs/design/decisions/ee-export-p6-2026-09-25.md` | governance | docs | draft | 2026-09-25 | 否 | 无 |
 | `docs/design/decisions/empty-series-selfheal-gate-2026-12-07.md` | media-library | engine | decided | 2026-12-07 | 否 | 活库清理（44 剧集 / 24 死分集）+ 墓碑补齐 + 启动自愈字节闸 + 行为判据；dev 真栈验证四部复活剧集删除后不再出现 |
 | `docs/design/decisions/episode-cover-and-layout-2026-09-29.md` | media-episode | shell | draft | 2026-09-29 | 否 | 无（本文不改动任何源码） |
+| `docs/design/decisions/episode-delete-play-ingest-logic-chain-assessment-2026-12-22.md` | media-library | engine+shell | draft | 2026-12-22 | 否 | 无 |
 | `docs/design/decisions/episode-frame-poster.md` | media-library | shell | decided | 2026-11-06 | 否 | tauri-shell/src/lib/seriesFrame.ts · tauri-shell/src/components/media/SeriesDetail.tsx |
 | `docs/design/decisions/episode-internal-ia-v2-2026-09-29.md` | media-episode | engine+shell | draft | 2026-09-29 | 否 | 无 |
 | `docs/design/decisions/episode-internal-ia.md` | media-episode | engine+shell | draft | — | 否 | 无 |
