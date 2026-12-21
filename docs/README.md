@@ -429,6 +429,7 @@
 | `docs/design/decisions/tg-plugin-reference-migration-correction-2026-11-19.md` | governance | engine+shell | decided | 2026-11-19 | 否 | docs/design/decisions/module-restructure-2026-10-13/08-plugin-architecture.md；BUG-1095 |
 | `docs/design/decisions/tg-plugin-reference-migration-plan-2026-11-19.md` | governance | engine+shell | draft | 2026-11-19 | 否 | 待落地：orig-daemon plugins/routes/state、shell TemplateRenderer/PluginPage/api/daemon、orig-tg 适配层 |
 | `docs/design/decisions/tg-pre-download-media-inspection-2026-12-08.md` | tg | engine+shell | draft | 2026-12-08 | 否 | 本档（方案评估，不改产品代码） |
+| `docs/design/decisions/tg-precheck-filter-numbering-assessment-2026-12-21.md` | tg | engine+shell | draft | 2026-12-21 | 否 | 无（本轮只做需求级评审、判据草案与缺陷归档；不授权产品代码） |
 | `docs/design/decisions/tg-rescan-refresh-consolidation-2026-12-16.md` | tg | shell | decided | 2026-12-16 | 否 | BUG-1364 / M37：顶部刷新补订阅列表重扫，删节头「重新扫描订阅」，收藏上移到该按钮位 |
 | `docs/design/decisions/tg-saved-link-deep-ingest-forensics-2026-12-08.md` | tg | engine+shell | decided | 2026-12-08 | 否 | BUG-1269 证据追加 + 方案裁定「一步到位优先，触发明确失败条件才折中」；代码按 Full 方案开工 |
 | `docs/design/decisions/tg-saved-shortcut-layout-reassessment-2026-12-16.md` | tg | shell | decided | 2026-12-16 | 否 | BUG-1364 / M36：收藏由订阅分组末行改为左栏第二区节头下方独立常驻行；A 方案已实施 |
