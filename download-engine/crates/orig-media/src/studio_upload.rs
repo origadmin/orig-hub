@@ -287,10 +287,10 @@ fn to_wire(p: &Path) -> String {
 #[serde(rename_all = "camelCase")]
 pub struct StudioUploadReq {
     pub base_url: String,
-    pub username: String,
-    pub password: String,
     /// P6 导出根目录（含 manifest.json）。
     pub export_dir: String,
+    // BUG-1390：账号密码字段已移除。登录态来自设置 → EE 授权分区建立的 token
+    // （crate::oauth_client::current_token()），不再由请求体传入。
 }
 
 /// `POST /api/media/studio/upload`：同步跑完整批并返回逐文件结果。
@@ -322,6 +322,16 @@ pub async fn studio_upload(
             &format!("manifest.json invalid: {e}"),
         )
     })?;
+    // BUG-1390：登录态来自 EE 授权分区建立的 token，不再由请求体收账号密码。
+    let token = match crate::oauth_client::current_token() {
+        Some(t) => t.access_token,
+        None => {
+            return Err(crate::routes::ApiError::new(
+                axum::http::StatusCode::UNAUTHORIZED,
+                "EE not connected: open Settings → EE connection to authorize first",
+            ))
+        }
+    };
     let mut contents = BTreeMap::new();
     for s in &manifest.series {
         let path = root.join(&s.content_path);
@@ -343,11 +353,11 @@ pub async fn studio_upload(
     let plan = build_upload_plan(root, &manifest, &contents, 1, &|p: &Path| sha256_file(p).ok());
     let auth = StudioAuth {
         base_url: req.base_url,
-        username: req.username,
-        password: req.password,
+        username: String::new(),
+        password: String::new(),
     };
     let noop = |_: &UploadRunItem| {};
-    let result = run_upload(&reqwest::Client::new(), &auth, &plan, &noop).await;
+    let result = run_upload(&reqwest::Client::new(), &auth, &token, &plan, &noop).await;
     Ok(axum::Json(result).into_response())
 }
 
@@ -478,12 +488,12 @@ async fn post_json(
     Ok(text)
 }
 
-/// 把 G4 计划真跑成 studio 上传。单文件失败进结果，不中断整批。
-///
-/// `progress` 只在文件终态回调（成功或失败），不制造高频轮询；凭据只在本次调用内。
+/// 把 G4 计划真跑成 studio 上传（BUG-1390：用 EE 授权分区建立的 token）。
+/// 单文件失败进结果，不中断整批；`progress` 只在文件终态回调。
 pub async fn run_upload(
     client: &reqwest::Client,
     auth: &StudioAuth,
+    token: &str,
     plan: &UploadPlan,
     progress: &(dyn Fn(&UploadRunItem) + Send + Sync),
 ) -> UploadRunResult {
@@ -491,39 +501,17 @@ pub async fn run_upload(
 
     let mut result = UploadRunResult { failures: plan.failures.clone(), ..Default::default() };
     let base = auth.base_url.trim().trim_end_matches('/').to_string();
-    let signin_url = format!("{base}/api/v1/auth/signin");
-    let signin_text = match post_json(
-        client,
-        &signin_url,
-        None,
-        signin_body(&auth.username, &auth.password),
-    )
-    .await
-    {
-        Ok(t) => t,
-        Err(e) => {
-            result.failures.push(UploadFailure {
-                series_id: 0,
-                episode_id: 0,
-                local_path: base,
-                reason: format!("signin failed: {e}"),
-            });
-            return result
-        }
-    };
-    let token = match parse_signin_token(&signin_text) {
-        Ok(t) => t,
-        Err(e) => {
-            result.failures.push(UploadFailure {
-                series_id: 0,
-                episode_id: 0,
-                local_path: base,
-                reason: e,
-            });
-            return result
-        }
-    };
-    // Bearer token 只在内存里，整批复用一次登录结果。
+    // 无 token 属前置失败：整批不发起，明确原因（生产路径 studio_upload 已先返回 401）。
+    if token.trim().is_empty() {
+        result.failures.push(UploadFailure {
+            series_id: 0,
+            episode_id: 0,
+            local_path: base,
+            reason: "EE token missing: connect EE in Settings first".to_string(),
+        });
+        return result
+    }
+    // Bearer token 只在内存里，整批复用；来自 EE 授权，不在此处收账号密码。
     let auth_header = format!("Bearer {token}");
 
     for item in &plan.items {
@@ -623,6 +611,41 @@ pub async fn run_upload(
         progress(&run_item);
     }
     result
+}
+
+/// 兼容 wrapper（BUG-1390 / deprecated）：账号密码直传已经废弃，仅保留给存量
+/// BUG-1379 单测与编排判据使用，生产路径 `studio_upload()` 一律走
+/// `run_upload_with_token()`（读 EE 授权 token）。一个版本后移除。
+#[deprecated(note = "BUG-1390: use run_upload with EE-authorized token")]
+pub async fn run_upload_legacy(
+    client: &reqwest::Client,
+    auth: &StudioAuth,
+    plan: &UploadPlan,
+    progress: &(dyn Fn(&UploadRunItem) + Send + Sync),
+) -> UploadRunResult {
+    let mut result = UploadRunResult { failures: plan.failures.clone(), ..Default::default() };
+    let base = auth.base_url.trim().trim_end_matches('/').to_string();
+    let signin_url = format!("{base}/api/v1/auth/signin");
+    let signin_text = match post_json(client, &signin_url, None, signin_body(&auth.username, &auth.password)).await {
+        Ok(t) => t,
+        Err(e) => {
+            result.failures.push(UploadFailure {
+                series_id: 0, episode_id: 0, local_path: base,
+                reason: format!("signin failed: {e}"),
+            });
+            return result
+        }
+    };
+    let token = match parse_signin_token(&signin_text) {
+        Ok(t) => t,
+        Err(e) => {
+            result.failures.push(UploadFailure {
+                series_id: 0, episode_id: 0, local_path: base, reason: e,
+            });
+            return result
+        }
+    };
+    run_upload(client, auth, &token, plan, progress).await
 }
 
 #[cfg(test)]
@@ -880,7 +903,7 @@ mod tests {
         };
         let progressed = Arc::new(Mutex::new(Vec::new()));
         let sink = progressed.clone();
-        let result = run_upload(&reqwest::Client::new(), &auth, &plan, &move |it: &UploadRunItem| {
+        let result = run_upload_legacy(&reqwest::Client::new(), &auth, &plan, &move |it: &UploadRunItem| {
             sink.lock().unwrap().push(it.clone());
         })
         .await;

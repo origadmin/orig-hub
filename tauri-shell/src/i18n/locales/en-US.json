@@ -2279,5 +2279,16 @@
   "tg.watermarkIngestConfirmTitle": "Confirm whether to accept this watermark",
   "tg.watermarkIngestConfirmBody": "Watermark marks were detected on the following {n} item(s). Confirm before ingesting.",
   "tg.watermarkIngestAccept": "Accept and ingest",
-  "tg.watermarkIngestCancel": "Cancel, do not ingest"
+  "tg.watermarkIngestCancel": "Cancel, do not ingest",
+  "sec.eeConnection": "EE connection",
+  "sec.eeConnection.desc": "Connect to EE via third-party authorization (OAuth 2.0)",
+  "ee.baseUrl": "EE site address",
+  "ee.openSettings": "Open EE admin settings",
+  "ee.connect": "Connect EE",
+  "ee.connecting": "Connecting…",
+  "ee.disconnect": "Disconnect",
+  "ee.connectedAs": "Connected to EE ({user})",
+  "ee.notConnected": "Not connected to EE",
+  "ee.needBaseUrl": "Enter the EE site address first",
+  "media.studioUpload.authHint": "Upload uses the account connected in Settings → EE connection; authorize there first."
 }

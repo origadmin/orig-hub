@@ -85,6 +85,7 @@ import {
   type TgCredentialSource,
 } from './tg/TgCredentialPanel'
 import { TG_PLUGIN_ID } from '../api/daemon'
+import { EEConnectionPanel } from './settings/EEConnectionPanel'
 import type { SettingsSection } from '../nav'
 
 /**
@@ -112,6 +113,8 @@ const SECTIONS: { id: SettingsSection; labelKey: string; descKey: string }[] = [
   // BUG-578：`engine` + `telegram` 收敛为统一的「插件管理」——全部插件
   // （service + binary）的状态与动作只有一个家（用户裁定，参考 FluxDown）。
   { id: 'plugins', labelKey: 'sec.plugins', descKey: 'sec.plugins.desc' },
+  // BUG-1390：EE 第三方授权连接设置（OAuth 2.0 Auth Code + PKCE）。
+  { id: 'eeConnection', labelKey: 'sec.eeConnection', descKey: 'sec.eeConnection.desc' },
   { id: 'share', labelKey: 'sec.share', descKey: 'sec.share.desc' },
   { id: 'about', labelKey: 'sec.about', descKey: 'sec.about.desc' },
 ]
@@ -3945,6 +3948,9 @@ export function SettingsPanel({
             与共享域页读同一份 /api/share/status。目标级（M6 / BUG-303）不在本轮，
             未实现即不渲染，不再放「即将推出」占位文案（AGENTS.md §5 禁止）。
           */}
+          {/* BUG-1390：EE 第三方授权（OAuth 2.0 Auth Code + PKCE）连接入口。 */}
+          {activeTab === 'eeConnection' && <EEConnectionPanel />}
+
           {activeTab === 'share' && <ShareSettings onOpenShare={onOpenShare} />}
 
           {/* BUG-1283（方案 D）：内容类型是可增删改的列表，新增类型零代码改动。 */}

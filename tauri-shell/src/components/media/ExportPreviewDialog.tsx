@@ -59,10 +59,8 @@ export function ExportPreviewDialog(props: {
   const [exporting, setExporting] = useState(false)
   const [exportResult, setExportResult] = useState<ExportBundleResult | null>(null)
 
-  // BUG-1379 / G6：凭据只在本次弹窗内存里，不写 hub 配置；发送后立即清密码。
+  // BUG-1390：EE 授权走系统凭据库（设置 → EE 授权），弹窗不再收账号密码。
   const [studioBase, setStudioBase] = useState('')
-  const [studioUser, setStudioUser] = useState('')
-  const [studioPass, setStudioPass] = useState('')
   const [studioBusy, setStudioBusy] = useState(false)
   const [studioResult, setStudioResult] = useState<StudioUploadResult | null>(null)
 
@@ -145,15 +143,12 @@ export function ExportPreviewDialog(props: {
     try {
       const r = await studioUpload({
         baseUrl: studioBase.trim(),
-        username: studioUser,
-        password: studioPass,
         exportDir: exportResult.exportDir,
       })
       setStudioResult(r)
     } catch (e) {
       onError(e instanceof Error ? e.message : String(e))
     } finally {
-      setStudioPass('')
       setStudioBusy(false)
     }
   }
@@ -264,30 +259,15 @@ export function ExportPreviewDialog(props: {
                   data-testid="studio-upload-base"
                 />
               </label>
-              <label className="flex flex-col gap-1 text-[11px] text-muted">
-                {t('media.studioUpload.username')}
-                <input
-                  className="h-8 rounded border border-border-subtle bg-surface px-2 text-[12px] text-fg-strong"
-                  value={studioUser}
-                  onChange={(e) => setStudioUser(e.target.value)}
-                  data-testid="studio-upload-user"
-                />
-              </label>
-              <label className="flex flex-col gap-1 text-[11px] text-muted">
-                {t('media.studioUpload.password')}
-                <input
-                  type="password"
-                  className="h-8 rounded border border-border-subtle bg-surface px-2 text-[12px] text-fg-strong"
-                  value={studioPass}
-                  onChange={(e) => setStudioPass(e.target.value)}
-                  data-testid="studio-upload-password"
-                />
-              </label>
             </div>
+            {/* BUG-1390：授权状态由设置 → EE 授权分区统一承载；此处只读提示，不收凭据。 */}
+            <p className="mt-2 text-[11px] text-muted" data-testid="studio-upload-auth-hint">
+              {t('media.studioUpload.authHint')}
+            </p>
             <Button
               size="sm"
               className="mt-2 h-7 px-3 text-[11px]"
-              disabled={studioBusy || !studioBase.trim() || !studioUser || !studioPass}
+              disabled={studioBusy || !studioBase.trim()}
               onClick={doStudioUpload}
               data-testid="studio-upload-run"
             >

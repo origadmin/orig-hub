@@ -1902,11 +1902,50 @@ export interface StudioUploadResult {
   failures: StudioUploadFailure[]
 }
 
-/** POST /api/media/studio/upload — 凭据按请求传入，不落 hub 配置。 */
+/** BUG-1390：EE 后台 OAuth 客户端管理页路径（与 EE 仓 BUG-493 契约一致）。 */
+export const EE_ADMIN_CLIENTS_PATH = '/admin/settings/oauth/clients'
+
+/** BUG-1390：EE 授权状态。token 只在系统凭据库，前端只读状态与用户标识。 */
+export interface EEConnectionState {
+  connected: boolean
+  user?: string
+  baseUrl?: string
+}
+
+/** GET /api/ee/status — 读当前 EE 授权状态。 */
+export async function eeStatus(): Promise<EEConnectionState> {
+  const res = await fetch(`${mediaBase()}/api/ee/status`)
+  if (!res.ok) return { connected: false }
+  return (await res.json()) as EEConnectionState
+}
+
+/** POST /api/ee/connect — 发起 PKCE 授权码流（引擎起回环监听、换 token、存凭据库）。 */
+export async function eeConnect(baseUrl: string): Promise<EEConnectionState> {
+  const res = await fetch(`${mediaBase()}/api/ee/connect`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ baseUrl }),
+  })
+  if (!res.ok) {
+    let msg = `${res.status} ${res.statusText}`
+    try {
+      const b = (await res.json()) as { error?: string }
+      if (b?.error) msg = b.error
+    } catch { /* 保留状态码文案 */ }
+    throw new Error(msg)
+  }
+  return (await res.json()) as EEConnectionState
+}
+
+/** POST /api/ee/disconnect — 撤销 token 并清凭据库。 */
+export async function eeDisconnect(): Promise<void> {
+  const res = await fetch(`${mediaBase()}/api/ee/disconnect`, { method: 'POST' })
+  if (!res.ok) throw new Error(`${res.status} ${res.statusText}`)
+}
+
+/** POST /api/media/studio/upload — BUG-1390：改用已授权 token，不再收账号密码。 */
 export async function studioUpload(body: {
   baseUrl: string
-  username: string
-  password: string
   exportDir: string
 }): Promise<StudioUploadResult> {
   const res = await fetch(`${mediaBase()}/api/media/studio/upload`, {

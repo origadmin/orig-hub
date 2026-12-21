@@ -30,6 +30,8 @@ pub mod library_organize;
 pub mod media;
 pub mod monitor;
 pub mod mp4index;
+// BUG-1390：EE 第三方授权客户端（OAuth 2.0 Auth Code + PKCE）。
+pub mod oauth_client;
 pub mod och;
 pub mod organize;
 pub mod own_store;
