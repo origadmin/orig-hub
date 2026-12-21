@@ -1481,3 +1481,13 @@ sha256：`bin/orig-hub.exe` = `3e4eae0cea0f3aba355794b5aa93595ae1cf20fd9e5670dec
 **实现与验证**：`TgFilterPanel.tsx:1765` 加 `flex-1 min-w-0`（最小 diff）。判据先行证红：`verify_bug1387_tg_panel_capacity.cjs` 加真 DOM 宽度撑满断言 + teeth 3 条反向（证红时 teeth 3 FAIL + exit 1、live 2 FAIL + exit 1），并修正其 `--live` 异步竞态、改用确定性夹具「红尘之殇」；修复后 teeth 8/8、live 20/20 全绿，另修「无纵向滚动」同时复绿。三档视口复核内层宽度 = 可用宽（936/396/213），多槽夹具「为母则淫」在 viewport 900 内层 `w=396=可用宽`、`scrollW=549` 走横向滚动、父容器 420px 未撑破。回归 `verify_tg_filter_count_source` PASS + teeth 5/5、`verify_bug1360` 9/9、`verify_bug1388` 7/7、`verify_bug1368` 11/11；`npm run build` 通过；`check-docs` OK、`check-fcs` 22 契约 0 违规、`check-multi-review` 108/108、`git diff --check` 干净。规格 §9.13、契约 D5 补内层宽度口径。
 
 **回填与待确认**：BUG-1387（`f1f7242`）、BUG-1391（`68365a2`）各追加修复评论，状态 / 标签未动（fixed ≠ closed）。本轮改动**尚未出 bin**，待出 bin 后用户双击 `bin/orig-hub.exe` 桌面态验收剧集条是否撑满整行、右侧无留白，并按编号确认 OK / NG。
+
+## 八十三、2026-12-22 BUG-1392：媒体库点 #标签筛选→下钻详情→返回后标签丢失、内容锁死
+
+用户报「内容切换出问题了,点#标签过滤->点击过滤内容,返回->标签丢失,内容锁死,正常内容无法显示」。真栈复现（dev 5180，点 `#AI短剧`）：全量 `chips=[] cards=137` → 点标签 `chips=["AI短剧"] cards=42` → 下钻详情 `chips=[]` → 返回 `chips=[] cards=42`（标签与清除 X 消失，内容仍锁在过滤子集）。命中 `multi-review.md` T3 判据假绿 + AGENTS.md §4 双写，三视角评审档 `tag-filter-back-lock-assessment-2026-12-22.md`，主理人自行定案 R4-A，新建 BUG-1392（`394e961`）。
+
+**根因归一**：标签筛选真源 `MediaLibraryPanel.tsx:591 activeTagId`（下钻不卸载）与投影 `useFilesSearch.chips` 有两个写入出口——面板推送 effect 按真源推、`FilesGlobalSearch.tsx:90` 卸载无条件 `setChips([], null)` 清；且推送 effect 依赖不含 `view`，下钻时搜索框卸载清空投影，返回时真源未变故不重推。于是真源锁在 42 条、标签 chip 与清除 X 消失，用户既看不到标签也无法清除回全量。
+
+**实现与验证**：chips 唯一写入出口收敛到 `MediaLibraryPanel` 推送 effect，依赖加 `view`，`view === 'seriesDetail'` 推空并撤回调、返回 `series` 按真源重推；`FilesGlobalSearch` 卸载只 `clear()` input/committed，不写 chips。真源 `activeTagId` 不动。判据先行证红（`verify_bug1392_tag_filter_back.cjs --live` 旧实现 4 passed / 5 failed，L3 `chips=[] cards=42 hasClear=false`；`--teeth` 2 failed），修复后 static 4/4、`--teeth` 4/4、`--live` 9/9（L3 返回 chips 恢复同名标签、清除 X 存在、卡片=42；L4 点 X 恢复 137）。`npm run build` 通过；`check-docs` OK、`check-fcs` 22 契约 0 违规、`check-multi-review` 117/117、`git diff --check` 干净。回归 `verify_bug1334` 8/8；存量欠账（非本轮引入、HEAD 同失败，如实记录）：`verify_bug1028_filter_chips` 1 条断言 chip 以 `#` 开头与 BUG-1334 定稿冲突、`verify_bug1257_filter_state_not_clear` 4 条 TG 域欠账。
+
+**回填与待确认**：BUG-1392（`394e961`）已追加修复评论，状态 / 标签未动（fixed ≠ closed）。本轮改动**尚未出 bin**，待出 bin 后用户双击 `bin/orig-hub.exe` 验收「点标签→进详情→返回」标签仍在、可一键清除回全量，并按编号确认 OK / NG。

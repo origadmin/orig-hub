@@ -15,7 +15,9 @@ import { TokenSearchInput } from '../components/ui/token-search-input'
  *     `fmode === 'cat-all' || fileCategoryOf(fmode) !== null`；剧集墙 `lib-series` 同样挂）。
  *  2. **不进 ContextBar 本体订阅** —— `input` 是高频值，只有本叶子订阅；
  *     提交给面板的只有防抖后的 `committed`（AGENTS.md §5）。
- *  3. **切离即清空** —— unmount 清 store（input+committed+chips），关键词与筛选不跨视图遗留。
+ *  3. **切离即清空自己的高频输入** —— unmount 清 store 的 input/committed；
+ *     `chips` 投影的唯一写入出口在 `MediaLibraryPanel` 推送 effect（BUG-1392），
+ *     这里不写 chips，避免下钻详情→返回时把真源仍在的标签投影清成空（标签丢失、内容锁死）。
  *
  * **BUG-1028（筛选必须在框里有体现，清除只认框里的 X）**：
  *  - 面板把当前筛选（标签 / 内容类型 / 收藏）推成 `chips`，这里内联渲染成一枚枚可移除的标记 ——
@@ -83,11 +85,10 @@ export const FilesGlobalSearch = memo(function FilesGlobalSearch() {
     clearAllFilters?.()
   }
 
-  /** 切离 items 视图即清空（关键词与筛选 chips 都不跨视图遗留）。 */
+  /** 切离只清本框的高频输入；chips 归面板推送 effect 单一出口（BUG-1392）。 */
   useEffect(
     () => () => {
       useFilesSearch.getState().clear()
-      useFilesSearch.getState().setChips([], null)
     },
     [],
   )

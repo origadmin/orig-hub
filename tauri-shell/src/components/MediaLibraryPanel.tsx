@@ -1832,6 +1832,13 @@ export function MediaLibraryPanel({ mode, onModeChange, onCounts, onOpenTg }: Pr
    * 「清除筛选」按钮代偿。这里让筛选**可见**，清除入口就能收回输入框自己的 X。
    */
   useEffect(() => {
+    // BUG-1392：chips 投影的唯一写入出口在本 effect（FilesGlobalSearch 卸载只清 own
+    // input/committed，不碰 chips）。依赖含 view：下钻详情时搜索框卸载、这里推空并撤回调，
+    // 返回 series 时按真源 activeTagId 重推回 chips，杜绝「标签丢失但内容锁死」。
+    if (view === 'seriesDetail') {
+      useFilesSearch.getState().setChips([], null)
+      return
+    }
     const chips: FilterChip[] = []
     if (activeTagId != null) {
       const name = tags.find((x) => x.id === activeTagId)?.name
@@ -1862,7 +1869,7 @@ export function MediaLibraryPanel({ mode, onModeChange, onCounts, onOpenTg }: Pr
     })
     // 卸载（切域/切视图）时把 chips 与回调一起撤掉，标题栏不会显示上一个视图的筛选。
     return () => useFilesSearch.getState().setChips([], null)
-  }, [activeTagId, contentType, watermarkVerdict, favOnly, tags, t, clearFilters, onModeChange, contentTypes])
+  }, [activeTagId, contentType, watermarkVerdict, favOnly, tags, t, clearFilters, onModeChange, contentTypes, view])
 
   // BUG-131：`activeTagId` 对 series 视图同样生效（`loadSeries` 消费它），故不加视图条件；
   // `search` 只在 items 视图真正参与过滤 ——
