@@ -1503,3 +1503,19 @@ sha256：`bin/orig-hub.exe` = `3e4eae0cea0f3aba355794b5aa93595ae1cf20fd9e5670dec
 **出 bin（2026-12-22 00:55，本轮桌面可见问题闭环）**：`bin-update.py probe` 初 occupied=true（release sidecar orig-tg pid 19636 / orig-daemon pid 47652），`hub.py release stop` 停壳后释放 → `bash scripts/deliver.sh`（前端交付模式，无引擎改动）→ `check-delivery: PASS` → probe 复核无 pending。sha256：`bin/orig-hub.exe` = `20a0cc3475ddec49dec68ad15fe404d36e26a79a1a0c76e926f91d8566aefd93`（旧 `3e4eae0c...`）；`bin/orig-daemon.exe` = `c25363d3193571255df6b57e630f4b213f39c2c078fd19a705d727820e67ea73`（未改）；`bin/orig-tg.exe` = `07425ed9a57e40d552afaabfef3be7dea94e24f04220b8d79545f6ce5cbc4ea0`（未改）。此 bin 同时含 `f42a653b`（宽度撑满）、`6b6d648e`（标签返回）、`059314c5`（虚假滚动条判据）三处前端修复。
 
 **回填与待确认**：BUG-1387（`f1f7242`）、BUG-1391（`68365a2`）已追加修复评论，状态 / 标签未动（fixed ≠ closed）；BUG-1392（`394e961`）同批出 bin。请用户双击 `bin/orig-hub.exe` 验收：剧集条内容撑满整行、内容未撑满时无虚假滚动条，「点标签→进详情→返回」标签仍在且可一键清除回全量，并按编号确认 OK / NG。release 未由 agent 拉起（agent 环境 exit 5 已定性环境问题），已停壳释放端口。
+
+## 八十五、2026-12-22 BUG-1393：媒体库3改PT后按规则入库正片仍入PT（入库落位缺 content_type 升主）
+
+用户报「入库异常, 1,2,3,4视频入库->PT」「这需要判断吗? 3改成了PT,然后正确的3全入PT了」「媒体库3改PT,入库按规则入库,不入3,入PT,PT带着3的错误信息!」。查重：BUG-1172（`aa1812d` CLOSED）已解决手动重归 `move_item_in_tx` 的 PT 占位升主，但入库落位路径未覆盖；其判据 `verify_bug1172_pt_primary_promotion.cjs` grep `add_episode_ranged|入库|landingRows` 为空。新建 BUG-1393（`a0f5b6d`）。
+
+**根因归一**：BUG-1172 的「附带内容不得压住正片主位」升主只写在手动重归一条路径，未进入同集选主唯一真源 `auto_pick_primary_on`，入库落位路径（`append_episodes_ranged` 撞号并入 / `append_slot` 显式编号）无 `content_type` 维度 ⇒ 媒体库把 E3 改成 PT 后，按规则入库的 main 正片 3 撞号沦为备用、PT 继续占主位 ⇒ API 报 `pt` ⇒ 前端 `mainEps` 过滤掉 E3（「3 全入 PT」）。与 BUG-1172 同根因、不同入口漏路径，须归一到单一真源，不再逐路径打补丁。
+
+**判据先行证红**：`cargo test -p orig-media --lib bug1393` 修复前 2 条全 FAIL（E3 主条目 item=1(pt)，期望 item=2(main)）。
+
+**实现（最小 diff，单一真源）**：`media.rs::CleanSourceCandidate` 增 `is_extra = (content_type != 'main')`；`clean_source_key` 以 `is_extra` 为首键、`clean_source_strictly_better` 正片严格压过附带内容，其次 verdict 档位/height 降序；`auto_pick_primary_on` SQL 派生 `is_extra`。`append_episodes_ranged` 撞号并入后立即调 `auto_pick_primary`；显式编号路径本就调用，纳入 is_extra 后自动生效。BUG-1172 手动重归分流、BUG-1350 verdict/height/lock 语义均保留同口径。
+
+**验证**：`verify_bug1393_ingest_promote.cjs` A 静态 8/8 + T 反向 3/3（装回旧键/去撞号选主/去 SQL content_type 派生必红）+ B 真 SQLite 单测 4/4（bug1393 两条 + bug1172 两条 + BUG-1350 两条 + 全量 585 passed / 0 failed）；`check-docs` OK、`check-fcs` 22 契约 0 违规、`check-multi-review` 126/126、`check-eol` LF-only。规格 `feature-tg.md §9.10.4`、判据 MANIFEST 同步。提交 `1accb73c`。
+
+**出 bin（2026-12-22 01:54，引擎改动全量重建）**：`bin-update.py probe` 初 occupied=true（release sidecar orig-tg pid 58816 / orig-daemon pid 19364），`hub.py release stop` 停壳后释放 → `bash scripts/deliver.sh --engine` → `check-delivery: PASS` → probe 复核无占用。sha256：`bin/orig-hub.exe` = `71c908548d8e5874cbda69c82319a930d2d069ab7a9f019b4f6ba14a9bc9e5ae`（旧 `20a0cc34...`）；`bin/orig-daemon.exe` = `f6adc68db429d662e4d17293948c1af69afc8aef60fda50d403752b5852f5dcf`（旧 `c25363d3...`，含引擎修复）；`bin/orig-tg.exe` = `c4abd824398c96cae0fb2694ad5e64e854bab6a68e5ff0261cc0e965e2ac54ab`（旧 `07425ed9...`）。`bin/*.pending` 为 dev/bin 副本待替换产物，不阻断交付。
+
+**回填与待确认**：BUG-1393（`a0f5b6d`）已追加修复评论，状态 / 标签未动（fixed ≠ closed）。请用户双击 `bin/orig-hub.exe` 验收「媒体库把 E3 改成 PT → 按规则入库 1,2,3,4 正片 → E3 显示 main 正片 3、原 PT 降备用、3 不再全入 PT」，并按编号确认 OK / NG。release 未由 agent 拉起（agent 环境 exit 5 已定性环境问题），已停壳释放端口。
