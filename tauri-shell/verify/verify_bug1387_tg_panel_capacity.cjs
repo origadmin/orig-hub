@@ -60,10 +60,20 @@ function selfTest() {
 }
 function windowRowsOf(a, n) { return a.slice(0, n) }
 
+/** 剧集条内层滚动区撑满谓词：flex-1 伸展 + min-w-0 允许内容溢出收缩。 */
+function innerFitsBar(cls) {
+  return /\bflex-1\b/.test(cls) && /\bmin-w-0\b/.test(cls)
+}
+function episodeInnerClass(src) {
+  const m = src.match(/data-testid="tg-filter-episode-bar"[\s\S]{0,160}?<div className="([^"]+)"/)
+  return m ? m[1] : ''
+}
+
 function teeth() {
   const panel = read('tauri-shell/src/components/TgPanel.tsx')
   const ctx = read('tauri-shell/src/shell/ContextBar.tsx')
   const css = read('tauri-shell/src/styles.css')
+  const tgFilter = read('tauri-shell/src/components/TgFilterPanel.tsx')
   const rows = Array.from({ length: 1000 }, (_, i) => i)
   // 真反向：把当前源码的关键串改坏，检查判据谓词是否变红
   ok('TEETH 当前源码通过监控截断判据', panel.includes('windowRows(monitoredRows'))
@@ -74,6 +84,13 @@ function teeth() {
   const mutantCss = css.replace('.tg-workbench-row .tg-compact-hit::after', '.tg-compact-hit::after-x')
   ok('TEETH 变异后命中区作用域消失', !mutantCss.includes('.tg-workbench-row .tg-compact-hit::after') && mutantCss !== css)
   ok('TEETH 纯函数截断反向', mod && mod.windowRows(rows, 100).length === 100 && mod.windowRows(rows, 101).length === 101)
+  // BUG-1387/1391 宽度收缩：内层滚动区必须 flex-1 + min-w-0
+  const epCls = episodeInnerClass(tgFilter)
+  ok('TEETH 当前源码剧集条内层撑满谓词通过', innerFitsBar(epCls), epCls || '未找到内层 div')
+  const noFlex = tgFilter.replace(epCls, epCls.replace(/\bflex-1\b/, ''))
+  ok('TEETH 变异后去掉 flex-1 撑满谓词必红', !innerFitsBar(episodeInnerClass(noFlex)) && noFlex !== tgFilter)
+  const noMinW = tgFilter.replace(epCls, epCls.replace(/\bmin-w-0\b/, ''))
+  ok('TEETH 变异后去掉 min-w-0 撑满谓词必红', !innerFitsBar(episodeInnerClass(noMinW)) && noMinW !== tgFilter)
 }
 
 async function live() {
@@ -174,24 +191,26 @@ async function live() {
     })
     ok('L3 真栈订阅节上下留白', !!gaps && gaps.above >= 3 && gaps.below >= 3, JSON.stringify(gaps))
 
-    // L3 筛选工作台几何：点开一条有命中的规则进入工作台，量三行同高、剧集条无纵向滚动
+    // L3 筛选工作台几何：点开确定性夹具「红尘之殇」（有剧集槽）进入工作台，
+    // 量三行同高、剧集条无纵向滚动、内层滚动区撑满整行可用宽度。
     await page.waitForFunction(() => document.querySelectorAll('[data-testid="tg-filter-row"]').length > 0, { timeout: 30000 })
-    await page.evaluate(async () => {
-      for (const row of document.querySelectorAll('[data-testid="tg-filter-row"]')) {
-        const c = row.querySelector('[data-testid="tg-filter-hits-count"]')
-        const n = Number((c ? c.innerText : '').replace(/[^\d]/g, '')) || 0
-        if (n <= 0) continue
-        row.querySelector('button')?.click()
-        await new Promise((z) => setTimeout(z, 900))
-        if (document.querySelector('[data-testid="tg-filter-panel"]')) return
-      }
+    const openedFixture = await page.evaluate(() => {
+      const row = [...document.querySelectorAll('[data-testid="tg-filter-row"]')]
+        .find((r) => (r.textContent || '').includes('红尘之殇'))
+      const chip = row?.querySelector('[data-testid="tg-filter-chip"]')
+      if (!chip) return false
+      chip.click()
+      return true
     })
+    ok('L3 真栈夹具「红尘之殇」存在', openedFixture)
     await page.waitForFunction(() => !!document.querySelector('[data-testid="tg-filter-panel"]'), { timeout: 30000 })
+    await page.waitForFunction(() => !!document.querySelector('[data-testid="tg-filter-episode-bar"]'), { timeout: 30000 })
     const geo = await page.evaluate(() => {
       const q = (s) => document.querySelector(s)
       const h = (el) => (el ? Math.round(el.getBoundingClientRect().height) : null)
       const ep = q('[data-testid="tg-filter-episode-bar"]')
       const inner = ep && ep.firstElementChild
+      const ecs = ep ? getComputedStyle(ep) : null
       return {
         header: h(q('[data-testid="tg-filter-panel"] header')),
         episode: h(ep),
@@ -199,6 +218,9 @@ async function live() {
         epOverflowY: inner ? getComputedStyle(inner).overflowY : null,
         epScrollH: inner ? inner.scrollHeight : null,
         epClientH: inner ? inner.clientHeight : null,
+        epAvailable: ep && ecs ? ep.clientWidth - parseFloat(ecs.paddingLeft) - parseFloat(ecs.paddingRight) : null,
+        innerW: inner ? inner.clientWidth : null,
+        innerFlexGrow: inner ? getComputedStyle(inner).flexGrow : null,
       }
     })
     ok('L3 真栈三行同高 36–44px',
@@ -212,17 +234,26 @@ async function live() {
       geo.epOverflowY === null
       || (geo.epOverflowY === 'hidden' && geo.epScrollH <= geo.epClientH + 1),
       JSON.stringify(geo))
+    ok('L3 真栈剧集条内层滚动区撑满整行可用宽度',
+      geo.innerW !== null && geo.epAvailable !== null
+      && Math.abs(geo.innerW - geo.epAvailable) <= 2,
+      JSON.stringify(geo))
   } finally {
     await browser.close()
   }
 }
 
 const mode = process.argv[2]
+let run = Promise.resolve()
 if (mode === '--self-test') selfTest()
 else if (mode === '--teeth') teeth()
-else { pureCases(); if (mode === '--live') live().catch((e) => { console.error(e); process.exitCode = 1 }) }
-const done = async () => { if (mode === '--live') await new Promise((r) => setTimeout(r, 50)) }
-done().then(() => {
+else {
+  pureCases()
+  if (mode === '--live') {
+    run = live().catch((e) => { console.error(e); fail += 1 })
+  }
+}
+run.then(() => {
   console.log(`\nBUG-1387 M42 ${mode || 'pure'} ${pass} passed, ${fail} failed`)
   if (fail) process.exitCode = 1
 })

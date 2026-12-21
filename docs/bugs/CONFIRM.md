@@ -1471,3 +1471,13 @@ release 自动拉起未完成健康验证：壳进程 UP，但 `/api/config` 与
 sha256：`bin/orig-hub.exe` = `3e4eae0cea0f3aba355794b5aa93595ae1cf20fd9e5670dec6440afc8cbff3ce`（旧 `24d4e4ab...`）；`bin/orig-daemon.exe` = `c25363d3193571255df6b57e630f4b213f39c2c078fd19a705d727820e67ea73`（与 cargo 产物一致，未改）；`bin/orig-tg.exe` = `07425ed9a57e40d552afaabfef3be7dea94e24f04220b8d79545f6ce5cbc4ea0`（与 cargo 产物一致，未改）。
 
 **验收**：源码排序判据 `verify_tg_filter_count_source.cjs` 常态 PASS + teeth 5/5 全红；真栈 dev 数据未就绪（命中 0），几何证据用截图 + 静态判据（三行 h-10 全绿）。请用户双击 `bin/orig-hub.exe` 验收剧集槽顺序应为 `S1E1 S1E2 … S1E9 S1E10 …`（数值序），并按编号确认 BUG-1387 / BUG-1391 OK / NG。release 未由 agent 拉起（agent 环境 exit 5 已定性环境问题），已停止避免端口占用。
+
+## 八十二、2026-12-21 三次报「宽度没有撑满，收缩是错误样式」：剧集条内层滚动区撑满整行（BUG-1387 复报 / BUG-1391 关联）
+
+用户截图报「宽度还是有问题,没有撑满,收缩是错误样式」，截图剧集条横向滚动条灰段止于 x≈611、整图 717px、右侧留白约 106px，剧集槽已按数值序排列。命中 `multi-review.md` T1（同一宽度问题第三次报障）+ T3（判据假绿：三行几何判据量了外层宽度 960px，从未量内层滚动区宽度）。三视角评审档 `tg-episode-bar-width-assessment-2026-12-21.md`，主理人自行定案 R3-A。
+
+**根因归一**：`TgFilterPanel.tsx:1765` 剧集条内层 `overflow-x-auto` div 在父 flex 容器里是 `flex-grow:0` 的 shrink-to-fit 项，缺 `flex-1`（撑满父容器可用宽度）与 `min-w-0`（内容溢出时可收缩让滚动生效）。真 DOM 实测：viewport 1440 父容器可用 936px、内层仅 147px；900→396/147；717→213/147；宽度只随内容变化、不随父容器变化，滚动条也只画到内容宽度 ⇒ 右侧留白，与截图逐字吻合。上一轮「三行同宽」量的是外层容器，是判据盲点。
+
+**实现与验证**：`TgFilterPanel.tsx:1765` 加 `flex-1 min-w-0`（最小 diff）。判据先行证红：`verify_bug1387_tg_panel_capacity.cjs` 加真 DOM 宽度撑满断言 + teeth 3 条反向（证红时 teeth 3 FAIL + exit 1、live 2 FAIL + exit 1），并修正其 `--live` 异步竞态、改用确定性夹具「红尘之殇」；修复后 teeth 8/8、live 20/20 全绿，另修「无纵向滚动」同时复绿。三档视口复核内层宽度 = 可用宽（936/396/213），多槽夹具「为母则淫」在 viewport 900 内层 `w=396=可用宽`、`scrollW=549` 走横向滚动、父容器 420px 未撑破。回归 `verify_tg_filter_count_source` PASS + teeth 5/5、`verify_bug1360` 9/9、`verify_bug1388` 7/7、`verify_bug1368` 11/11；`npm run build` 通过；`check-docs` OK、`check-fcs` 22 契约 0 违规、`check-multi-review` 108/108、`git diff --check` 干净。规格 §9.13、契约 D5 补内层宽度口径。
+
+**回填与待确认**：BUG-1387（`f1f7242`）、BUG-1391（`68365a2`）各追加修复评论，状态 / 标签未动（fixed ≠ closed）。本轮改动**尚未出 bin**，待出 bin 后用户双击 `bin/orig-hub.exe` 桌面态验收剧集条是否撑满整行、右侧无留白，并按编号确认 OK / NG。

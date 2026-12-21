@@ -1762,7 +1762,7 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
       {/* BUG-1350：剧集聚合条。chip 之下的紧凑单行，横向滚动，不占第二控件行。 */}
       {episodeBarEntries.length > 0 ? (
         <div className="tg-workbench-row flex h-10 shrink-0 items-center border-b border-border-subtle/60 px-3" data-testid="tg-filter-episode-bar">
-          <div className="flex h-full items-center gap-1.5 overflow-x-auto overflow-y-hidden whitespace-nowrap">
+          <div className="flex h-full min-w-0 flex-1 items-center gap-1.5 overflow-x-auto overflow-y-hidden whitespace-nowrap">
             <span className="shrink-0 text-[11px] text-muted">{t('tg.filterEpisodeBarLabel')}</span>
             {episodeBarEntries.map(({ season, n, count }) => {
               const key = episodeSlotKey(season, n)
