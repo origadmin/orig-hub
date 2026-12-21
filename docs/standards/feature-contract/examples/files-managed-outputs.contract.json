@@ -1,7 +1,7 @@
 {
   "identity": {
     "id": "files.managed-outputs",
-    "name": "受管下载根成品文件枚举与删除",
+    "name": "受管下载根成品文件枚举、来源归类与删除",
     "domain": "files",
     "owner": "",
     "anchor": "docs/design/specs/feature-download.md"
@@ -18,7 +18,7 @@
     {
       "id": "D1",
       "widget": "table",
-      "label": "受管成品文件列表（受管根 / 路径 / 文件名 / 扩展名 / 分类 / 粗类型 / 大小 / 修改时间）",
+      "label": "受管成品文件列表（受管根 / 路径 / 文件名 / 扩展名 / 分类 / 粗类型 / 大小 / 修改时间 / 来源归类）",
       "fields": [
         "roots",
         "files",
@@ -28,7 +28,8 @@
         "category",
         "kind",
         "size",
-        "modified_at"
+        "modified_at",
+        "origin"
       ],
       "source": "S1"
     }
@@ -38,11 +39,22 @@
       "id": "A1",
       "label": "删除受管成品文件",
       "position": "files-row-actions",
-      "precondition": "文件位于受管根边界内且用户确认",
+      "precondition": "文件位于受管根边界内、非引擎内部路径且用户确认",
       "endpoint": "/api/files",
-      "impl": "download-engine/crates/orig-daemon/src/files.rs:303",
+      "impl": "download-engine/crates/orig-daemon/src/files.rs:382",
       "result": "删除文件本体并刷新列表",
-      "error": "越出受管根被边界守卫拒绝，失败如实报错",
+      "error": "根外/引擎内部路径被边界守卫 403 拒绝，失败如实报错",
+      "status": "wired"
+    },
+    {
+      "id": "A2",
+      "label": "批量删除所选受管成品",
+      "position": "items-selection-bar · items-files-delete",
+      "precondition": "选中集非空且均为受管根内用户可见成品，用户确认",
+      "endpoint": "/api/files",
+      "impl": "tauri-shell/src/components/MediaLibraryPanel.tsx:2796",
+      "result": "逐条 DELETE /api/files 删除文件本体并刷新列表",
+      "error": "任一路径越界/内部路径 403，错误如实报出",
       "status": "wired"
     }
   ],
@@ -52,7 +64,7 @@
       "endpoint": "/api/files",
       "method": "GET",
       "provider": "tauri-shell/src/api/files.ts:98",
-      "impl": "download-engine/crates/orig-daemon/src/files.rs:282",
+      "impl": "download-engine/crates/orig-daemon/src/files.rs:306",
       "provides": [
         "roots",
         "files",
@@ -62,31 +74,54 @@
         "category",
         "kind",
         "size",
-        "modified_at"
+        "modified_at",
+        "origin"
       ],
-      "truth_source": "受管下载根 FS 枚举（含用户手动放入的文件；与 media_item 按绝对路径去重合并）"
+      "truth_source": "受管下载根 FS 枚举（排除引擎内部目录与 .orighub-resume 续传票；legacy-downloads 标 origin=legacy；含用户手动放入的文件）"
     }
   ],
   "flow": {
     "steps": [
-      {"n": 1, "actor": "前端", "action": "打开文件域请求 GET /api/files", "async": false},
-      {"n": 2, "actor": "引擎", "action": "枚举受管根成品并带出分类/类型/大小/mtime", "async": false},
-      {"n": 3, "actor": "用户", "action": "点击删除并确认", "async": false},
-      {"n": 4, "actor": "前端", "action": "DELETE /api/files {path}，成功后刷新列表", "async": true}
+      {
+        "n": 1,
+        "actor": "前端",
+        "action": "打开文件域请求 GET /api/files",
+        "async": false
+      },
+      {
+        "n": 2,
+        "actor": "引擎",
+        "action": "枚举受管根成品（排除 transcode/stream-ingest/.orighub-resume），带出分类/类型/大小/mtime/origin",
+        "async": false
+      },
+      {
+        "n": 3,
+        "actor": "用户",
+        "action": "点击删除或勾选后点删除所选并确认",
+        "async": false
+      },
+      {
+        "n": 4,
+        "actor": "前端",
+        "action": "DELETE /api/files {path}（联动清续传票），成功后刷新列表",
+        "async": true
+      }
     ],
     "state_machine": "",
     "error_branches": [
       "无受管根 → roots=[]（与「根下没有成品」区分，不冒充空结果）",
-      "路径越出受管根 → 边界守卫拒绝删除",
+      "路径越出受管根或落在引擎内部目录/隐藏路径/续传票 → 403 拒绝删除",
       "size=0 → 照常显示并带缺字节标记"
     ]
   },
   "acceptance": {
-    "script": "tauri-shell/verify/verify_bug299_files_explorer_list.cjs",
+    "script": "tauri-shell/verify/verify_bug1389_files_managed_content.cjs",
     "assertions": [
-      "文件域数据源是 daemon GET /api/files（不是 orig-tg 媒体端点）",
-      "受管成品与已登记媒体按绝对路径去重合并，一侧不吃掉另一侧",
-      "删除受管根边界守卫生效"
+      "文件域数据源是 daemon GET /api/files，行集只由受管成品派生",
+      "引擎内部物（transcode/stream-ingest/.orighub-resume）不进入枚举，origin 区分 managed/legacy",
+      "文件域行内类型/来源按事实与 locale 渲染，无水印徽标",
+      "文件域选择条只保留删除所选文件动作",
+      "删除守卫拒绝引擎内部路径并联动清理续传票"
     ],
     "evidence_dir": "tauri-shell/verify/evidence"
   },

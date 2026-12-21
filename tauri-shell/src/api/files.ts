@@ -30,6 +30,11 @@ export interface FileFact {
   size: number
   /** mtime（unix 秒；0 = 取不到，前端不显示 1970）。 */
   modified_at: number
+  /**
+   * 来源归类（BUG-1389）：`managed` = 受管根直接成品；`legacy` = 根层
+   * `legacy-downloads/` 旧版迁移下载。文件域「来源」列以此为准，不硬编码「下载」。
+   */
+  origin?: 'managed' | 'legacy' | string
 }
 
 /** GET /api/files 响应。 */

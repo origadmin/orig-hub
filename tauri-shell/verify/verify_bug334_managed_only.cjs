@@ -48,7 +48,7 @@ const TG = process.env.VERIFY_TG_BASE || 'http://127.0.0.1:19787'
 const OUT = process.env.ORIG_SHOT_OUT || path.resolve(ROOT, 'verify_shots', 'bug334-managed-only')
 
 /** 引擎自用子目录：与 `orig-daemon/src/files.rs` 的 `ENGINE_OWNED_SUBDIRS` 同源。 */
-const ENGINE_OWNED = new Set(['.orighub', 'library', '.blobs'])
+const ENGINE_OWNED = new Set(['.orighub', 'library', '.blobs', 'transcode', 'stream-ingest'])
 
 let failures = 0
 const check = (name, ok, detail = '') => {
@@ -171,9 +171,12 @@ async function main() {
       outside.length === 0, `outside=${outside.length}${outside.length ? ' 例:' + outside[0] : ''}`)
 
     const engineRows = [...uiPaths].filter((p) => ENGINE_OWNED.has(firstSeg(p).toLowerCase()))
-    check('③ 内部库不得流出（无一行落在 .orighub/library/.blobs）',
+    check('③ 内部库不得流出（无一行落在 .orighub/library/.blobs/transcode/stream-ingest）',
       engineRows.length === 0,
       `engine=${engineRows.length}${engineRows.length ? ' 例:' + engineRows[0] : ''}`)
+    const resumeRows = [...uiPaths].filter((p) => p.endsWith('.orighub-resume'))
+    check('③ 续传身份票不得当成品显示', resumeRows.length === 0,
+      `resume=${resumeRows.length}${resumeRows.length ? ' 例:' + resumeRows[0] : ''}`)
 
     const byteLess = collected.rows.filter(([, r]) => r.source !== 'download')
     check('④ 每一行都带 fileFact 锚（`data-source="download"`）：无「只登记、没字节」的条目',

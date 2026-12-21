@@ -64,14 +64,12 @@ function contract() {
     panelBatch: /data-testid="items-mark-original"/.test(panel)
       && /data-testid="items-mark-dirty"/.test(panel)
       && /selectedMediaItemIds\.length === 0/.test(panel),
-    panelRefFallback: /const candidates = \[it\.filePath, it\.absolutePath, it\.ref\]/.test(panel)
-      && /if \(p && !byPath\.has\(p\)\) byPath\.set\(p, it\)/.test(panel),
+    /* M16/BUG-1389：文件域不再按路径对齐 media_item 的水印判定（域界限收口）。 */
+    panelNoFileVerdictMap: !/const candidates = \[it\.filePath, it\.absolutePath, it\.ref\]/.test(panel),
     cardBadge: /data-testid="item-watermark-verdict"/.test(card)
       && /data-verdict=\{item\.watermarkVerdict\}/.test(card),
-    fileListBadge: /data-testid="file-list-watermark-verdict"/.test(fileList)
-      && /data-verdict=\{item\.watermarkVerdict\}/.test(fileList)
-      && /item\.watermarkVerdict === WATERMARK_VERDICT_ORIGINAL/.test(fileList)
-      && /item\.watermarkVerdict === WATERMARK_VERDICT_DIRTY/.test(fileList),
+    /* M16/BUG-1389：文件行水印徽标属存量外溢，已随代码清理删除。 */
+    fileListNoBadge: !/file-list-watermark-verdict/.test(fileList),
     detailBadge: /watermarkVerdictBadge\(cur\.watermarkVerdict, SRC_TID\.verdict, t\)/.test(detail)
       && /altSourceTestId\(SRC_TID\.verdict\)/.test(detail),
     compareRow: /media\.compare\.watermarkVerdict/.test(compare)
@@ -96,9 +94,9 @@ function staticGate() {
   ok('A15 文件域不再按 verdict 过滤行集', c.panelFileFilter)
   ok('A16 服务端查询接受 watermarkVerdict', c.panelQuery)
   ok('A5 批量选择条可标原厂/脏水印', c.panelBatch)
-  ok('A6 归仓后 ref 仍能对齐文件行', c.panelRefFallback)
+  ok('A6 文件域不再按路径对齐媒体条目水印判定（M16 域界限）', c.panelNoFileVerdictMap)
   ok('A7 卡片一眼见真徽标', c.cardBadge)
-  ok('A8 文件 Explorer 行一眼见真徽标', c.fileListBadge)
+  ok('A8 文件 Explorer 行不挂内容源徽标（M16 清理）', c.fileListNoBadge)
   ok('A9 主备来源行同款徽标', c.detailBadge)
   ok('A10 入库冲突对比新增水印判定行', c.compareRow)
   ok('A11 单条编辑可改三态', c.editSelect)
@@ -281,10 +279,12 @@ function teeth() {
     !/data-testid="items-mark-dirty"/.test(panel.replace(/data-testid="items-mark-dirty"/, '')))
   ok('T3 删卡片徽标被抓',
     !/data-testid="item-watermark-verdict"/.test(card.replace(/data-testid="item-watermark-verdict"/, '')))
-  ok('T4 删文件行徽标被抓',
-    !/data-testid="file-list-watermark-verdict"/.test(fileList.replace(/data-testid="file-list-watermark-verdict"/, '')))
-  ok('T5 删归仓 ref 回退被抓',
-    !/it\.ref/.test(panel.replace('[it.filePath, it.absolutePath, it.ref]', '[it.filePath, it.absolutePath]')))
+  ok('T4 文件行装回水印徽标被抓',
+    /data-testid="file-list-watermark-verdict"/.test(fileList + '\n<span data-testid="file-list-watermark-verdict" />') &&
+    !/file-list-watermark-verdict/.test(fileList))
+  ok('T5 文件域装回 verdict 路径对齐被抓',
+    /\[it\.filePath, it\.absolutePath, it\.ref\]/.test(panel + '\nconst candidates = [it.filePath, it.absolutePath, it.ref]') &&
+    !/const candidates = \[it\.filePath, it\.absolutePath, it\.ref\]/.test(panel))
   ok('T6 删引擎 UPDATE 列被抓',
     !/watermark_verdict = \?10/.test(rust.replace('watermark_verdict = ?10', 'watermark_verdict = ?9')))
   /* T7 删掉媒体库唯一筛选控件 ⇒ A4 必须判红。 */

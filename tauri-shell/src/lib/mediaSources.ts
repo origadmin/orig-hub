@@ -459,3 +459,25 @@ export function recommendPrimaryItemId<T extends {
 }
 
 export { coverFit, fmtDate, fmtDuration, fmtSize, hasMediaBytes, isRawFileName }
+
+/**
+ * 文件域六类 kind（video/photo/audio/doc/archive/other）的唯一图标映射
+ * （BUG-1389）：行内与详情弹窗共用，避免详情恒 📄、压缩包/文档不分。
+ */
+export function fileKindIcon(kind?: string | null): string {
+  switch (kind) {
+    case 'video':
+      return '🎬'
+    case 'photo':
+      return '🖼'
+    case 'audio':
+      return '🎵'
+    case 'archive':
+      return '📦'
+    case 'doc':
+    case 'other':
+    case 'file':
+    default:
+      return '📄'
+  }
+}

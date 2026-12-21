@@ -1913,31 +1913,10 @@ export function MediaLibraryPanel({ mode, onModeChange, onCounts, onOpenTg }: Pr
      * 整类让位（而不是无视筛选照常混入，那正是「筛选后行数 > total」的来源）。
      */
     /*
-     * BUG-1085 / M14 更正：文件域行集真源是 `/api/files`（受管成品），水印判定挂在
-     * `media_item`。这里按路径把两处事实对齐，但**对齐本身在归仓后基本不可能成立**：
-     *
-     *   · `media_item.file_path` 归仓（BUG-1160）后是 `<download_dir>/.blobs/<hash>`；
-     *   · `/api/files` 的 `walk()` 跳过一切 `.` 开头目录 ⇒ 永远枚举不到 `.blobs`；
-     *   · `ref` 对 TG 来源是 `chatId:messageId`（如 `-1004418016251:17408`），**不是路径**，
-     *     旧注释把它当成品路径是错的。
-     *
-     * 真栈实测：2210 条 `media_item` 只有 3 条带非零判定，且这 3 条全在 `.blobs`。
-     * 因此 `verdictOf()` 对文件域每一行实际恒返回 0 —— 这也是那个筛选器被判定为
-     * 恒空壳、整行撤销的原因（见渲染处 M14 注释）。
-     *
-     * 映射保留：① 未归仓条目（`file_path` 仍是成品路径）仍能对上，行徽标可正常显示；
-     * ② `sourceItemId` 供批量标注回写真正的 `media_item.id`（拿不到就禁用，绝不用负 id 打 PATCH）。
+     * BUG-1389：文件域行集只由 `/api/files` 受管成品派生，不再把 `media_item`
+     * 的水印判定/路径对齐带进来（M14/M16 域界限：文件管理零内容源标记）。
+     * 每行的事实真源是 `fileFact`（含 origin），列表/详情的类型、来源、图标都从它读。
      */
-    const byPath = new Map<string, MediaItem>()
-    for (const it of items) {
-      const candidates = [it.filePath, it.absolutePath, it.ref]
-      for (const raw of candidates) {
-        const p = (raw ?? '').replace(/\\/g, '/')
-        if (p && !byPath.has(p)) byPath.set(p, it)
-      }
-    }
-    const verdictOf = (path: string): WatermarkVerdict =>
-      (byPath.get(path.replace(/\\/g, '/'))?.watermarkVerdict ?? 0) as WatermarkVerdict
     const facts = (activeTagId === null ? downloadFiles : [])
       .filter((f) => !needle || f.name.toLowerCase().includes(needle))
       /*
@@ -1960,9 +1939,10 @@ export function MediaLibraryPanel({ mode, onModeChange, onCounts, onOpenTg }: Pr
       .map((f): MediaItem & {
         fileFact: FileFact
         kindLabel: string
-        sourceItemId: number | null
       } => ({
         id: factId(f.path),
+        // `source` 保留下载成品类型值供既有 DOM 锚点（data-source）兼容；
+        // 展示「来源」列一律读 `fileFact.origin`（managed/legacy），不再硬编码「下载」。
         source: 'download',
         ref: '',
         title: f.name,
@@ -1973,9 +1953,6 @@ export function MediaLibraryPanel({ mode, onModeChange, onCounts, onOpenTg }: Pr
         bytesPresence: f.size > 0 ? 'present' : 'missing',
         size: f.size,
         addedAt: f.modified_at,
-        watermarkVerdict: verdictOf(f.path),
-        // 文件行的 id 是路径派生的负 id；PATCH 必须回到真正的 media_item id。
-        sourceItemId: byPath.get(f.path.replace(/\\/g, '/'))?.id ?? null,
         tags: [],
         kindLabel: `category.${f.category}`,
         fileFact: f,
@@ -2003,12 +1980,10 @@ export function MediaLibraryPanel({ mode, onModeChange, onCounts, onOpenTg }: Pr
    * 没登记进媒体库的成品文件没有可写目标，按钮对它们禁用，绝不拿负 id 打 PATCH。
    */
   const selectedMediaItemIds = useMemo(() => {
-    const rows = fileDomain ? catAllRows : items
-    return [...selected]
-      .map((id) => rows.find((r) => r.id === id))
-      .map((r) => (r as (MediaItem & { sourceItemId?: number | null }) | undefined)?.sourceItemId ?? null)
-      .filter((id): id is number => typeof id === 'number' && id > 0)
-  }, [selected, fileDomain, catAllRows, items])
+    // 文件域批量条只保留文件本体动作（BUG-1389）；水印标注属媒体库域。
+    if (fileDomain) return []
+    return [...selected].filter((id) => id > 0)
+  }, [selected, fileDomain])
 
   /* ── 侧栏树事实计数（M0-T01 / BUG-999 / 2026-11-14 域界限裁定）──────────
    *
@@ -2804,6 +2779,33 @@ export function MediaLibraryPanel({ mode, onModeChange, onCounts, onOpenTg }: Pr
          * 标题区右槽（BUG-317 四件套①②），任何视图恒定可用。
          */}
         {view === 'items' && selected.size > 0 ? (
+          fileDomain ? (
+            /* BUG-1389：文件域选中条只承载真实文件动作（删除所选文件本体）。
+               媒体库动作（加入剧集/批量标签/水印标注/整理/移除）属于媒体库域，
+               不得在文件管理出现（域界限 + BUG-1367「动作条是操作按钮，不是选择」）。 */
+            <SelectionBar
+              count={selected.size}
+              countLabel={t('media.selected', { n: selected.size })}
+              testId="items-selection-bar"
+              countTestId="items-selection-count"
+            >
+              <Button
+                variant={TONE_VARIANT.secondary}
+                size="sm"
+                className="h-7 px-2 text-[11px] text-destructive"
+                data-testid="items-files-delete"
+                onClick={() => {
+                  const paths = catAllRows
+                    .filter((r) => selected.has(r.id))
+                    .map((r) => r.fileFact?.path)
+                    .filter((p): p is string => !!p)
+                  if (paths.length > 0) setConfirmDelete({ kind: 'files', paths })
+                }}
+              >
+                {t('media.fileList.deleteSelected')}
+              </Button>
+            </SelectionBar>
+          ) : (
           /* BUG-393：容器与计数改用**全仓标准** `SelectionBar`（样式标准唯一真源）。 */
           <SelectionBar
             count={selected.size}
@@ -2911,6 +2913,7 @@ export function MediaLibraryPanel({ mode, onModeChange, onCounts, onOpenTg }: Pr
               {t('media.clearSel')}
             </Button>
           </SelectionBar>
+          )
         ) : null}
       </div>
 

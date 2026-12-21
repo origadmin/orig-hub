@@ -5,6 +5,7 @@ import { kindLabelKey, mediaItemUrl } from '../../api/media'
 import type { FileFact } from '../../api/files'
 import {
   coverFit,
+  fileKindIcon,
   fmtDate,
   fmtSize,
   hasMediaBytes,
@@ -68,11 +69,23 @@ export function ItemDetailDialog(props: {
   const fullPath = fact?.path ?? item.absolutePath ?? item.filePath ?? ''
   const hasBytes = hasMediaBytes(item)
   const tgAt = parseSourceRef(item.ref, item.source)
+  // BUG-1389：成品行按分类六类展示类型（与列表一致），来源按 origin 展示，
+  // 不再统一写「受管成品（未登记媒体库）」。
+  const factCatKey = fact ? `category.${fact.category}` : ''
+  const factCatLabel = factCatKey ? t(factCatKey) : ''
   const kindText = fact
-    ? fact.ext
-      ? fact.ext.toUpperCase()
-      : fact.category
+    ? factCatLabel && factCatLabel !== factCatKey
+      ? factCatLabel
+      : fact.ext
+        ? fact.ext.toUpperCase()
+        : fact.category
     : t(kindLabelKey(item.kind) ?? 'media.kindFile')
+  const factOriginKey =
+    fact?.origin === 'legacy'
+      ? 'media.fileList.originLegacy'
+      : fact?.origin === 'managed'
+        ? 'media.fileList.originManaged'
+        : null
   const seriesText = item.seriesTitle
     ? `${item.seriesTitle}${
         item.seriesEpisodeNo
@@ -115,8 +128,12 @@ export function ItemDetailDialog(props: {
         <div className="mt-3 flex gap-3">
           <div className="h-24 w-40 shrink-0 overflow-hidden rounded-md bg-surface-2">
             {fact ? (
-              <span className="flex h-full w-full items-center justify-center text-2xl text-muted">
-                📄
+              <span
+                className="flex h-full w-full items-center justify-center text-2xl text-muted"
+                data-testid="item-detail-fact-icon"
+                data-kind={fact.kind}
+              >
+                {fileKindIcon(fact.kind)}
               </span>
             ) : item.kind === 'photo' ? (
               <CoverImage
@@ -147,7 +164,13 @@ export function ItemDetailDialog(props: {
             />
             <DetailRow
               label={t('media.itemDetail.source')}
-              value={fact ? t('media.itemDetail.fact') : t(sourceLabelKey(item.source))}
+              value={
+                fact
+                  ? factOriginKey
+                    ? t(factOriginKey)
+                    : t('media.itemDetail.fact')
+                  : t(sourceLabelKey(item.source))
+              }
             />
             <DetailRow
               label={t('media.itemDetail.bytes')}

@@ -19,6 +19,8 @@
  * 验牙：把按钮容器的常驻 `opacity-100` 改回 `opacity-0 group-hover:opacity-100`，
  * A3 必须转红（有尺寸但不可见 = 恒绿陷阱）。
  */
+const fs = require('node:fs')
+const os = require('node:os')
 const path = require('node:path')
 const cdp = require(path.join(__dirname, 'lib', 'cdp.cjs'))
 
@@ -69,12 +71,13 @@ async function waitForStack() {
   return false
 }
 
-async function makeCancelledRow() {
+async function makeCancelledRow(tmpDir) {
   // 32 MiB @ 256 KiB/s：慢到足够在它跑完之前取消。
+  // BUG-1389：夹具输出落系统临时目录，不写进受管下载根。
   const created = await api(
     'POST',
     '/api/downloads',
-    { url: `mock://${NAME}?size=33554432&rate=256k`, filename: NAME },
+    { url: `mock://${NAME}?size=33554432&rate=256k`, filename: NAME, output_path: tmpDir },
   )
   const id = created.json && created.json.id
   if (!id) {
@@ -94,14 +97,10 @@ async function rowFromApi(id) {
   return list.find((r) => r.id === id) || null
 }
 
-async function cleanup(id) {
+async function cleanup(id, tmpDir) {
   if (id) await api('DELETE', `/api/downloads/${id}`)
-  const files = await api('GET', '/api/files')
-  const list = (files.json && files.json.files) || []
-  for (const f of list) {
-    if ((f.name || '').includes('bug322')) {
-      await api('DELETE', '/api/files?path=' + encodeURIComponent(f.path))
-    }
+  if (tmpDir) {
+    try { fs.rmSync(tmpDir, { recursive: true, force: true }) } catch {}
   }
 }
 
@@ -113,7 +112,8 @@ async function main() {
     console.log('HAS FAIL: 0/0（daemon 没起来，活栈验收无从谈起）')
     return 1
   }
-  const id = await makeCancelledRow()
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'orighub-bug322-'))
+  const id = await makeCancelledRow(tmpDir)
   if (!id) {
     console.log('HAS FAIL: 0/0（造不出终态行，无从验收）')
     return 1
@@ -268,7 +268,7 @@ async function main() {
     JSON.stringify({ live }),
   )
 
-  await cleanup(id)
+  await cleanup(id, tmpDir)
   const leftover = await rowFromApi(id)
   check(`A9 清理后记录消失（left=${leftover ? leftover.status : 'none'}）`, !leftover)
 

@@ -21,6 +21,7 @@
  */
 const fs = require('node:fs')
 const http = require('node:http')
+const os = require('node:os')
 const path = require('node:path')
 
 const ROOT = path.resolve(__dirname, '../..')
@@ -122,10 +123,13 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 
 async function liveChecks() {
   const stamp = Date.now()
+  // BUG-1389：夹具输出必须落系统临时目录，绝不写进受管下载根（download_dir）。
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'orighub-cdn-retry-'))
   const url = `https://raw.githubusercontent.com/rust-lang/rust/1.90.0/README.md?cdnprobe=${stamp}`
   const created = await request('POST', '/api/downloads', {
     url,
     filename: `cdn-retry-${stamp}.txt`,
+    output_path: tmpDir,
     accel: true,
     accel_sources: ['https://ghfast.top'],
   })
@@ -180,6 +184,7 @@ async function liveChecks() {
     }
   } finally {
     await request('DELETE', `/api/downloads/${encodeURIComponent(id)}`).catch(() => {})
+    try { fs.rmSync(tmpDir, { recursive: true, force: true }) } catch {}
   }
 }
 

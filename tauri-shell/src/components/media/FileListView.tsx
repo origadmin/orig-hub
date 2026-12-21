@@ -1,10 +1,6 @@
 import { memo, useCallback } from 'react'
 import type { MediaItem } from '../../api/media'
-import {
-  WATERMARK_VERDICT_ORIGINAL,
-  WATERMARK_VERDICT_DIRTY,
-  watermarkVerdictLabelKey,
-} from '../../api/media'
+import type { FileFact } from '../../api/files'
 import { kindLabelKey } from '../../api/media'
 import { useTranslation } from '../../i18n'
 import { resolveDisplayName } from '../../lib/displayName'
@@ -13,7 +9,7 @@ import { cn } from '../../lib/utils'
 import { VirtualList } from '../ui/virtual-list'
 // 媒体库组件的格式化/来源工具一律从 mediaSources 取（该文件是唯一 import
 // `lib/tgmedia` 的地方，通用工具已在其中 re-export）——与本目录其他组件同一纪律。
-import { fmtDate, fmtSize, hasMediaBytes, parseSourceRef, sourceLabelKey } from '../../lib/mediaSources'
+import { fileKindIcon, fmtDate, fmtSize, hasMediaBytes, parseSourceRef, sourceLabelKey } from '../../lib/mediaSources'
 
 /**
  * **文件列表（Explorer 显示）** —— 文件域父行（全部文件）的唯一呈现形态。
@@ -58,20 +54,14 @@ export type FilesSort = 'recent' | 'oldest' | 'title' | 'duration' | 'size'
 const FILE_ROW_GRID =
   'grid grid-cols-[20px_24px_minmax(0,1fr)_64px_88px_104px_64px_216px] items-center gap-2'
 
-const KIND_ICON: Record<string, string> = {
-  video: '🎬',
-  photo: '🖼',
-  audio: '🎵',
-  file: '📄',
-}
-
-/** 类型徽标：未知类型不画（显示一个错的类型比不显示更糟，同 MediaCard 口径）。 */
-function kindIcon(kind: string): string {
-  return KIND_ICON[kind] ?? KIND_ICON.file
-}
+/**
+ * 文件域行 = 媒体条目 + 成品事实；`kindLabel` 由 `MediaLibraryPanel.catAllRows`
+ * 以 `category.<分类>` 给出（六类：视频/音乐/图片/文档/压缩包/其他）。
+ */
+export type FileListRow = MediaItem & { kindLabel?: string; fileFact?: FileFact }
 
 export interface FileListViewProps {
-  items: MediaItem[]
+  items: FileListRow[]
   /** 选中集（item id）—— 与父面板批量工具栏同一个源。 */
   selected: Set<number>
   onSelectToggle: (id: number, shiftKey: boolean) => void
@@ -112,7 +102,7 @@ export interface FileListViewProps {
  * 没必要跟着父面板任何 setState 重算。
  */
 const FileRow = memo(function FileRow(props: {
-  item: MediaItem
+  item: FileListRow
   selected: boolean
   onSelectToggle: (id: number, shiftKey: boolean) => void
   onOpenDetail: (item: MediaItem) => void
@@ -130,7 +120,17 @@ const FileRow = memo(function FileRow(props: {
   const name = resolved.trim() || `${t('player.untitled')} · #${item.id}`
   const fullPath = item.absolutePath ?? item.filePath ?? ''
   const hasBytes = hasMediaBytes(item)
-  const icon = kindIcon(item.kind)
+  // BUG-1389：图标/类型/来源都以成品事实（fileFact）为准；非成品行退回媒体口径。
+  const icon = fileKindIcon(item.fileFact?.kind ?? item.kind)
+  const typeText = item.kindLabel
+    ? t(item.kindLabel)
+    : t(kindLabelKey(item.kind) ?? 'media.kindFile')
+  const originKey =
+    item.fileFact?.origin === 'legacy'
+      ? 'media.fileList.originLegacy'
+      : item.fileFact?.origin === 'managed'
+        ? 'media.fileList.originManaged'
+        : null
   // BUG-385：TG 坐标可解析才给跳转入口（本地/无 ref ⇒ 不渲染）。
   const tgAt = parseSourceRef(item.ref, item.source)
 
@@ -165,6 +165,7 @@ const FileRow = memo(function FileRow(props: {
       // 可证伪锚点：来源列的真实语义必须落在 DOM 上（验收数「下载成品行」用；
       // 只靠文案列会让脚本退化成字符串匹配——名字里带「下载」就会误计）。
       data-source={item.source}
+      data-origin={item.fileFact?.origin || undefined}
       data-selected={selected ? 'true' : undefined}
       className={[
         FILE_ROW_GRID,
@@ -183,7 +184,7 @@ const FileRow = memo(function FileRow(props: {
         onChange={() => onSelectToggle(item.id, false)}
         onClick={(e) => e.stopPropagation()}
         onDoubleClick={(e) => e.stopPropagation()}
-        className="h-3.5 w-3.5 shrink-0 cursor-pointer"
+        className="h-4 w-4 shrink-0 cursor-pointer accent-accent"
         data-testid={`file-list-check-${item.id}`}
       />
       <span className="shrink-0 text-center text-[13px] leading-none" aria-hidden>
@@ -196,28 +197,13 @@ const FileRow = memo(function FileRow(props: {
             {t('media.fileList.missing')}
           </span>
         ) : null}
-        {/* BUG-1085：文件域才是用户实际浏览视频的落地视图。判定徽标挂在名称列，
-            未标（0）不渲染；只有人工确认的 1/2 能出现在列表里。 */}
-        {(item.watermarkVerdict === WATERMARK_VERDICT_ORIGINAL ||
-          item.watermarkVerdict === WATERMARK_VERDICT_DIRTY) ? (
-          <span
-            className={`ml-1.5 rounded px-1 text-[10px] ${
-              item.watermarkVerdict === WATERMARK_VERDICT_ORIGINAL
-                ? 'bg-emerald-500/15 text-emerald-500'
-                : 'bg-rose-500/15 text-rose-500'
-            }`}
-            data-testid="file-list-watermark-verdict"
-            data-verdict={item.watermarkVerdict}
-            title={t(watermarkVerdictLabelKey(item.watermarkVerdict))}
-          >
-            {t(watermarkVerdictLabelKey(item.watermarkVerdict))}
-          </span>
-        ) : null}
       </span>
-      <span className="truncate text-muted">{t(kindLabelKey(item.kind) ?? 'media.kindFile')}</span>
+      <span className="truncate text-muted">{typeText}</span>
       <span className="text-right tabular-nums text-muted">{fmtSize(item.size)}</span>
       <span className="tabular-nums text-muted">{fmtDate(item.addedAt)}</span>
-      <span className="truncate text-[11px] text-muted">{t(sourceLabelKey(item.source))}</span>
+      <span className="truncate text-[11px] text-muted">
+        {originKey ? t(originKey) : t(sourceLabelKey(item.source))}
+      </span>
       <span className="flex shrink-0 items-center justify-end gap-1">
         <button
           type="button"

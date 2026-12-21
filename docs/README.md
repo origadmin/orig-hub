@@ -362,6 +362,7 @@
 | `docs/design/decisions/episode-multi-source-design-2026-09-22.md` | media-episode | engine+shell | draft | 2026-09-22 | 否 | 无（截至 2026-09-29 未落地：活的 `tauri-shell/src/components/media/SeriesDetail.tsx:542-593` 仍是两个裸按钮、无质量信息、无锁定态 —— 与本文 §5.1「改动后」形态完全不符。注：`EpisodeExpanded.tsx:153-196` 同形态，但它是**零 importer 的孤儿代码**，不能作为落地判据） |
 | `docs/design/decisions/episode-source-and-library-ux-2026-09-29.md` | governance | shell | draft | 2026-09-29 | 否 | 无 |
 | `docs/design/decisions/failed-ingest-task-display-2026-12-16.md` | download | shell | decided | 2026-12-16 | 否 | BUG-1380 b4ce911 |
+| `docs/design/decisions/files-managed-content-assessment-2026-12-21.md` | ux | engine+shell | implemented | 2026-12-21 | 是 | BUG-1389：files.rs 枚举排除/权限守卫、FileListView/MediaLibraryPanel/ItemDetailDialog、verify_bug1389_files_managed_content.cjs、check-files-fixture-isolation.py |
 | `docs/design/decisions/hevc-support-ruling-2026-11-19.md` | delivery | engine+shell | decided | 2026-11-19 | 否 | docs/design/specs/feature-playback.md；download-engine/crates/orig-media/src/media.rs；tauri-shell/verify/verify_bug978_playable_first_frame.cjs；tauri-shell/verify/verify_hevc_direct_capability.cjs |
 | `docs/design/decisions/hub-studio-upload-plan-2026-12-16.md` | delivery | engine | decided | 2026-12-16 | 否 | BUG-1379：本期 G4 上传计划纯决策函数；G6 编排实现待用户授权 |
 | `docs/design/decisions/hub-ee-third-party-oauth-2026-12-21.md` | delivery | engine+shell | decided | 2026-12-21 | 否 | 用户 2026-12-21 确认协议形态（OAuth 2.0 Auth Code + PKCE）与 EE 侧改动边界；取代 BUG-1379 账号密码直传形态，§3 两侧改动清单待建 BUG 实施 |

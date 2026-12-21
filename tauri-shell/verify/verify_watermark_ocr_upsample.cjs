@@ -24,9 +24,9 @@
  * Run: node tauri-shell/verify/verify_watermark_ocr_upsample.cjs [--static-only] [--teeth]
  *   [--tile /path/to/tile.png]
  * 前置（L4）：本机 tesseract 在 <LOCALAPPDATA>/OrigHub/bin/tesseract/tesseract.exe，
- *   chi_sim/eng traineddata 在其 tessdata/。缺省样本取下载根下 `_wm_probe_*.jpg`
- *   的第 100 格（左下角「野果短剧 yeguodj.com」）；可用 --tile 传单格图覆盖，
- *   或用 WM_SPRITE_SAMPLE 环境变量指定雪碧图。
+ *   chi_sim/eng traineddata 在其 tessdata/。样本雪碧图不再放在受管下载根（BUG-1389
+ *   夹具隔离），默认读 `verify_shots/fixtures/_wm_probe_*.jpg`（gitignored 本地夹具）；
+ *   也可用 --tile 传单格图覆盖，或用 WM_SPRITE_SAMPLE 环境变量指定雪碧图。
  */
 const fs = require('node:fs')
 const os = require('node:os')
@@ -149,9 +149,17 @@ async function runLive() {
     if (!tilePath) {
       // 从真实雪碧图裁出第 100 格（左下角带「野果短剧 yeguodj.com」）。
       // 样本路径走环境变量，避免把机器绝对路径写进仓库。
-      const sprite = process.env.WM_SPRITE_SAMPLE || ''
+      const fixtureDir = path.join(ROOT, 'verify_shots', 'fixtures')
+      const fixtureName = (() => {
+        try {
+          return fs.readdirSync(fixtureDir).find((n) => /^_wm_probe_.*\.jpg$/i.test(n)) || ''
+        } catch {
+          return ''
+        }
+      })()
+      const sprite = process.env.WM_SPRITE_SAMPLE || (fixtureName ? path.join(fixtureDir, fixtureName) : '')
       if (!sprite || !fs.existsSync(sprite)) {
-        skip('L4 真栈识别质量', '未设 WM_SPRITE_SAMPLE 样本雪碧图（可用 --tile 传单格图）')
+        skip('L4 真栈识别质量', '缺样本雪碧图（verify_shots/fixtures/_wm_probe_*.jpg 或 WM_SPRITE_SAMPLE）')
         return
       }
       const crop = path.join(tmp, 'tile.png')

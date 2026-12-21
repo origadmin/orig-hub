@@ -40,7 +40,9 @@ const MAX_DEPTH: usize = 3;
 const MAX_FILES: usize = 5000;
 
 /// 下载引擎的临时/在写产物扩展名：枚举时排除（它们不是成品）。
-const TEMP_EXTS: [&str; 5] = ["part", "tmp", "download", "crdownload", "orig-tmp"];
+/// `orighub-resume` 是续传身份票（`<output>.orighub-resume`，orig-core/engine.rs），
+/// 与输出文件同目录但不属于成品。
+const TEMP_EXTS: [&str; 6] = ["part", "tmp", "download", "crdownload", "orig-tmp", "orighub-resume"];
 
 /// 一个受管成品的事实行（纯 FS 元数据 + 分类推导，无任何 `media_item` 语义）。
 #[derive(Debug, Clone, Serialize)]
@@ -60,6 +62,10 @@ pub struct FileFact {
     pub size: i64,
     /// mtime（unix 秒；取不到记 0，前端不显示 1970）。
     pub modified_at: i64,
+    /// 来源归类（文件域展示「来源」列的事实真源）：
+    /// - `managed`：受管根直接成品（根层与普通子目录，含用户手动放入）；
+    /// - `legacy`：根层 `legacy-downloads/` 下的旧版迁移下载。
+    pub origin: String,
 }
 
 /// `GET /api/files` 响应：受管根清单 + 成品事实行。
@@ -148,7 +154,7 @@ fn skippable_name(name: &str) -> bool {
     TEMP_EXTS.contains(&ext.as_str())
 }
 
-fn to_fact(path: &Path, cfg: &crate::config::Config) -> Option<FileFact> {
+fn to_fact(path: &Path, cfg: &crate::config::Config, origin: &str) -> Option<FileFact> {
     let meta = std::fs::metadata(path).ok()?;
     if !meta.is_file() {
         return None;
@@ -184,19 +190,26 @@ fn to_fact(path: &Path, cfg: &crate::config::Config) -> Option<FileFact> {
         size: meta.len() as i64,
         modified_at,
         category,
+        origin: origin.to_string(),
     })
 }
 
 /// 递归枚举一个根（深度受限）。目录读失败按「此处为空」处理（权限/占用都不是
 /// 整个端点的失败理由——与 activity 聚合的跨进程容错同一立场）。
 fn walk(root: &Path, cfg: &crate::config::Config, out: &mut Vec<FileFact>) {
-    /// 受管根**根层**下由引擎自己管理的子目录名（BUG-323）。
+    /// 受管根**根层**下由引擎自己管理的子目录名（BUG-323 / BUG-1389）。
     ///
     /// 2026-10-21 用户裁定「内部文件不入治理」之后，引擎自有物已全部收进 `.orighub/`
     /// （库根 = `.orighub/library`），根层不再有 `library` —— 真正的判据是
-    /// **`.` 开头一律不进成品**（结构性规则）。这里保留两个名字只是**过渡期兜底**：
-    /// 库根迁移失败（跨卷复制失败等）时旧目录仍可能在根层，别让它漏进文件管理。
-    const ENGINE_OWNED_SUBDIRS: [&str; 2] = ["library", ".orighub"];
+    /// **`.` 开头一律不进成品**（结构性规则）。这里保留库根兜底，并排除：
+    /// - `transcode`：引擎转码工作产物（用户 2026-12-09 裁定转码目录不应留成品）；
+    /// - `stream-ingest`：插件归仓前中转区（BUG-1160）。
+    /// 只认根层，用户自己在子目录里建的同名目录不受影响。
+    const ENGINE_OWNED_SUBDIRS: [&str; 4] = ["library", ".orighub", "transcode", "stream-ingest"];
+
+    /// 根层旧版下载落点（`orig-media/src/store.rs::LEGACY_DOWNLOADS_SUBDIR`）：
+    /// 里面的文件是真实旧下载，仍属受管成品，但来源标 `legacy` 与普通受管目录区分。
+    const LEGACY_DOWNLOADS_SUBDIR: &str = "legacy-downloads";
 
     /// BUG-1160：唯一运行存储 = `<download_dir>/.blobs/ab/cd/<hash>`。插件
     /// `stream-ingest` 的 `output/` 只是归仓前的**中转临时区**，归仓后源字节必须清掉；
@@ -205,7 +218,13 @@ fn walk(root: &Path, cfg: &crate::config::Config, out: &mut Vec<FileFact>) {
     const INGEST_PLUGIN_DIR: &str = "stream-ingest";
     const INGEST_OUTPUT_DIR: &str = "output";
 
-    fn rec(dir: &Path, depth: usize, cfg: &crate::config::Config, out: &mut Vec<FileFact>) {
+    fn rec(
+        dir: &Path,
+        depth: usize,
+        origin: &str,
+        cfg: &crate::config::Config,
+        out: &mut Vec<FileFact>,
+    ) {
         if depth > MAX_DEPTH || out.len() >= MAX_FILES {
             return;
         }
@@ -240,14 +259,19 @@ fn walk(root: &Path, cfg: &crate::config::Config, out: &mut Vec<FileFact>) {
                 || is_plugin_output;
             if is_dir {
                 if !skip {
-                    rec(&p, depth + 1, cfg, out);
+                    let child_origin = if depth == 0 && name == LEGACY_DOWNLOADS_SUBDIR {
+                        "legacy"
+                    } else {
+                        origin
+                    };
+                    rec(&p, depth + 1, child_origin, cfg, out);
                 }
-            } else if let Some(f) = to_fact(&p, cfg) {
+            } else if let Some(f) = to_fact(&p, cfg, origin) {
                 out.push(f);
             }
         }
     }
-    rec(root, 0, cfg, out);
+    rec(root, 0, "managed", cfg, out);
 }
 
 /// 枚举全部受管成品（跨根去重：同一文件出现在两个根下只留第一条）。
@@ -291,6 +315,58 @@ pub async fn list_files(State(st): State<Arc<AppState>>) -> Json<FilesResponse> 
     })
 }
 
+/// 受管根内、属于引擎内部管理的路径（文件管理不可删除，BUG-1389）。
+///
+/// 与读端点同一套边界：根层引擎自有目录、任一隐藏路径段、续传身份票。
+/// `DELETE /api/files` 只允许删除用户可见的受管成品（含 `legacy-downloads`）。
+fn is_engine_owned_target(root_canon: &Path, target_canon: &Path) -> bool {
+    let rel = match target_canon.strip_prefix(root_canon) {
+        Ok(r) => r,
+        Err(_) => return true,
+    };
+    let mut comps = rel.components();
+    let first = comps
+        .next()
+        .map(|c| c.as_os_str().to_string_lossy().to_lowercase())
+        .unwrap_or_default();
+    if first.is_empty() || first.starts_with('.') {
+        return true;
+    }
+    const ENGINE_OWNED: [&str; 5] = [
+        "library",
+        ".orighub",
+        ".blobs",
+        "transcode",
+        "stream-ingest",
+    ];
+    if ENGINE_OWNED.contains(&first.as_str()) {
+        return true;
+    }
+    if rel
+        .components()
+        .any(|c| c.as_os_str().to_string_lossy().starts_with('.'))
+    {
+        return true;
+    }
+    target_canon
+        .file_name()
+        .map(|n| n.to_string_lossy().to_lowercase().ends_with(".orighub-resume"))
+        .unwrap_or(false)
+}
+
+/// 删除目标守卫：必须在某个受管根内，且不是引擎内部路径（否则 403）。
+fn check_delete_target(roots: &[PathBuf], target_canon: &Path) -> Result<(), StatusCode> {
+    let root = roots
+        .iter()
+        .filter_map(|r| r.canonicalize().ok())
+        .find(|c| target_canon.starts_with(c))
+        .ok_or(StatusCode::FORBIDDEN)?;
+    if is_engine_owned_target(&root, target_canon) {
+        return Err(StatusCode::FORBIDDEN);
+    }
+    Ok(())
+}
+
 /// DELETE /api/files body `{"path":"<abs>"}` — 删除受管成品（文件本体 + 任务记录）。
 ///
 /// BUG-929：写操作参数不进 URL —— Windows 绝对路径含 `:`、`\`、空格，挂在 query 上
@@ -299,7 +375,10 @@ pub async fn list_files(State(st): State<Arc<AppState>>) -> Json<FilesResponse> 
 /// 守卫（个人文件安全红线，逐条都是必须）：
 /// 1. `path` 必须存在于某个受管根之内（规范化后 starts_with）——根外一律 403；
 /// 2. 必须是普通文件（目录/不存在 404）；
-/// 3. 删除后同步清掉内存里指向同一文件的任务记录（否则下载域还挂着它的行）。
+/// 3. 根内引擎内部路径（根层 `library/.orighub/.blobs/transcode/stream-ingest`、
+///    任一隐藏路径段、`*.orighub-resume` 身份票）一律 403（BUG-1389）；
+/// 4. 删除后同步清掉内存里指向同一文件的任务记录（否则下载域还挂着它的行），
+///    并联动清理 `<output>.orighub-resume` 身份票。
 pub async fn delete_file(
     State(st): State<Arc<AppState>>,
     // BUG-929：body 优先；无 body 才回退 deprecated query 别名。
@@ -320,15 +399,13 @@ pub async fn delete_file(
     let cfg = st.cfg().clone();
     let roots = scan_roots(&cfg);
     let canon_target = target.canonicalize().map_err(|_| StatusCode::NOT_FOUND)?;
-    let in_managed = roots.iter().any(|r| {
-        r.canonicalize()
-            .map(|c| canon_target.starts_with(c))
-            .unwrap_or(false)
-    });
-    if !in_managed {
-        return Err(StatusCode::FORBIDDEN);
-    }
+    check_delete_target(&roots, &canon_target)?;
     std::fs::remove_file(&target).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    // 成品删除后联动清理同目录续传身份票（`<output>.orighub-resume`，orig-core/engine.rs）；
+    // 否则身份票会成为永远不被枚举的孤儿文件。票不存在时静默成功。
+    let mut ticket = target.as_os_str().to_os_string();
+    ticket.push(".orighub-resume");
+    let _ = std::fs::remove_file(PathBuf::from(ticket));
     // 同步清任务记录（内存态；按输出路径匹配，不分状态）。
     {
         let mut tasks = st.tasks.lock().await;
@@ -477,6 +554,74 @@ mod tests {
             .unwrap_or(false);
         assert!(!in_managed, "path outside managed root must be rejected");
         let _ = std::fs::remove_file(&outside);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// BUG-1389：引擎内部物（转码目录 / 插件中转区 / 续传身份票）不进成品列表；
+    /// `legacy-downloads/` 仍列出但来源标 `legacy`，普通受管成品标 `managed`。
+    /// 反向证伪：删掉 `transcode`/`stream-ingest` 根层排除或 `orighub-resume` 临时扩展名 ⇒ FAIL。
+    #[test]
+    fn enumerate_excludes_internal_and_tags_origin_bug1389() {
+        let root = std::env::temp_dir().join(format!("orig-files-1389-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("transcode")).unwrap();
+        std::fs::create_dir_all(root.join("stream-ingest").join("output")).unwrap();
+        std::fs::create_dir_all(root.join("legacy-downloads")).unwrap();
+        touch(&root, "WinRust.exe", 0);
+        touch(&root, "WinRust.exe.orighub-resume", 109);
+        touch(&root.join("transcode"), "14207-media.mkv", 50);
+        touch(&root.join("stream-ingest").join("output"), "ep-1.mp4", 60);
+        touch(&root.join("legacy-downloads"), "old.mp4", 70);
+        touch(&root.join("legacy-downloads"), "nested.zip", 10);
+        touch(&root, "normal.mp4", 80);
+
+        let cfg = cfg_with_dir(&root);
+        let mut out = Vec::new();
+        walk(&root, &cfg, &mut out);
+        let names: Vec<&str> = out.iter().map(|f| f.name.as_str()).collect();
+        assert!(names.contains(&"WinRust.exe"), "真实下载必须保留: {names:?}");
+        assert!(names.contains(&"normal.mp4"));
+        assert!(names.contains(&"old.mp4"), "legacy-downloads 是真实旧下载: {names:?}");
+        assert!(!names.contains(&"WinRust.exe.orighub-resume"), "身份票不是成品: {names:?}");
+        assert!(!names.contains(&"14207-media.mkv"), "transcode 产物不是成品: {names:?}");
+        assert!(!names.contains(&"ep-1.mp4"), "stream-ingest 中转区不是成品: {names:?}");
+        let by = |n: &str| out.iter().find(|f| f.name == n).unwrap();
+        assert_eq!(by("normal.mp4").origin, "managed");
+        assert_eq!(by("old.mp4").origin, "legacy");
+        assert_eq!(by("nested.zip").origin, "legacy");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// BUG-1389：删除守卫必须拒绝根内引擎内部路径（转码/插件/库根/隐藏/续传票），
+    /// 只放行用户可见成品（含 legacy-downloads）。
+    #[test]
+    fn delete_guard_rejects_engine_owned_paths_bug1389() {
+        let root = std::env::temp_dir().join(format!("orig-files-guard-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("transcode")).unwrap();
+        std::fs::create_dir_all(root.join(".orighub")).unwrap();
+        std::fs::create_dir_all(root.join("legacy-downloads")).unwrap();
+        touch(&root, "ok.mp4", 1);
+        touch(&root, "ok.mp4.orighub-resume", 1);
+        touch(&root.join("transcode"), "t.mkv", 1);
+        touch(&root.join(".orighub"), "secret.bin", 1);
+        touch(&root.join("legacy-downloads"), "old.mp4", 1);
+        let roots = vec![root.clone()];
+        let c = |p: PathBuf| p.canonicalize().unwrap();
+        assert!(check_delete_target(&roots, &c(root.join("ok.mp4"))).is_ok());
+        assert!(check_delete_target(&roots, &c(root.join("legacy-downloads").join("old.mp4"))).is_ok());
+        assert_eq!(
+            check_delete_target(&roots, &c(root.join("transcode").join("t.mkv"))),
+            Err(StatusCode::FORBIDDEN)
+        );
+        assert_eq!(
+            check_delete_target(&roots, &c(root.join(".orighub").join("secret.bin"))),
+            Err(StatusCode::FORBIDDEN)
+        );
+        assert_eq!(
+            check_delete_target(&roots, &c(root.join("ok.mp4.orighub-resume"))),
+            Err(StatusCode::FORBIDDEN)
+        );
         let _ = std::fs::remove_dir_all(&root);
     }
 

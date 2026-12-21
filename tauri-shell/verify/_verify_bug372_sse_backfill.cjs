@@ -8,6 +8,9 @@
  * 判据：页面已订阅 SSE 的前提下新建任务，行标题必须是真 filename。
  */
 
+const fs = require('node:fs')
+const os = require('node:os')
+const path = require('node:path')
 const cdp = require('./lib/cdp.cjs')
 const DAEMON = 'http://127.0.0.1:19786'
 const delay = (ms) => new Promise((r) => setTimeout(r, ms))
@@ -16,6 +19,7 @@ async function main() {
   // 1. 先起页面并停在下载域（SSE 已订阅，store 里还没有新任务）
   const browser = await cdp.launch()
   let created = null
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'orighub-bug372-'))
   try {
     const page = await browser.newPage()
     await page.goto('http://127.0.0.1:5180/', { waitForRoot: true, settleMs: 2000 })
@@ -33,7 +37,7 @@ async function main() {
     const res = await fetch(DAEMON + '/api/downloads', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ url: 'mock://ssebackfill.bin?size=1048576&rate=50m', filename: 'ssebackfill.bin' }),
+      body: JSON.stringify({ url: 'mock://ssebackfill.bin?size=1048576&rate=50m', filename: 'ssebackfill.bin', output_path: tmpDir }),
     })
     created = await res.json()
     console.log('created:', created.id)
@@ -72,6 +76,7 @@ async function main() {
       await fetch(DAEMON + '/api/downloads/' + created.id, { method: 'DELETE' })
       console.log('cleaned up test record', created.id)
     }
+    try { fs.rmSync(tmpDir, { recursive: true, force: true }) } catch {}
   }
 }
 
