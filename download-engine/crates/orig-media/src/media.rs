@@ -24793,4 +24793,273 @@ mod tests {
             "显式编号撞号并入后，auto_pick_primary 必须让 main 正片升主"
         );
     }
+
+    // ==========================================================================
+    // 隔离维度 × 动词 × 取值类 矩阵（门禁 scripts/check-test-matrix.py 的唯一真源）
+    //
+    // 动机：BUG-1394 / BUG-1397 是同一个 invariant（身份隔离）在两个动词上分别漏掉。
+    // 旧验收按 BUG 编号补单点测试，换动词即重漏。本矩阵把「维度 × 动词 × 取值类」
+    // 固化为可执行判据；新增 media_item 上的分类列必须登记进 ISOLATION_MATRIX，
+    // 否则门禁 check-test-matrix.py 拒绝（schema 反向核对）。
+    // ==========================================================================
+    mod isolation_matrix {
+        use super::*;
+
+        // BEGIN ISOLATION_MATRIX
+        /// 每行 = (隔离维度列名, 必须覆盖的动词, 必须覆盖的取值类)。
+        /// 门禁解析 BEGIN/END 之间的本常量；改动须同步 docs/rules/test-matrix.md。
+        pub(crate) const ISOLATION_MATRIX: &[(&str, &[&str], &[&str])] = &[
+            ("content_type", &["create", "read", "update", "delete", "reindex"], &["lower", "middle", "upper", "empty", "below_lower", "above_upper"]),
+            ("kind", &["create", "read", "update", "delete", "reindex"], &["lower", "middle", "upper", "empty", "below_lower", "above_upper"]),
+            ("source", &["create", "read", "update", "delete", "reindex"], &["lower", "middle", "upper", "empty", "below_lower", "above_upper"]),
+        ];
+        // END ISOLATION_MATRIX
+
+        const ALL_VERBS: &[&str] = &["create", "read", "update", "delete", "reindex"];
+        const ALL_CLASSES: &[&str] = &["lower", "middle", "upper", "empty", "below_lower", "above_upper"];
+
+        /// (维度, 取值类) → 实际落库值。四类 = 下限 / 中值 / 上限 / 空。
+        fn values(dim: &str, class: &str) -> &'static str {
+            match (dim, class) {
+                ("content_type", "lower") => "main",
+                ("content_type", "middle") => "pt",
+                ("content_type", "upper") => "other",
+                ("content_type", "empty") => "",
+                // 越界值：枚举两端之外的哨兵串。验证非法值不产生跨维度越界行为。
+                ("content_type", "below_lower") => "!below-main",
+                ("content_type", "above_upper") => "!above-other",
+                ("kind", "lower") => "video",
+                ("kind", "middle") => "photo",
+                ("kind", "upper") => "document",
+                ("kind", "empty") => "",
+                ("kind", "below_lower") => "!below-video",
+                ("kind", "above_upper") => "!above-document",
+                ("source", "lower") => "tg",
+                ("source", "middle") => "local",
+                ("source", "upper") => "file",
+                ("source", "empty") => "",
+                ("source", "below_lower") => "!below-tg",
+                ("source", "above_upper") => "!above-file",
+                _ => panic!("未登记的矩阵取值 ({dim}, {class})"),
+            }
+        }
+
+        async fn snapshot(s: &Store, id: i64) -> (String, String, String) {
+            let r = s
+                .row_opt(
+                    "SELECT source, kind, COALESCE(content_type, '') FROM media_item WHERE id = ?1",
+                    params![id],
+                )
+                .await
+                .unwrap()
+                .unwrap();
+            (
+                r.get::<String>(0).unwrap(),
+                r.get::<String>(1).unwrap(),
+                r.get::<String>(2).unwrap(),
+            )
+        }
+
+        fn assert_dim(dim: &str, snap: &(String, String, String), expected: &str) {
+            let got = match dim {
+                "source" => &snap.0,
+                "kind" => &snap.1,
+                "content_type" => &snap.2,
+                _ => unreachable!(),
+            };
+            assert_eq!(got, expected, "维度 {dim} 的落库值不符");
+        }
+
+        /// 在给定 store 里造一条 item，并把目标维度写成指定类的值。
+        async fn make_item(s: &Store, dim: &str, class: &str, tag: &str) -> i64 {
+            let v = values(dim, class);
+            let (source, kind) = match dim {
+                "content_type" => ("tg", "video"),
+                "kind" => ("tg", v),
+                "source" => (v, "video"),
+                _ => unreachable!(),
+            };
+            let id = s
+                .upsert_media_item(
+                    source,
+                    &format!("im:{tag}:{dim}:{class}"),
+                    "T",
+                    kind,
+                    None,
+                    None,
+                    None,
+                    None,
+                )
+                .await
+                .unwrap();
+            if dim == "content_type" {
+                s.conn
+                    .execute(
+                        "UPDATE media_item SET content_type = ?1 WHERE id = ?2",
+                        params![v, id],
+                    )
+                    .await
+                    .unwrap();
+            }
+            id
+        }
+
+        async fn fresh(name: &str) -> Store {
+            Store::open(tmp_db(&format!("isolation_matrix_{name}")))
+                .await
+                .unwrap()
+        }
+
+        /// 声明本身必须完整：门禁脚本离线审同一份常量，此处做运行时兜底。
+        #[test]
+        fn isolation_matrix_declaration_is_complete() {
+            assert_eq!(ISOLATION_MATRIX.len(), 3, "应有 3 个隔离维度");
+            for &(dim, verbs, classes) in ISOLATION_MATRIX {
+                assert!(!dim.is_empty(), "维度列名不得为空");
+                for v in ALL_VERBS {
+                    assert!(verbs.contains(v), "维度 {dim} 缺动词 {v}");
+                }
+                for c in ALL_CLASSES {
+                    assert!(classes.contains(c), "维度 {dim} 缺取值类 {c}");
+                }
+            }
+        }
+
+        /// 动词 create + read：写入的维度值必须原样回读，四类取值都不许串。
+        #[tokio::test]
+        async fn isolation_matrix_create_read_roundtrip() {
+            for &(dim, verbs, classes) in ISOLATION_MATRIX {
+                assert!(verbs.contains(&"create"), "{dim} 缺 create");
+                assert!(verbs.contains(&"read"), "{dim} 缺 read");
+                for &class in ALL_CLASSES {
+                    assert!(classes.contains(&class), "{dim} 缺取值类 {class}");
+                    let s = fresh(&format!("cr_{dim}_{class}")).await;
+                    let id = make_item(&s, dim, class, "cr").await;
+                    assert_dim(dim, &snapshot(&s, id).await, values(dim, class));
+                    let item = s.get_media_item(id).await.unwrap().unwrap();
+                    let got = match dim {
+                        "source" => item.source.clone(),
+                        "kind" => item.kind.clone(),
+                        "content_type" => item.content_type.clone(),
+                        _ => unreachable!(),
+                    };
+                    assert_eq!(
+                        got,
+                        values(dim, class),
+                        "read 路径维度 {dim}/{class} 串值"
+                    );
+                }
+            }
+        }
+
+        /// 动词 update：只改目标维度，其余两维必须保持；source 参与唯一键不可原地改。
+        #[tokio::test]
+        async fn isolation_matrix_update_changes_only_target() {
+            for &(dim, verbs, classes) in ISOLATION_MATRIX {
+                assert!(verbs.contains(&"update"), "{dim} 缺 update");
+                for &class in ALL_CLASSES {
+                    assert!(classes.contains(&class), "{dim} 缺取值类 {class}");
+                    let s = fresh(&format!("up_{dim}_{class}")).await;
+                    let id = make_item(&s, dim, class, "up").await;
+                    let before = snapshot(&s, id).await;
+                    let target_class = if class == "middle" { "upper" } else { "middle" };
+                    let target = values(dim, target_class);
+                    let mut patch = ItemPatch::default();
+                    match dim {
+                        "content_type" => patch.content_type = Some(target.to_string()),
+                        "kind" | "source" => {
+                            // kind 注册后不可变（BUG-190 触发器）；source 参与 UNIQUE(source, ref)。
+                            // 两者都没有原地改的合法路径；合法等价动作 = 新 ref 重建，
+                            // 且原行必须一字不动。
+                            let new_id = make_item(&s, dim, class, "up_new").await;
+                            assert_dim(dim, &snapshot(&s, new_id).await, values(dim, class));
+                            assert_eq!(
+                                snapshot(&s, id).await,
+                                before,
+                                "update 不得改写原行 {dim}"
+                            );
+                            continue;
+                        }
+                        _ => unreachable!(),
+                    }
+                    s.update_media_item(id, &patch).await.unwrap();
+                    let after = snapshot(&s, id).await;
+                    assert_dim(dim, &after, target);
+                    assert_eq!(after.0, before.0, "改 contentType 不得串改 source");
+                    assert_eq!(after.1, before.1, "改 contentType 不得串改 kind");
+                }
+            }
+        }
+
+        /// 动词 delete：删 A 不得连带删 B；content_type 额外断言同号跨类型集槽位隔离
+        /// （BUG-1397 的同构泛化：main/pt/other/空 四类都不得互相牵连）。
+        #[tokio::test]
+        async fn isolation_matrix_delete_isolates_other_values() {
+            for &(dim, verbs, classes) in ISOLATION_MATRIX {
+                assert!(verbs.contains(&"delete"), "{dim} 缺 delete");
+                for &class in ALL_CLASSES {
+                    assert!(classes.contains(&class), "{dim} 缺取值类 {class}");
+                    let s = fresh(&format!("del_{dim}_{class}")).await;
+                    let other = if class == "middle" { "upper" } else { "middle" };
+                    let a = make_item(&s, dim, class, "del_a").await;
+                    let b = make_item(&s, dim, other, "del_b").await;
+
+                    if dim == "content_type" {
+                        let sid = s
+                            .create_series("IM", None, "series", None, None)
+                            .await
+                            .unwrap();
+                        let ep_a = s.add_episode_with_part(sid, a, 1, 3, 0).await.unwrap();
+                        let ep_b = s.add_episode_with_part(sid, b, 1, 3, 1).await.unwrap();
+                        s.remove_episode(ep_b).await.unwrap();
+                        assert_eq!(
+                            s.episode_id_of_no(sid, 1, 3).await.unwrap(),
+                            Some(ep_a),
+                            "删 {class} 后另一 content_type 的集槽位必须原样存活"
+                        );
+                        assert_eq!(
+                            scalar_i64(
+                                &s.conn,
+                                &format!(
+                                    "SELECT COUNT(*) FROM media_episode_removed WHERE series_id = {sid} AND item_id = {a}"
+                                ),
+                            ).await,
+                            0,
+                            "删 {class} 不得给另一 content_type 写墓碑"
+                        );
+                    } else {
+                        s.delete_media_item(a).await.unwrap();
+                        assert!(
+                            s.get_media_item(a).await.unwrap().is_none(),
+                            "A 应被删除"
+                        );
+                    }
+                    assert!(
+                        s.get_media_item(b).await.unwrap().is_some(),
+                        "删 A 不得连带删 B ({dim}/{class})"
+                    );
+                }
+            }
+        }
+
+        /// 动词 reindex：自动路径（auto_pick_primary_for_item）不得改写任何维度值。
+        #[tokio::test]
+        async fn isolation_matrix_reindex_preserves_values() {
+            for &(dim, verbs, classes) in ISOLATION_MATRIX {
+                assert!(verbs.contains(&"reindex"), "{dim} 缺 reindex");
+                for &class in ALL_CLASSES {
+                    assert!(classes.contains(&class), "{dim} 缺取值类 {class}");
+                    let s = fresh(&format!("ri_{dim}_{class}")).await;
+                    let id = make_item(&s, dim, class, "ri").await;
+                    let before = snapshot(&s, id).await;
+                    let _ = s.auto_pick_primary_for_item(id).await.unwrap();
+                    assert_eq!(
+                        snapshot(&s, id).await,
+                        before,
+                        "reindex 不得改写维度 {dim}/{class}"
+                    );
+                }
+            }
+        }
+    }
 }

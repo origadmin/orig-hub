@@ -46,6 +46,7 @@ superseded-by: —
 | 测试夹具隔离 | `python scripts/check-files-fixture-isolation.py [--self-test]` | `tauri-shell/verify/*.cjs` 对 `/api/downloads` 的 POST 必须带临时 `output_path` 并清理，不得写入受管下载根（BUG-1389） | — | `registry` |
 | 检查清单全绿异常 | `python scripts/bug_checklist_audit.py [--gitbug URL] [--self-test]` | 判定行 ≥100 且 NG=0 ⇒ **ANOMALY** 退出 1；全未判定 / 无判定行给 WARN + 覆盖率缺口（含旧口径行数）。扫 `docs/bugs/CONFIRM.md` 与 git-bug 实体评论（BUG-1339） | — | — |
 | 状态三查 | `scripts/bug_create.py::validate_state_triad` | 状态类正文缺 `## 状态三查`（字段/写入点/读取点/提交派生）或写入点/提交派生无 `file:line` ⇒ 拒收；明确写「不进提交集」合法（BUG-1343） | — | — |
+| 隔离矩阵覆盖 | `python scripts/check-test-matrix.py [--self-test]` | 真源 `media.rs::ISOLATION_MATRIX`：3 维度 × 5 动词 × 6 取值类（含超下限 / 超上限）= 90 格；G5 schema 反向核对新增 `media_item` 分类列必须登记；`--self-test` 七类变异各必 FAIL（BUG-1394 / BUG-1397）。规则见 `docs/rules/test-matrix.md` | pre-push（必需，self-test 必需） | `engine` |
 
 ## 二、钩子分工
 
