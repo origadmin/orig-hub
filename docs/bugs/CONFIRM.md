@@ -1458,4 +1458,6 @@ release 自动拉起未完成健康验证：壳进程 UP，但 `/api/config` 与
 
 **实现与验证**：`filterCounts.ts` 排序改回按 `season:episode` 两段数值升序；`verify_tg_filter_count_source.cjs` 加 L1 排序断言 + teeth 反向必红（常态 PASS + teeth 5/5）；规格 §9.13、契约 D5 补顺序口径。回归 `verify_bug1360` 9/9、`verify_bug1387_tg_panel_capacity` 10/10、`verify_bug1388` 7/7、`verify_bug1368` 11/11、`verify_bug1194` 13/13；`npm run build` 通过；`check-docs` OK、`check-fcs` 22 契约 0 违规、`check-multi-review` 99/99、`git diff --check` 干净。真 DOM `verify_tg_filter_count_source_live` 6/6。
 
+**提交**：`e56dbeaa fix(shell): restore numeric order for tg episode slots`（Refs: BUG-1387 BUG-1391，7 files changed）。
+
 **已回填**：BUG-1387（`f1f7242`）、BUG-1391（`68365a2`）各追加修复评论，状态 / 标签未动。判据已登记 MANIFEST。待用户双击 bin 桌面态验收并按编号确认 OK / NG；本轮改动**尚未出 bin**（排序修复只在 dev 源码 + 判据层，需用户出 bin 指令才进桌面）。
