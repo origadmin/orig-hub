@@ -106,6 +106,7 @@
 | 对外地址 | 给用户 / 别的设备打开的地址必须指向能渲染的页面，未授权时给页内验证入口；判据只能真浏览器打开看，不许用「401 = 服务正常」推断 |
 | 端口可达 | LISTENING 只是必要条件；Windows 还需入站放行，须暴露 `not_needed/allowed/denied/failed` 读数 |
 | 隔离矩阵 | 身份隔离逻辑按「维度 × 动词 × 取值类」矩阵覆盖；`media_item` 新增分类列须登记，否则 `scripts/check-test-matrix.py` 拒绝（细则 [`docs/rules/test-matrix.md`](docs/rules/test-matrix.md)） |
+| 分集删除身份 | 删除读、写阶段均按槽位 id，禁属性列；否则 `scripts/check-episode-delete-identity.py` 拒绝（细则 [`episode-delete-identity.md`](docs/rules/episode-delete-identity.md)） |
 
 **UI 一致性**（细则 §D8）：字体走既有 token 栈（禁 Inter/Roboto/系统默认当唯一字体）；交互元素必须有 hover + focus；
 间距走 4/8px 网格、区块 ≥32px；圆角全局统一；字重 ≤3 档、行高 ≈1.5、禁卡片套卡片；

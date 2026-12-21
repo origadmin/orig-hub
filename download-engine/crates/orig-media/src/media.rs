@@ -11622,13 +11622,16 @@ impl Store {
                 tombstone_items.push(r.get::<i64>(0)?);
             }
         }
-        self.conn
-            .execute(
-                "DELETE FROM media_episode WHERE series_id = ?1 AND season = ?2 AND episode_no = ?3
-                   AND item_id IN (SELECT id FROM media_item WHERE COALESCE(content_type, 'main') = ?4)",
-                params![sid, season, no, content_type.as_str()],
-            )
-            .await?;
+        // 根治（BUG-1397-R）：删除作用域从「属性组合重新匹配」收敛为「查询阶段已确定的
+        // 槽位 id 集合」。入口用 episode_id 认、出口用属性组合认，是动词内部身份判据
+        // 分裂——新增任何隔离维度（content_type/kind/source/未来维度）漏进 DELETE 的
+        // WHERE 就会误删整集。改为按 id 删后，属性组合只参与读（圈定候选），不参与写，
+        // 从结构上杜绝「删 PT 连带删正片」复发。
+        for (ep_id, _) in &slot_rows {
+            self.conn
+                .execute("DELETE FROM media_episode WHERE id = ?1", params![ep_id])
+                .await?;
+        }
         // 墓碑（BUG-126）。写在 `prune_empty_series` **之前**：若这一集是该剧最后一集，
         // 剧集会被删 —— 但墓碑里带了该剧 `source_key` 的**快照**，而触发器只清
         // `source_key IS NULL` 的行，故带键墓碑能活过剪枝；自动路径按 key 重建剧集后

@@ -254,6 +254,7 @@
 | `doc-first.md` | governance | docs | draft | 2026-09-29 | 否 | 无（`scripts/check-docs.py` 尚未创建，见该文 §8） |
 | `gate-scope.md` | governance | docs | draft | 2026-10-09 | 否 | 工具侧已落地：`scripts/check-bugs.py` 的 `--changed` / `--base`（见该文 §3）；规则侧待主理人确认 |
 | `test-matrix.md` | governance | engine | active | 2026-12-22 | 是 | `scripts/check-test-matrix.py` + `media.rs::ISOLATION_MATRIX`（90 格矩阵，七类变异自测） |
+| `episode-delete-identity.md` | governance | engine | active | 2026-12-22 | 是 | `scripts/check-episode-delete-identity.py` + `media.rs::remove_episode`（读 id / 写 id 同身份，两类变异自测） |
 
 ---
 
