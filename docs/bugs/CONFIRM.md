@@ -1442,4 +1442,6 @@ release 自动拉起未完成健康验证：壳进程 UP，但 `/api/config` 与
 
 **验收实数**：`verify_tg_filter_count_source.cjs` 常态 PASS + `--teeth` 4/4 全红；真 DOM `verify_tg_filter_count_source_live.cjs` 夹具「红尘之殇」6/6（data-visible=13/data-total=13，剧集条 S1E1(11)→可见 11、S1E2(4)→可见 4，截图「点进去 0 条」不再复现，data-total 篡改必红）。回归 `verify_bug1194_keyword_chips` 13/13、`verify_bug1309_caption_only_copy` 6/6、`verify_tg_precheck_boundaries` PASS；`npm run build` 通过；`check-docs` OK（fail=0）；`check-fcs` 22 契约 0 违规；`check-multi-review` 90/90；`git diff --check` 干净。已向 BUG-1391 追加修复评论，状态 / 标签未动（fixed ≠ closed，待用户按编号确认）。
 
+**提交**：`5ba13ff1 fix(shell): unify tg filter count readouts with filtered scope`（Refs: BUG-1391，12 files changed），工作区已干净。
+
 **待确认**：BUG-1391 修复已在 dev 栈与判据层验证，是否出 bin 由用户另行指令。存量判据欠账（非本轮引入，HEAD 版本对比取证）：`verify_tg_filter_only_missing.cjs` 的 ingestSameRule 文本窗口、`verify_bug1194_filter_input_placement.cjs` 的 R5/R12 与 BUG-1350 定稿剧集条冲突，在 HEAD 版本同样失败，未扩大范围清理。
