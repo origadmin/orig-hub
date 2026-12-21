@@ -362,11 +362,12 @@
 | `docs/design/decisions/episode-multi-source-design-2026-09-22.md` | media-episode | engine+shell | draft | 2026-09-22 | 否 | 无（截至 2026-09-29 未落地：活的 `tauri-shell/src/components/media/SeriesDetail.tsx:542-593` 仍是两个裸按钮、无质量信息、无锁定态 —— 与本文 §5.1「改动后」形态完全不符。注：`EpisodeExpanded.tsx:153-196` 同形态，但它是**零 importer 的孤儿代码**，不能作为落地判据） |
 | `docs/design/decisions/episode-source-and-library-ux-2026-09-29.md` | governance | shell | draft | 2026-09-29 | 否 | 无 |
 | `docs/design/decisions/failed-ingest-task-display-2026-12-16.md` | download | shell | decided | 2026-12-16 | 否 | BUG-1380 b4ce911 |
-| `docs/design/decisions/files-managed-content-assessment-2026-12-21.md` | ux | engine+shell | superseded | 2026-12-21 | 否 | BUG-1389 首轮（已被 files-managed-redesign-assessment-2026-12-21.md 取代） |
-| `docs/design/decisions/files-managed-redesign-assessment-2026-12-21.md` | ux | engine+shell | implemented | 2026-12-21 | 是 | BUG-1389 二次 NG：需求重估、目标设计、规则合规、规则自身缺陷、判据重写与水印→标记口径勘误 |
+| `docs/design/decisions/files-managed-content-assessment-2026-12-21.md` | ux | engine+shell | superseded | 2026-12-21 | 否 | BUG-1389（files.rs 枚举/权限、FileListView/MediaLibraryPanel/ItemDetailDialog、verify_bug1389_files_managed_content.cjs、check-files-fixture-isolation.py） |
+| `docs/design/decisions/files-managed-redesign-assessment-2026-12-21.md` | ux | engine+shell | implemented | 2026-12-21 | 是 | BUG-1389（3311b1be 评审档 / eb0f85e1 规则与 UI 门禁 / 17b1dc76 实现重写 / feb3ed68 判据重写；本轮陈旧判据对齐） |
 | `docs/design/decisions/hevc-support-ruling-2026-11-19.md` | delivery | engine+shell | decided | 2026-11-19 | 否 | docs/design/specs/feature-playback.md；download-engine/crates/orig-media/src/media.rs；tauri-shell/verify/verify_bug978_playable_first_frame.cjs；tauri-shell/verify/verify_hevc_direct_capability.cjs |
+| `docs/design/decisions/hub-ee-third-party-oauth-2026-12-21.md` | delivery | engine+shell | decided | 2026-12-21 | 否 | 方案已定稿；实现落点见 §3 两侧改动清单（EE 侧 orig-cms-ee 授权端点/后台设置页 + hub 侧 orig-hub 设置分区/授权面板/上传改造），待建 BUG 跟踪 |
 | `docs/design/decisions/hub-studio-upload-plan-2026-12-16.md` | delivery | engine | decided | 2026-12-16 | 否 | BUG-1379：本期 G4 上传计划纯决策函数；G6 编排实现待用户授权 |
-| `docs/design/decisions/hub-ee-third-party-oauth-2026-12-21.md` | delivery | engine+shell | decided | 2026-12-21 | 否 | 用户 2026-12-21 确认协议形态（OAuth 2.0 Auth Code + PKCE）与 EE 侧改动边界；取代 BUG-1379 账号密码直传形态，§3 两侧改动清单待建 BUG 实施 |
+| `docs/design/decisions/ingest-and-bottom-taskbar-redesign-assessment-2026-12-21.md` | ux | engine+shell | draft | 2026-12-21 | 否 | 无（本档只做设计与逐项对应，未改产品代码） |
 | `docs/design/decisions/ingest-decision-tree-current-2026-11-21.md` | tg | engine+shell | decided | 2026-11-21 | 否 | "现状决策树档案；只描述代码当前行为，不改代码、不提修复、不做产品拍板" |
 | `docs/design/decisions/ingest-numbering-auto-evaluation-2026-11-25.md` | tg | engine+shell | decided | 2026-11-25 | 否 | 评估/裁定档 + 2026-12-07 BUG-1288 用户选 A 后 T1–T5 落地（实现见 §9） |
 | `docs/design/decisions/ingest-pipeline-assessment.md` | tg | engine+shell | draft | — | 否 | 无 |
