@@ -65,9 +65,9 @@ check('S2 主版本 L1 折叠态只有两颗按钮（预览 + 展开）',
 
 const previewAt = detail.indexOf('data-testid="episode-source-preview"')
 const previewHead = previewAt > 0 ? detail.slice(Math.max(0, previewAt - 420), previewAt) : ''
-check('S3 预览合并多来源选择：多源弹 picker、单源直接查看',
-  /altSources\.length > 0/.test(previewHead) && /setBrowsePickOpen\(true\)/.test(previewHead),
-  '预览未接多来源选择')
+check('S3 预览直接播放（BUG-1395 推翻 BUG-1069 弹窗合并，各自源预览零弹窗）',
+  /browseSourceItem\(cur\.itemId\)/.test(previewHead) && !/setBrowsePickOpen/.test(detail),
+  '预览仍接多来源选择弹窗')
 
 check('S4 无字节来源诚实标注「未下载 · 无字节」',
   /s\.absolutePath \|\| s\.filePath/.test(detail) && /fingerprintNoBytes/.test(detail),

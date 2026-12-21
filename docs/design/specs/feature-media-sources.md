@@ -179,3 +179,16 @@ i18n 现有 6 个键：`media.source.recommend` / `.recommendFlag` / `.recommend
 - **剧级删除**（`data-testid="series-delete"`、`data-scope="series"`）：`confirmDelete` 状态机带 `scope: 'series'`，确认框回显 `data-testid="confirmDeleteTarget" data-scope="series"` 的作用域声明与将删剧名/集数；用户误点删剧时可在确认前看清影响面并取消（`media.confirmDeleteScopeSeries`）。
 - **禁止**：两个层级删除按钮无作用域声明；剧级确认框不回显目标剧名与集数；删集只删裸行导致同号残留 part。
 - **契约 / 判据**：`docs/standards/feature-contract/examples/media-episode-slot.contract.json` D3；`tauri-shell/verify/verify_episode_slot_logic_chain.cjs` A3/B1/B2/T4/T5；后端单测 `remove_episode_deletes_whole_slot_no_residue_bug1394`。
+
+| `M19` | **推翻 BUG-1069 的「多源点预览弹选择层」**：旧结论为消掉折叠态重复按钮把多来源选择并入「预览」，导致主版本预览弹窗、备用源/拆分预览直播 ⇒ 同名「预览」动作不一致；新结论 **各自源预览直接播放、零弹窗**，多来源选择只留在「重新缓存」动作 | `docs/design/decisions/episode-source-preview-direct-assessment-2026-12-22.md`；本文件「预览动作一致性」；`SeriesDetail.tsx`；`verify_episode_source_preview_direct.cjs` | 2026-12-22「预览->仍然弹出错误确认框,无直接播放. 各自源->预览->播放,没有任何弹窗需求…预览动作不一致,预览动作冲突」 |
+
+## 预览动作一致性（BUG-1395）
+
+> 「预览」是作用于某一具体来源内容（itemId）的只读查看动作，输入在用户点下那一刻已由所在行确定；再弹「选择要浏览的来源」等于丢弃已确定的输入，是动作身份错位。
+
+- **主版本预览**（`data-testid="episode-source-preview"`）：`onClick={() => browseSourceItem(cur.itemId)}`，直接打开查看器，无弹窗。
+- **备用源预览**（`episode-source-preview-alt`）、**拆分对话框源预览**（`series-split-source-preview`）：均 `props.onPreviewSource?.(s.itemId)` 直接播放，不改写主版本。
+- **父层唯一出口**：`MediaLibraryPanel.tsx::previewSourceItem(itemId)` 按 itemId 直开查看器，零弹窗、零写主版本。
+- **禁止**：主版本预览按 `altSources.length > 0` 弹「选择要浏览的来源」；同名「预览」在主版本 / 备用源 / 拆分入口出现不同行为；把重缓存的 `sourcePick` 与预览混淆。
+- **保留**：重新缓存（`recacheEpisode` / `sourcePick`）作用于「这一集的可用来源坐标」，用户未指定具体源时仍弹来源选择，标题 `media.episode.pickSourceTitle` 不变。
+- **判据**：`tauri-shell/verify/verify_episode_source_preview_direct.cjs`（S1–S6/W1/T 双向变异）；`verify_bug1069_1071_media_detail.cjs` S3 同步为无弹窗口径。

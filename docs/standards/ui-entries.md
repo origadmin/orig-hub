@@ -354,8 +354,6 @@
 | `episode-poster-clear` | 这一集的挂图 | 选集行 · 封面角标 | 只清挂图引用，不删原图文件；无挂图时不渲染 |
 | `episode-source-move` | 这个源的槽位归属 | 源列表 · 行内 | 只改 media_episode 位置，不复制字节 |
 | `episode-image-series-filter` | 挂图候选集合（浏览） | 挂图选择弹窗 · 筛选 | 只按系列/归属过滤候选，不改已选 |
-| `episode-source-browse-picker` | 这一集的备用源集合（弹窗） | 弹出确认层 | 只决定「播哪个源」，不改写 detail / sources |
-| `episode-source-browse-option` | 单个备用源 | 选择弹窗 · 行 | 带 data-item-id；选中即播该源，不写库 |
 | `series-normalize-renumber` | 集号重排计划（预览，非入口） | 整理预览 · 分节 | 带 data-count；只陈述将重排多少集，实际重排由 apply 执行 |
 | `series-normalize-renumber-row` | 单集的槽位变更（非入口） | 整理预览 · 行 | 只展示 from→to，不就地编辑 |
 | `series-move-dialog` | 选中的集（跨剧移动，弹窗） | 弹出确认层 | 点遮罩可关（移动中除外）；提交前不改任何槽位 |

@@ -362,6 +362,7 @@
 | `docs/design/decisions/episode-internal-ia.md` | media-episode | engine+shell | draft | — | 否 | 无 |
 | `docs/design/decisions/episode-multi-source-design-2026-09-22.md` | media-episode | engine+shell | draft | 2026-09-22 | 否 | 无（截至 2026-09-29 未落地：活的 `tauri-shell/src/components/media/SeriesDetail.tsx:542-593` 仍是两个裸按钮、无质量信息、无锁定态 —— 与本文 §5.1「改动后」形态完全不符。注：`EpisodeExpanded.tsx:153-196` 同形态，但它是**零 importer 的孤儿代码**，不能作为落地判据） |
 | `docs/design/decisions/episode-source-and-library-ux-2026-09-29.md` | governance | shell | draft | 2026-09-29 | 否 | 无 |
+| `docs/design/decisions/episode-source-preview-direct-assessment-2026-12-22.md` | media-episode | shell | decided | 2026-12-22 | 否 | tauri-shell/src/components/media/SeriesDetail.tsx；tauri-shell/verify/verify_episode_source_preview_direct.cjs；tauri-shell/verify/verify_bug1069_1071_media_detail.cjs；docs/standards/ui-entries.md；docs/standards/ui-entry-baseline.txt |
 | `docs/design/decisions/failed-ingest-task-display-2026-12-16.md` | download | shell | decided | 2026-12-16 | 否 | BUG-1380 b4ce911 |
 | `docs/design/decisions/files-managed-content-assessment-2026-12-21.md` | ux | engine+shell | superseded | 2026-12-21 | 否 | BUG-1389（files.rs 枚举/权限、FileListView/MediaLibraryPanel/ItemDetailDialog、verify_bug1389_files_managed_content.cjs、check-files-fixture-isolation.py） |
 | `docs/design/decisions/files-managed-redesign-assessment-2026-12-21.md` | ux | engine+shell | implemented | 2026-12-21 | 是 | BUG-1389（3311b1be 评审档 / eb0f85e1 规则与 UI 门禁 / 17b1dc76 实现重写 / feb3ed68 判据重写；本轮陈旧判据对齐） |

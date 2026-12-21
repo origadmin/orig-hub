@@ -238,8 +238,6 @@ episode-source-attach
 episode-source-attach-empty
 episode-source-attach-list
 episode-source-attach-pick
-episode-source-browse-option
-episode-source-browse-picker
 episode-source-detach
 episode-source-info
 episode-source-move

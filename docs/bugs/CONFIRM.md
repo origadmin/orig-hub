@@ -1540,3 +1540,17 @@ sha256：`bin/orig-hub.exe` = `3e4eae0cea0f3aba355794b5aa93595ae1cf20fd9e5670dec
 **出 bin（2026-12-22 02:37，引擎改动全量重建）**：`bin-update.py probe` occupied=false → `bash scripts/deliver.sh --engine` → `check-delivery: PASS` → probe 无占用。sha256：`bin/orig-hub.exe` = `22fb0841f217312955055e97a8902f0879cef1d2c38ffc63610c61f2e186e3f5`（旧 `71c90854...`）；`bin/orig-daemon.exe` = `eab843b890ed08ad7e35d28f29f928fc84d41034ffdc32a36ab15f51fc0a0151`（旧 `f6adc68d...`，含引擎删除链修复）；`bin/orig-tg.exe` = `102f2f29e39edd4c2194d94bb5c5b9c157de4193a1552026e8ad9843bc5ef047`（旧 `c4abd824...`）。提交 `1a1d463d`。
 
 **回填与待确认**：BUG-1394（`c55dea3`）已追加修复评论，状态 / 标签未动（fixed ≠ closed）。请用户双击 `bin/orig-hub.exe` 验收「错误集可整槽删除、不再出现 E3X2 播放、误点剧级删除时确认框回显作用域与剧名」，并按编号确认 OK / NG。release 未由 agent 拉起（agent 环境 exit 5 已定性环境问题），已停壳释放端口。
+
+## 八十七、2026-12-22 BUG-1395：预览动作冲突（主版本预览弹「选择缓存来源」确认框）
+
+用户报「预览->仍然弹出错误确认框,无直接播放. 各自源->预览->播放,没有任何弹窗需求,弹窗的错误逻辑如何加入的,为什么加入? 加入逻辑是什么? 导致了->冲突点,异常点->预览动作不一致,预览动作冲突.」。截图弹窗标题「选择缓存来源」，两条内容 `05db19c093d2 主版本`、`004af528b93d TG --100255785894:140277`。命中 T2 整体设计裁定（推翻已 CLOSED 的 BUG-1069 定稿），三视角评审档 `episode-source-preview-direct-assessment-2026-12-22.md`，新建 BUG-1395（`5fc78dc`）。
+
+**弹窗溯源（用户四问）**：① BUG-497（`6d8abcc` / `25585280`）引入 `browsePickOpen` 与 `episode-source-browse-picker`，当时「预览」直调 `onPreviewSource(cur.itemId)`、第二颗「浏览/播放」才在多来源时弹选择层；② BUG-1069（`9fe16e8` / `00533a23`）为消掉折叠态 L1 三颗按钮（违反 BUG-593/675「单条只留 预览 + 收起」），删除「浏览/播放」并把 `altSources.length > 0 ? setBrowsePickOpen(true) : browseSourceItem(cur.itemId)` 并入「预览」——加入理由是按钮数量合规，不是「预览需要选择弹窗」。冲突点：主版本预览弹窗，备用源预览（`episode-source-preview-alt`）与拆分对话框预览（`series-split-source-preview`）均直播 ⇒ 同名「预览」动作三处不一致；父层 `previewSourceItem(itemId)` 本就按 itemId 直开查看器、零弹窗零改主版本，`browsePickOpen` 是多余二次选择且复用「选择缓存来源」标题（实为重缓存 `sourcePick` 标题）。
+
+**判据先行证红**：新建 `verify_episode_source_preview_direct.cjs`，对当前实现证红 `4 pass / 5 fail`（S1/S3/S4/S5/S6 红），T 双向变异牙齿有效。
+
+**实现（最小 diff）**：`SeriesDetail.tsx` 主版本预览 `onClick={() => browseSourceItem(cur.itemId)}`；删除 `browsePickOpen` state 与 `episode-source-browse-picker` 弹窗渲染；`ui-entries.md` / `ui-entry-baseline.txt` 移除两个退役入口；`verify_bug1069_1071_media_detail.cjs` S3 改为「预览直接播放」口径；重缓存 `sourcePick` 不动。规格 `feature-media-sources.md` M19 + 「预览动作一致性」小节同步。
+
+**验证**：`verify_episode_source_preview_direct.cjs` S1–S6/W1/T 全绿 + `--live` 真 DOM 12/12（D0 找到多来源集、D1 点主版本预览无 picker、D2 直接打开查看器）；`verify_bug1069_1071_media_detail.cjs` 13/13；`verify_bug1259_source_regression.cjs` 34/0；`npm run build` 通过；`check-docs` OK、`check-multi-review` 144/144、`check-fcs` 23 契约 0 违规、`check-pollution` 干净、`git diff --check` 干净。
+
+**出 bin**：待执行（前端改动，`bash scripts/deliver.sh`）。

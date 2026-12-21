@@ -1597,18 +1597,19 @@ export function SeriesDetail(props: {
   }
 
   /**
-   * BUG-497：来源行「浏览 / 播放」的复用动作。只**查看**、不改写主版本 ——
+   * BUG-497 / BUG-1395：来源行「预览」的复用动作。只**查看**、不改写主版本 ——
    * 复用既有 `onPreviewSource`（查看来源内容），父层未下发时退回 `playEpisode`
    * （播放本集）。刻意不调用 switchSource / detachSource / attachSource：
-   * 浏览不是「设为主版本」。
+   * 预览不是「设为主版本」。
+   *
+   * BUG-1395 裁定：各自源 → 预览 → 直接播放，没有任何弹窗需求。
+   * 主版本 / 各备用源 / 拆分对话框各自带预览按钮，点哪条就播哪条；
+   * 推翻 BUG-1069 把「多来源弹选择层」并入预览的决定（见评审档）。
    */
   const browseSourceItem = (itemId: number) => {
     if (props.onPreviewSource) props.onPreviewSource(itemId)
     else if (cur) playEpisode(cur)
   }
-
-  /** BUG-497：多来源浏览时的「单条确认选择」开关；选中项只用于浏览，不改主版本。 */
-  const [browsePickOpen, setBrowsePickOpen] = useState(false)
 
   /**
    * 多来源时的**来源选择**（此前是暗箱）：一集有多个可缓存来源时，按钮直接取
@@ -5061,12 +5062,10 @@ export function SeriesDetail(props: {
                     >
                       {primaryOriginLabel}
                     </span>
-                    {/* 第一行只放「查看类」动作：预览 + 本行自己的展开开关。
-                        BUG-1069：原 `episode-source-browse`（浏览/播放）与「预览」同走
-                        `onPreviewSource`，是同一个动作的两次呈现；它无条件渲染还让折叠态
-                        L1 变成三颗按钮，违反 BUG-593/675「单条只留 预览 + 收起」的强制
-                        规则。删除重复入口，把多来源选择能力**并入预览**：多源点预览弹
-                        选择层，单源直接查看；始终只浏览，不改写主版本。 */}
+                    {/* 第一行只放「查看类」动作：预览 + 本行自己的展开开关（BUG-593/675）。
+                        BUG-1395：推翻 BUG-1069 的「多源点预览弹选择层」——每源各有自己的
+                        预览按钮，点哪条就播哪条，主版本预览直调 browseSourceItem(cur.itemId)，
+                        零弹窗、始终只浏览不改写主版本。 */}
                     {/* BUG-1259 覆盖 BUG-1241：查看类动作不进「更多操作」。
                         主版本卡的「预览 / 展开」是内容本身，不是本集二级管理工具；
                         全局动作条收起不该让主版本变成「无内容展示」。 */}
@@ -5077,11 +5076,7 @@ export function SeriesDetail(props: {
                     >
                       <button
                         type="button"
-                        onClick={() =>
-                          altSources.length > 0
-                            ? setBrowsePickOpen(true)
-                            : browseSourceItem(cur.itemId)
-                        }
+                        onClick={() => browseSourceItem(cur.itemId)}
                         className="rounded border border-border-subtle/70 px-1.5 py-0.5 text-[10px] text-muted hover:bg-surface-2 hover:text-fg-mid"
                         data-testid="episode-source-preview"
                       >
@@ -6152,54 +6147,8 @@ export function SeriesDetail(props: {
         </div>
       ) : null}
 
-      {/* BUG-497：多来源时的**单条确认选择**。列出主版本 + 各备用源，
-          点选后只用于浏览（browseSourceItem），不调用任何写主版本的动作，
-          也不改写 detail / cur.sources。 */}
-      {browsePickOpen && cur ? (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-6"
-          data-testid="episode-source-browse-picker"
-        >
-          <div
-            className="w-full max-w-sm rounded-lg border border-border bg-surface p-4"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <p className="mb-3 text-sm font-medium text-fg-strong">
-              {t('media.episode.pickSourceTitle', undefined, '选择要浏览的来源')}
-            </p>
-            <div className="flex flex-col gap-1">
-              {[
-                { itemId: cur.itemId, label: t('media.episode.sourcePrimary'), hash: fingerprintText(cur, t) },
-                ...altSources.map((s) => ({
-                  itemId: s.itemId,
-                  label: originLabelOf(s),
-                  hash: fingerprintText(s, t),
-                })),
-              ].map((c) => (
-                <button
-                  key={c.itemId}
-                  type="button"
-                  data-testid="episode-source-browse-option"
-                  data-item-id={c.itemId}
-                  className="flex items-center justify-between gap-2 rounded px-2 py-1.5 text-left text-[12px] hover:bg-surface-2"
-                  onClick={() => {
-                    setBrowsePickOpen(false)
-                    browseSourceItem(c.itemId)
-                  }}
-                >
-                  <span className="min-w-0 truncate font-mono text-fg-mid">{c.hash}</span>
-                  <span className="shrink-0 text-[10px] text-muted">{c.label}</span>
-                </button>
-              ))}
-            </div>
-            <div className="mt-3 flex justify-end">
-              <Button variant={TONE_VARIANT.secondary} size="sm" onClick={() => setBrowsePickOpen(false)}>
-                {t('media.cancel')}
-              </Button>
-            </div>
-          </div>
-        </div>
-      ) : null}
+      {/* BUG-1395：原 BUG-497/BUG-1069 的「选择要浏览的来源」弹窗已退役 ——
+          各自源自带预览按钮，点哪条直接播哪条，不再需要二次确认选择。 */}
 
       {/* BUG-704：**整理**对话框 —— 先预览（dry-run），看到「会改什么」再应用。
           用户 2026-11-02：「管理的基础需求就是文件归类、管理」。整理会改用户数据，
