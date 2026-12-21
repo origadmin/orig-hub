@@ -1,5 +1,5 @@
 ---
-status: implemented
+status: draft
 topic: ux
 module: engine+shell
 date: 2026-12-21
@@ -20,6 +20,8 @@ created: 2026-12-21
 > 上一档 `ingest-and-bottom-taskbar-redesign-assessment-2026-12-21.md` 的根本错误：把「插件重启 / 调试入口」当成应移出底栏的错位模块动作，**方向反了**——用户明确定义它们是任务栏的**基础需求**，问题不是"东西太多要移走"，而是"混乱、重复、划分不清、该显示的没显示"，以及"位置没固定"。本档推翻上一档全部结论，从需求出发重做，标旧档 `superseded`。
 >
 > 命中 `multi-review.md` T1（二次 NG）+ T2（整体设计裁定）+ T4（显式要求）。三视角独立评审。**本档只交付评估与设计，不授权改产品代码。**
+>
+> **2026-12-21 19:50 原型闸门 NG**：A 方案缺改代码前 Penpot 原型，状态由 `implemented` 暂降为 `draft`。用户确认 `docs/prototypes/taskbar-status-plugin.penpot` 前，本档不得作为产品代码改动依据；详见 `docs/design/decisions/taskbar-prototype-gate-ng-assessment-2026-12-21.md`。
 
 ---
 

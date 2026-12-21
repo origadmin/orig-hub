@@ -37,6 +37,7 @@ docs/prototypes/*
 !docs/prototypes/README.md
 !docs/prototypes/tg-channel-content.penpot
 !docs/prototypes/stream-ingest-card.penpot
+!docs/prototypes/taskbar-status-plugin.penpot
 download-engine/acceptance-evidence.txt
 
 # ============ 缺陷图片（脱敏，绝不入库 / 不上 GitHub） ============

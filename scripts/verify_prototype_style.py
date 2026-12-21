@@ -2,7 +2,7 @@
 # -*- coding: utf-8 -*-
 """BUG-1155：Penpot 原型视觉门禁（颜色/行高/圆角/几何不重叠）。
 
-常态：读两张 .penpot 的每个 shape 片段，断言
+常态：读三张 .penpot 的每个 shape 片段，断言
   1. text 的 positionData[0].fills[0].fillColor == content 首 run 的 fills[0].fillColor
      （Penpot 2.x canvas 只按 positionData 绘制，颜色不一致 ⇒ 蓝底按钮黑字）；
   2. positionData 行高 height ≈ run.fontSize × 1.3（容差 ±2px），且 y1/x1 为 0
@@ -24,6 +24,7 @@ ROOT = Path(__file__).resolve().parents[1]
 FILES = [
     ROOT / "docs" / "prototypes" / "tg-channel-content.penpot",
     ROOT / "docs" / "prototypes" / "stream-ingest-card.penpot",
+    ROOT / "docs" / "prototypes" / "taskbar-status-plugin.penpot",
 ]
 STRUCTURAL_RECTS = {"rect-1", "rect-2", "rect-16", "rect-13"}
 LINE_FACTOR = 1.3

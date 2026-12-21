@@ -2,7 +2,7 @@
 # -*- coding: utf-8 -*-
 """BUG-1154：UI 原型资产门禁（Penpot 原生文件为唯一原型资产）。
 
-常态：两张 .penpot 原生文件必须是合法 zip（manifest + file + page + shape
+常态：三张 .penpot 原生文件必须是合法 zip（manifest + file + page + shape
 片段齐全且 shape 数达标），反推映射表、docs 入口、Penpot 流程文档与生效
 MCP 配置路径齐备，四项资产未被 .gitignore 忽略。
 --teeth：注入反向变异，每一种都必须判红（禁恒绿）。
@@ -21,6 +21,7 @@ DIR = ROOT / "docs" / "prototypes"
 README = DIR / "README.md"
 TG_PENPOT = DIR / "tg-channel-content.penpot"
 STREAM_PENPOT = DIR / "stream-ingest-card.penpot"
+TASKBAR_PENPOT = DIR / "taskbar-status-plugin.penpot"
 COMPOSE = ROOT / "scripts" / "penpot" / "docker-compose.yml"
 DOCS_README = ROOT / "docs" / "README.md"
 FLOW_DOC = ROOT / "docs" / "rules" / "prototype-flow.md"
@@ -32,17 +33,21 @@ ASSET_RELS = [
     "docs/prototypes/README.md",
     "docs/prototypes/tg-channel-content.penpot",
     "docs/prototypes/stream-ingest-card.penpot",
+    "docs/prototypes/taskbar-status-plugin.penpot",
 ]
 IGNORE_TOKENS = [f"!{rel}" for rel in ASSET_RELS]
 
 # (path, minimum shape fragments) — matches the generator's SVG conversion.
-NATIVE_ASSETS = [(TG_PENPOT, 50), (STREAM_PENPOT, 60)]
+NATIVE_ASSETS = [(TG_PENPOT, 50), (STREAM_PENPOT, 60), (TASKBAR_PENPOT, 60)]
 
 MAPPING_TOKENS = [
     "tg-core-action-and-image-basics-2026-11-24.md",
     "feature-stream-ingest.md",
     "TemplateRenderer.tsx",
     "pluginNav.ts",
+    "taskbar.md",
+    "taskbar-slots.json",
+    "taskbar-status-plugin.penpot",
     "Penpot",
     "MPL 2.0",
     "http://localhost:4401/mcp",

@@ -1,5 +1,5 @@
 ---
-status: implemented
+status: draft
 topic: ux
 module: shell
 date: 2026-12-21
@@ -18,6 +18,8 @@ created: 2026-12-21
 > 本文件是任务栏的**代码前置文档**，依 `docs/standards/module-spec.md` 模板填写。
 > 立项原因：用户 2026-12-21 二次 NG「插件支持、显示支持、状态支持、功能划分，这些是任务栏基础需求……位置占用固定，什么在哪个位置，需要固定……评估任务栏需求，下载工具任务栏、播放工具任务栏等等，评估任务到底需要什么，而不是受到当前实现影响」。
 > 上一版把"插件重启/调试"当错位模块动作移出底栏，方向错误，已由 `taskbar-requirements-assessment-2026-12-21.md` 推翻，本档按 A 方案落地。
+>
+> **2026-12-21 19:50 原型闸门 NG**：A 方案缺改代码前 Penpot 原型，状态由 `implemented` 暂降为 `draft`。在 `docs/prototypes/taskbar-status-plugin.penpot` 被用户确认前，本档只能作为现状取证，不得作为产品代码改动依据；详见 `docs/design/decisions/taskbar-prototype-gate-ng-assessment-2026-12-21.md`。
 
 ---
 

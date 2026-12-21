@@ -19,9 +19,10 @@
 |---|---|---|
 | [`tg-channel-content.penpot`](tg-channel-content.penpot) | TG 频道内容线框（59 个 shape：侧栏/三大模块/频道内容/看图与相册） | `c28a6905-2f7e-817d-8008-fe99764d77ca` |
 | [`stream-ingest-card.penpot`](stream-ingest-card.penpot) | 在线流入库线框（69 个 shape：卡片列表/搜索/入库流程/任务进度） | `c28a6905-2f7e-817d-8008-fe9976fe679d` |
+| [`taskbar-status-plugin.penpot`](taskbar-status-plugin.penpot) | 任务栏目标态（84 个 shape：全局底栏 7 槽 / 插件与引擎总览 / 播放栏 3 槽 / 评审锚点） | 待导入后回填 |
 | [`../scripts/penpot/docker-compose.yml`](../scripts/penpot/docker-compose.yml) | 本地自托管 Penpot 实例编排 | — |
 
-两个 `.penpot` 文件已通过 `import-binfile` RPC **导入本地 Penpot 实例**（`http://localhost:9090`，项目 `Drafts`），并做过导出往返验证：导出 zip 含 59/69 个 shape 片段，Penpot 真实解析并持久化了全部对象。
+前两个 `.penpot` 文件已通过 `import-binfile` RPC **导入本地 Penpot 实例**（`http://localhost:9090`，项目 `Drafts`），并做过导出往返验证：导出 zip 含 59/69 个 shape 片段，Penpot 真实解析并持久化了全部对象。任务栏原型为新增评审资产，须在用户确认前就地导入并回填文件 ID。
 
 ## 3. 反推映射表
 
@@ -37,6 +38,10 @@
 | 202 + taskId 后台任务 | `projects/orig-hub-stream-ingest/server.js`；`lib/ingest.js` | 提交立即返回，按 taskId 轮询；空分集显式失败 |
 | 侧栏插件项动态生成 | `tauri-shell/src/shell/pluginNav.ts` | 内置项 ∪ 已启用且有页面的插件项，零逐插件分支 |
 | 卡片几何与无限滚动 | `docs/design/specs/feature-plugins.md` §11.4 | card grid `max-content`、哨兵在网格内部；筛选态停追加 |
+| 全局底栏 7 槽固定序与真实文本 | `docs/design/specs/taskbar.md` §4.1；`docs/standards/taskbar-slots.json`；真 DOM 取证 `footer[data-testid=statusbar]` | 原型中的 7 槽顺序、文本和动作位均从真 DOM 反推，不靠文字猜测 |
+| 插件支持：TG 常驻槽 + 连接点插件总览 | `tauri-shell/src/shell/PluginStatusPill.tsx`；`tauri-shell/src/shell/EngineStatusPopover.tsx`；`docs/design/specs/taskbar.md` §2 | 常驻只放 TG 状态与重启，完整插件状态在连接点展开面板中确认 |
+| 播放栏 3 槽 | `docs/design/specs/taskbar.md` §4.2；`tauri-shell/src/components/media/PlaybackStatusBar.tsx` | 播放文件 / 缓存进度 / 缓存字节态固定三栏 |
+| 内容级预检态不进底栏 | `docs/design/specs/feature-tg-precheck.md` §2 硬规则 4；`docs/design/decisions/tg-precheck-filter-numbering-assessment-2026-12-21.md` D2 | 原型边界锚点明确禁止把筛选探测态塞进底栏 |
 
 ## 4. 怎么用
 
@@ -81,8 +86,8 @@
 
 ## 7. 验收判据
 
-- 两个 `.penpot` 必须是合法 zip：manifest 指向真实 file，每页有 shape 片段且数量达标、每片段 JSON 合法。
-- 两个文件已在本地 Penpot 实例中打开（导出往返 shape 数一致；text 的 fontId/fontVariantId 持久化 100%）。
+- 已登记的每个 `.penpot` 必须是合法 zip：manifest 指向真实 file，每页有 shape 片段且数量达标、每片段 JSON 合法。
+- 前两个文件已在本地 Penpot 实例中打开（导出往返 shape 数一致；text 的 fontId/fontVariantId 持久化 100%）；任务栏原型须在用户确认前就地导入并回填 ID。
 - 映射表每行都指向真实仓内文件或已裁定文档，不出现无来源设计。
 - 后续任何 UI 改动若与原型冲突，先按 `AGENTS.md §3` 走冲突裁定。
 

@@ -1,0 +1,192 @@
+---
+status: draft
+topic: ux
+module: shell
+date: 2026-12-21
+author: AI（V1 领域设计 / V2 规则契约 / V3 验收判据三视角独立评审）＋主理人汇编
+decided-by: —
+decided-at: —
+landed-in: 原型资产 docs/prototypes/taskbar-status-plugin.penpot（待用户确认；产品代码冻结）
+scope: 任务栏 A 方案缺改代码前原型的 NG 复核；不含继续修改产品代码
+enforced-by: scripts/verify_prototypes.py、scripts/verify_prototype_style.py、scripts/check-multi-review.py、scripts/check-docs.py
+ref: docs/rules/prototype-flow.md；docs/prototypes/README.md；docs/design/specs/taskbar.md；docs/design/decisions/taskbar-requirements-assessment-2026-12-21.md；docs/standards/taskbar-slots.json；docs/design/decisions/tg-precheck-filter-numbering-assessment-2026-12-21.md
+created: 2026-12-21
+---
+
+# 任务栏原型闸门 NG 评审（2026-12-21）
+
+> 用户原话：「任务栏有问题，设计没有，静态浏览没有，插件支持也没有，无法确认任务栏展示状态，所以更无法文字猜测结果。方案完全无法执行。」
+>
+> 用户对「静态浏览」的澄清：「改代码之前的原型！没有这个标准你通过什么做？什么开发？遵循什么标准？这是规范，是基础？这个都没有，你跑的什么流程？」
+>
+> 本轮承认上一条推荐组合不可执行：我没有先产出可评审的 Penpot 原型，却把真 DOM 文本和静态槽位断言当成「设计已确认」。命中 `multi-review.md` T1（任务栏 A 方案 NG）+ T2（整体设计裁定）+ T3（判据假绿）。**产品代码继续冻结，只补齐原型与流程闸门。**
+
+---
+
+## 1. 触发
+
+| 项 | 内容 |
+|---|---|
+| 触发类型 | T1 二次 NG + T2 整体设计裁定 + T3 判据假绿 |
+| 用户原话 | 「任务栏有问题，设计没有，静态浏览没有，插件支持也没有，无法确认任务栏展示状态……方案完全无法执行」 |
+| 澄清后的「静态浏览」 | 改代码前的 Penpot 原型，不是截图，也不是文字描述 |
+| 被否的具体结论 | `tg-precheck-filter-numbering-assessment-2026-12-21.md` D2 与「按推荐组合实施」的下一步 |
+| 真栈取证 | dev 栈 5180 真 DOM：底栏 7 槽存在且固定序；连接点展开有 6 项插件/引擎状态 |
+| 当前处置 | 新建任务栏 Penpot 原型资产；冻结 D2；不继续改产品代码 |
+
+---
+
+## 2. 多视角评估结论
+
+### 2.1 V1 领域设计视角（不能用真 DOM 代替目标态）
+
+- 真 DOM 只能证明**现状**：底栏文本为「0 个下载中 · 6 个已暂停 · 470 个已完成 · 5 个失败」「占用 —· 登记 —」「TG」「入库流水线」「调试」「实时已连接」；连接点展开显示 Telegram / FFmpeg / yt-dlp 完全正常，在线流入库 / tg-ref / 水印文字检测完全不可用。
+- `docs/design/specs/taskbar.md:77-101` 只列 7 个全局槽和 3 个播放槽；`:50-57` 说四类基础能力已有落点，但没有给出用户可在动工前评审的视觉目标态。
+- 用户说的「插件支持也没有」不是指 DOM 里完全没有 `plugin-status-pill`，而是指**没有经确认的原型来表达插件支持应如何呈现、常驻与展开如何分工、状态如何可读**。现状证据不等于目标态设计。
+- 因此 D2「底栏不承载预检态」不能先执行：它依赖任务栏展示边界，而边界尚未通过原型确认。
+
+### 2.2 V2 规则 / 契约视角（原型是强制前置，不是可选项）
+
+- `docs/rules/prototype-flow.md:26-31` 规定：涉及界面结构 / 交互路径 / 控件可见性，必须在 `stage:方案评审 → 确定` 之间产出原型资产；未确认时改动一律挂 `WAIT:USER`，代码不动。
+- `docs/rules/prototype-flow.md:28` 规定 `.penpot` 是唯一原型资产；`:46-50` 规定原型从项目反推，改原型必须同步映射表，并用 RPC 覆盖实例。
+- `docs/prototypes/README.md:2-6` 把原型定义为「改界面前先有可评审原型」的可打开资产；此前只有 TG 频道内容与在线流两张，任务栏 A 方案没有对应资产。
+- `docs/design/specs/taskbar.md:2` 标 `implemented`，但缺少 `prototype-flow.md` 要求的前置原型，属于流程性假完成；在原型确认前，不能继续以该规格授权代码改动。
+- `docs/standards/taskbar-slots.json` 与 `docs/standards/feature-contract/examples/taskbar.contract.json` 固定了位置与 FCL，但它们不替代原型：它们回答「槽位 id/顺序/真源」，不回答「用户看到什么才算可用」。
+
+### 2.3 V3 验收判据视角（原判据只测存在，不测可确认）
+
+- `tauri-shell/verify/verify_taskbar_slots_live.cjs:22-25` 固定 7 槽 id；`:67-81` 只断言槽位存在、固定序、可见、文本非空、无裸 testId；今日真栈结果 5/5 PASS。
+- 这些断言不能证明：① 槽位文本是否符合确认后的目标态；② 插件支持是否从用户视角可读；③ 原型是否已确认；④ 新增内容级状态是否经过原型变更。
+- `verify_taskbar_slots.cjs` 与 FCL 门禁也只锁源码字符串和契约字段，不锁「用户确认后的原型版本」。
+- 新增判据必须把原型作为前置：没有用户确认的 Penpot 文件 ID 与映射表行，相关 UI 改动判据应直接 FAIL + exit 1，而不是继续沿用槽位存在断言。
+
+---
+
+## 3. 根因归一
+
+三视角共识的唯一根因：**任务栏 A 方案把「源码/DOM 可测」误当成「设计已确认」，跳过了 `prototype-flow.md` 强制的 Penpot 原型闸门；于是槽位、FCL、静态判据都能绿，但用户没有可评审的目标态，也无法确认插件支持与展示状态。**
+
+这不是按钮多少、槽位顺序或底栏是否承载探测态的局部问题。是**前期依据缺失 → 流程闸门未执行 → 判据只证明现状存在 → 用户无法确认**的链式失败。
+
+---
+
+## 4. 整体方案
+
+| 层 | 处置 | 落点 | 状态 |
+|---|---|---|---|
+| 原型 | 新建 `taskbar-status-plugin.penpot`：全局底栏 7 槽真实文本、插件总览 6 项、播放栏 3 槽、评审锚点 | `docs/prototypes/taskbar-status-plugin.penpot` | 已生成 84 shapes，待用户确认 |
+| 映射 | 把原型元素映射到真 DOM、`taskbar.md`、`taskbar-slots.json`、`feature-tg-precheck.md` | `docs/prototypes/README.md` §3 | 已补 4 行 |
+| 门禁 | 三张 `.penpot` 纳入结构/样式门禁，常态与 teeth 全绿 | `scripts/verify_prototypes.py`、`scripts/verify_prototype_style.py`、`.gitignore` | 已改，常态 + teeth 已过 |
+| 实例 | 用用户会话就地导入并回填 Penpot 文件 ID | `http://localhost:9090`、`docs/prototypes/README.md` 文件 ID 列 | 未完成，不得宣称完成 |
+| 确认 | 用户按编号确认原型表达；未确认则产品代码冻结 | 本档 D1 | 待确认 |
+| 代码 | 仅在原型确认后，按确认版改任务栏或预检态；D2 冻结解除 | `docs/design/decisions/tg-precheck-filter-numbering-assessment-2026-12-21.md` D2 | 冻结中 |
+
+---
+
+## 5. 待拍板项
+
+### D1. 任务栏原型是否作为后续 UI 改动的唯一目标态？
+
+- **问题**：`taskbar-status-plugin.penpot` 能否作为任务栏后续改动的评审基线？
+- **现状与代价**：原型已生成并通过静态/反向门禁，但尚未在用户会话就地导入、未回填文件 ID、未获用户确认。不定就不能改代码，否则重复本次 NG。
+- **设计锚点**：`docs/rules/prototype-flow.md:26-31`、`:46-50`；`docs/prototypes/README.md` §2/§3；本档 §4。
+- **请求**：选 A、B 还是 C？推荐 A。
+
+**A. 确认当前原型为目标态（推荐）**
+- 涉及: `docs/prototypes/taskbar-status-plugin.penpot`、`docs/prototypes/README.md`、Penpot 实例文件
+- 量化: 84 shapes；7 个全局槽 + 6 项插件状态 + 3 个播放槽 + 4 条评审锚点
+- 回归风险: 低 — 只确认前期依据，不改产品代码
+- 后果: 原型成为唯一目标态；后续任何任务栏改动先改原型再改代码；可逆（再次改原型并重新确认）
+
+**B. 先修改原型再确认**
+- 涉及: `docs/prototypes/taskbar-status-plugin.penpot`、`docs/prototypes/README.md`
+- 量化: 至少 1 次 Penpot 导入往返 + 门禁复跑；产品代码仍 0 改动
+- 回归风险: 低 — 原型阶段修改不影响运行态
+- 后果: 用户先把插件支持/展示状态改到满意，再冻结基线；可逆
+
+**C. 不做（维持无原型状态）**
+- 涉及: 无
+- 量化: 0
+- 回归风险: 无新增（既有流程违规保留）
+- 后果: 所有任务栏 UI 改动继续没有可评审前置，用户无法确认展示状态；不能进入代码实施
+
+### D2. 已落地的任务栏 A 方案如何处置？
+
+- **问题**：在原型确认前，现有 `taskbar.md` 的 `implemented` 状态怎么处理？
+- **现状与代价**：代码和槽位已存在，但缺原型前置；继续声称 implemented 会让后续改动绕过闸门。
+- **设计锚点**：`docs/design/specs/taskbar.md:2`、`:125-130`；`docs/rules/prototype-flow.md:31`。
+- **请求**：选 A、B 还是 C？推荐 A。
+
+**A. 标记「代码冻结，待原型确认」（推荐）**
+- 涉及: `docs/design/specs/taskbar.md`、`docs/design/decisions/taskbar-requirements-assessment-2026-12-21.md`、本档
+- 量化: 改 3 份文档状态/说明；产品代码 0 改动
+- 回归风险: 低 — 只调整流程口径，不改运行态
+- 后果: 现有槽位仍作为现状事实，但不能作为已确认目标态；原型确认后再恢复实施
+
+**B. 回退任务栏槽位代码**
+- 涉及: `MainLayout.tsx`、`LibraryReadout.tsx`、`PluginStatusPill.tsx`、`TgCacheEntry.tsx`、`StatusBarDebug.tsx`、`NotificationCenter.tsx`、`PlaybackStatusBar.tsx`、相关判据
+- 量化: 10 个槽位标记与 2 个判据回退；风险面大
+- 回归风险: 高 — 会破坏已通过的固定序与真 DOM 判据，且回退本身也没有原型依据
+- 后果: 回到更不可评审的状态；不推荐
+
+**C. 不做（继续按 implemented 推进）**
+- 涉及: 无
+- 量化: 0
+- 回归风险: 无新增（但流程违规持续）
+- 后果: 用户仍无法确认展示状态，后续代码改动仍属无前置依据；不能进入实施
+
+---
+
+## 6. 真栈取证记录（现状事实，不是目标态）
+
+| 项 | 取证结果 |
+|---|---|
+| 底栏槽位 | 真 DOM 7 槽全部存在，固定序 1–7，`verify_taskbar_slots_live.cjs` 5/5 PASS |
+| 底栏文本 | `0 个下载中 · 6 个已暂停 · 470 个已完成 · 5 个失败` / `占用 —· 登记 —` / `TG` / `入库流水线` / `调试` / `实时已连接` |
+| 插件常驻 | `plugin-status-pill` 可见，文本 `TG`，含 `restart-plugin-action` |
+| 插件总览 | 连接点展开显示「插件与引擎」：Telegram / FFmpeg / yt-dlp 完全正常；在线流入库 / Telegram · 参考插件 / 水印文字检测 完全不可用 |
+| 播放栏 | 默认视图未挂载，真 DOM 判据 SKIP；原型按规格给出 3 槽目标态 |
+| 证据图 | `.workbuddy-ai/tmp/taskbar_footer_live.png`（ignored，仅本会话取证） |
+
+---
+
+## 7. 判据草案
+
+| ID | 层 | 断言 | 反向证伪 |
+|---|---|---|---|
+| TG1 | L2 静态 | `docs/prototypes/taskbar-status-plugin.penpot` 存在且通过 `verify_prototypes.py` / `verify_prototype_style.py` | 删原型或删映射行，门禁必须 FAIL + exit 1 |
+| TG2 | L2 静态 | `docs/prototypes/README.md` 映射表含任务栏 7 槽、插件总览、播放栏、预检态边界四组来源 | 删任一行，门禁必须 FAIL |
+| TG3 | L4 实例 | Penpot 实例中该文件 ID 可打开，仓内文件与实例一致 | 未导入或文件 ID 未回填，不得标确认 |
+| TG4 | L5 真画布 | CDP 打开 Penpot 文件截图，7 槽文本、插件面板、播放栏三栏无拖影/重叠 | 截图不可读或元素重叠，判据 FAIL |
+| TG5 | L5 真 DOM（前置门禁） | 未确认原型前，任何任务栏 UI 代码改动判据直接 FAIL | 去掉前置门禁，判据 FAIL |
+
+---
+
+## 8. 红线
+
+1. 用户确认原型前，不改任务栏产品代码，不继续 D2-A / D2-B 实施。
+2. 不用「真 DOM 存在」代替「用户确认的目标态」。
+3. 不把 `.penpot` 退回 HTML/SVG 过渡形态。
+4. 不把 `verify_taskbar_slots_live.cjs` 5/5 当成 UI 设计验收通过。
+5. 不把「底栏不承载预检态」当已裁定；它必须在原型中表达并经用户确认。
+
+---
+
+## 9. 讨论节点台账
+
+| 节点 | 结论 | 落点 |
+|---|---|---|
+| `TB-5` | 用户指出缺改代码前原型，A 方案不可执行 | 本文 §1 |
+| `TB-6` | 新建任务栏 Penpot 原型，三张资产纳入门禁与映射表 | 本文 §4；`docs/prototypes/README.md` §2/§3 |
+| `TB-7` | D2 冻结；产品代码不改，等原型确认 | 本文 §8；`tg-precheck-filter-numbering-assessment-2026-12-21.md` D2 |
+
+---
+
+## 10. 落地任务表
+
+| 任务 | 前置 | 动作 | 验收 |
+|---|---|---|---|
+| T01 | 无 | 生成 `taskbar-status-plugin.penpot` 并补映射/门禁 | 已做：84 shapes，常态 + teeth 全过 |
+| T02 | D1 确认 | 用用户会话就地导入 Penpot，回填文件 ID | TG3 + TG4 绿 |
+| T03 | T02 | 用户按编号确认原型 | BUG 评论记确认结论 |
+| T04 | T03 | 解除 D2 冻结，按确认版实施 | TG5 绿，产品代码判据重跑 |

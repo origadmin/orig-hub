@@ -44,7 +44,7 @@ superseded-by: —
 
 | 形态 | 文件 | 用途 | 依赖 |
 |---|---|---|---|
-| Penpot 原生文件（唯一） | `docs/prototypes/tg-channel-content.penpot`、`stream-ingest-card.penpot` | **唯一评审/编辑入口**：可编辑设计稿、组件复用、版本历史 | 自托管实例（打开即评审）；仓内文件换机器可导入 |
+| Penpot 原生文件（唯一） | `docs/prototypes/tg-channel-content.penpot`、`stream-ingest-card.penpot`、`taskbar-status-plugin.penpot` | **唯一评审/编辑入口**：可编辑设计稿、组件复用、版本历史 | 自托管实例（打开即评审）；仓内文件换机器可导入 |
 | 实例编排 | `scripts/penpot/docker-compose.yml` | 本地自托管实例（backend/frontend/exporter/postgres/redis） | Docker |
 
 **规则**：任何原型改动必须同步更新 `.penpot` 与映射表；`.penpot` 是唯一资产，不再保留 HTML/SVG 过渡形态。AI 可通过 RPC（`import-binfile`/`export-binfile`/`get-file`）直连实例读写，不依赖浏览器插件连接。
