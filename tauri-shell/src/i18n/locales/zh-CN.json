@@ -978,7 +978,7 @@
   "media.removeEpisodeImage": "移除挂图（内容保留在资料库）",
   "media.retryConnect": "重试连接",
   "media.save": "保存",
-  "media.search": "搜索标题…",
+  "media.search": "搜索文件名…",
   "media.selectAll": "全选本页",
   "media.selectNone": "全不选",
   "media.selected": "已选 {n} 项",

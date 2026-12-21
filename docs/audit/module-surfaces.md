@@ -207,15 +207,11 @@
 | 媒体库 | `export-ready-*` | components/media/ExportPreviewDialog.tsx:247 | 待验 |  |
 | 媒体库 | `export-result-success` | components/media/ExportPreviewDialog.tsx:201 | 待验 |  |
 | 媒体库 | `export-run` | components/media/ExportPreviewDialog.tsx:306 | 待验 |  |
-| 媒体库 | `file-list` | components/media/FileListView.tsx:333 | 待验 |  |
-| 媒体库 | `file-list-check-*` | components/media/FileListView.tsx:182 | 待验 |  |
-| 媒体库 | `file-list-delete-*` | components/media/FileListView.tsx:248 | 待验 |  |
-| 媒体库 | `file-list-empty` | components/MediaLibraryPanel.tsx:2381 | 待验 |  |
-| 媒体库 | `file-list-header` | components/media/FileListView.tsx:345 | 待验 |  |
-| 媒体库 | `file-list-open-*` | components/media/FileListView.tsx:210 | 待验 |  |
-| 媒体库 | `file-list-reveal-*` | components/media/FileListView.tsx:220 | 待验 |  |
-| 媒体库 | `file-list-row` | components/media/FileListView.tsx:158 | 待验 |  |
-| 媒体库 | `file-list-view-tg-*` | components/media/FileListView.tsx:238 | 待验 |  |
+| 媒体库 | `file-list` | components/media/FileListView.tsx:193 | 待验 |  |
+| 媒体库 | `file-list-check-*` | components/media/FileListView.tsx:128 | OK | verify_bug1389_files_managed_content.cjs L2e（RowCheckbox 共享实现） |
+| 媒体库 | `file-list-empty` | components/MediaLibraryPanel.tsx:2615 | 待验 |  |
+| 媒体库 | `file-list-header` | components/media/FileListView.tsx:201 | OK | verify_bug1389_files_managed_content.cjs L2g（列头与行对齐 ≤1px） |
+| 媒体库 | `file-list-row` | components/media/FileListView.tsx:102 | OK | verify_bug1389_files_managed_content.cjs L2e/L2f（零行内按钮/36px 行高） |
 | 媒体库 | `hint-bubble-text` | components/media/HintBubble.tsx:60 | 待验 |  |
 | 媒体库 | `hint-bubble-toggle` | components/media/HintBubble.tsx:46 | 待验 |  |
 | 媒体库 | `import-confirm` | components/media/ImportDialog.tsx:213 | 待验 |  |
@@ -229,14 +225,19 @@
 | 媒体库 | `item-clear-cache-no` | components/media/ItemEditDialog.tsx:350 | 待验 |  |
 | 媒体库 | `item-clear-cache-yes` | components/media/ItemEditDialog.tsx:341 | 待验 |  |
 | 媒体库 | `item-delete` | components/media/MediaCard.tsx:617 | 待验 |  |
-| 媒体库 | `item-detail-close` | components/media/ItemDetailDialog.tsx:108 | 待验 |  |
-| 媒体库 | `item-detail-delete` | components/media/ItemDetailDialog.tsx:205 | 待验 |  |
-| 媒体库 | `item-detail-dialog` | components/media/ItemDetailDialog.tsx:96 | NG | BUG-666 · N1 行为错：点遮罩即关 |
-| 媒体库 | `item-detail-edit` | components/media/ItemDetailDialog.tsx:196 | 待验 |  |
-| 媒体库 | `item-detail-name` | components/media/ItemDetailDialog.tsx:101 | 待验 |  |
-| 媒体库 | `item-detail-open` | components/media/ItemDetailDialog.tsx:168 | 待验 |  |
-| 媒体库 | `item-detail-reveal` | components/media/ItemDetailDialog.tsx:177 | 待验 |  |
-| 媒体库 | `item-detail-view-tg` | components/media/ItemDetailDialog.tsx:186 | 待验 |  |
+| 媒体库 | `item-detail-delete` | components/media/ItemDetailDialog.tsx:212 | OK | verify_bug1389_files_managed_content.cjs L2q（共享 Button danger） |
+| 媒体库 | `item-detail-dialog` | components/media/ItemDetailDialog.tsx:102 | OK | verify_bug1389_files_managed_content.cjs L2p/L2s（DialogShell 禁点外关闭 + Esc） |
+| 媒体库 | `item-detail-fact-icon` | components/media/ItemDetailDialog.tsx:120 | OK | verify_bug1389_files_managed_content.cjs L2o（lucide 图标） |
+| 媒体库 | `item-detail-open-reason` | components/media/ItemDetailDialog.tsx:185 | OK | verify_bug1389_files_managed_content.cjs L2u（0 字节直出原因） |
+| 媒体库 | `item-detail-overlay` | components/media/ItemDetailDialog.tsx:98 | OK | verify_bug1389_files_managed_content.cjs L2o（DialogShell 壳） |
+| 媒体库 | `items-files-delete` | components/MediaLibraryPanel.tsx:2813 | OK | verify_bug1389_files_managed_content.cjs L2k/L2m（danger 变体，计数=将删集） |
+| 媒体库 | `media-confirm-overlay` | components/MediaLibraryPanel.tsx:3192 | OK | verify_bug1389_files_managed_content.cjs L2r（DialogShell 遮罩） |
+| 媒体库 | `media-confirm-dialog` | components/MediaLibraryPanel.tsx:3198 | OK | verify_bug1389_files_managed_content.cjs L2r（role=dialog + D7） |
+| 媒体库 | `confirm-delete-file-list` | components/MediaLibraryPanel.tsx:3233 | OK | verify_bug1389_files_managed_content.cjs S2n（批量删文件列清单） |
+| 媒体库 | `confirm-delete-file-item` | components/MediaLibraryPanel.tsx:3241 | OK | verify_bug1389_files_managed_content.cjs S2n（清单行只读） |
+| 媒体库 | `item-detail-name` | components/media/ItemDetailDialog.tsx:108 | 待验 |  |
+| 媒体库 | `item-detail-open` | components/media/ItemDetailDialog.tsx:195 | OK | verify_bug1389_files_managed_content.cjs L2p/L2u（D7 主按钮恒在视口 + 0 字节禁用） |
+| 媒体库 | `item-detail-reveal` | components/media/ItemDetailDialog.tsx:204 | 待验 |  |
 | 媒体库 | `item-edit` | components/media/MediaCard.tsx:630 | 待验 |  |
 | 媒体库 | `item-edit-desc` | components/media/ItemEditDialog.tsx:306 | 待验 |  |
 | 媒体库 | `item-edit-dialog` | components/media/ItemEditDialog.tsx:154 | NG | BUG-666 · N1 行为错：点遮罩即关，编辑中的标题/描述丢失 |
@@ -272,8 +273,8 @@
 | 媒体库 | `media-card-cover` | components/media/MediaCard.tsx:411 | 待验 |  |
 | 媒体库 | `media-card-select` | components/media/MediaCard.tsx:518 | 待验 |  |
 | 媒体库 | `media-card-title` | components/media/MediaCard.tsx:542 | 待验 |  |
-| 媒体库 | `media-confirm-no` | components/MediaLibraryPanel.tsx:2922 | 待验 |  |
-| 媒体库 | `media-confirm-yes` | components/MediaLibraryPanel.tsx:2938 | 待验 |  |
+| 媒体库 | `media-confirm-no` | components/MediaLibraryPanel.tsx:3318 | OK | verify_bug1389_files_managed_content.cjs L2r（DialogShell 取消） |
+| 媒体库 | `media-confirm-yes` | components/MediaLibraryPanel.tsx:3338 | OK | verify_bug1389_files_managed_content.cjs L2r（destructive 主按钮） |
 | 媒体库 | `media-dedupe-action-row` | components/media/DedupeDialog.tsx:127 | 待验 |  |
 | 媒体库 | `media-dedupe-actions` | components/media/DedupeDialog.tsx:109 | 待验 |  |
 | 媒体库 | `media-dedupe-applied` | components/media/DedupeDialog.tsx:168 | 待验 |  |

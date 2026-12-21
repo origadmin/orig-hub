@@ -597,6 +597,14 @@
 | `file-sort-date` | 文件列表按时间排序 | 文件域 · 表头 | recent ↔ oldest 切换；箭头方向与当前序一致 |
 | `file-sort-size` | 文件列表按体积排序 | 文件域 · 表头 | 单击切到 size；与 title/date 三态互斥 |
 | `file-sort-title` | 文件列表按标题排序 | 文件域 · 表头 | 单击切到 title；与 size/date 三态互斥 |
+| `items-files-delete` | 选中的受管成品文件本体 | 文件域 · 选择条 · 动作 | 仅删除文件本体（danger 变体）；计数 = 选中 ∩ 当前可见行；确认走 DialogShell，不挂媒体库动作 |
+| `item-detail-fact-icon` | 该受管成品的类型 | 文件域 · 详情弹窗 · 封面 | 按六类 kind 渲染 lucide 图标（非 emoji），与列表行图标同源 |
+| `item-detail-open-reason` | 打开按钮的禁用原因 | 文件域 · 详情弹窗 · footer | 仅 0 字节成品出现，直出「无本地字节」原因，不静默禁用 |
+| `item-detail-overlay` | 详情弹窗遮罩壳 | 文件域 · 详情弹窗 | DialogShell 遮罩：禁点外关闭、Esc 可关、单一 ✕ 关闭 |
+| `media-confirm-overlay` | 删除确认遮罩壳 | 媒体库/文件域 · 确认弹窗 | DialogShell 遮罩：禁点外关闭、Esc 可关 |
+| `media-confirm-dialog` | 删除确认面板 | 媒体库/文件域 · 确认弹窗 | D7 三段式；主按钮 destructive；批量删文件列出文件名 |
+| `confirm-delete-file-list` | 批量将删文件清单 | 文件域 · 确认弹窗 · body | 仅批量（>1）时渲染，列出 basename 供核对 |
+| `confirm-delete-file-item` | 单个将删文件 | 文件域 · 确认弹窗 · 清单行 | 只读行，title 为完整路径 |
 | `image-picker-shell` | 图片选择 / 大图查看弹层外壳 | 弹层 · 遮罩与面板 | `panelTestId` 指定内部面板；`overlayClosable` 决定能否点外关闭，遵循 dialog 关闭门禁 |
 | `ingest-group-golibrary` | 该入库组对应的库内内容 | 入库详情单 · 组行 · 动作 | 跨域出口 = 导航到媒体库；不在浮层里复制一份库视图 |
 | `ingest-group-remove` | 该入库组 | 入库详情单 · 组行 · 动作 | 只作用于本组 `latest`，不批量清全部任务 |

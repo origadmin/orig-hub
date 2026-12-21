@@ -1,9 +1,9 @@
 {
   "identity": {
     "id": "files.managed-outputs",
-    "name": "受管下载根成品文件枚举、来源归类与删除",
+    "name": "受管下载根成品文件枚举、来源归类、列表展示、详情动作与删除",
     "domain": "files",
-    "owner": "",
+    "owner": "files",
     "anchor": "docs/design/specs/feature-download.md"
   },
   "entrypoints": [
@@ -18,7 +18,7 @@
     {
       "id": "D1",
       "widget": "table",
-      "label": "受管成品文件列表（受管根 / 路径 / 文件名 / 扩展名 / 分类 / 粗类型 / 大小 / 修改时间 / 来源归类）",
+      "label": "受管成品文件列表（复选框 / 类型图标 / 名称 / 类型 / 大小 / 修改时间 / 来源归类；行内零动作按钮）",
       "fields": [
         "roots",
         "files",
@@ -37,24 +37,57 @@
   "actions": [
     {
       "id": "A1",
-      "label": "删除受管成品文件",
-      "position": "files-row-actions",
-      "precondition": "文件位于受管根边界内、非引擎内部路径且用户确认",
-      "endpoint": "/api/files",
-      "impl": "download-engine/crates/orig-daemon/src/files.rs:382",
-      "result": "删除文件本体并刷新列表",
-      "error": "根外/引擎内部路径被边界守卫 403 拒绝，失败如实报错",
+      "label": "打开受管成品（系统默认程序）",
+      "position": "item-detail · item-detail-open",
+      "precondition": "成品有本地字节（size>0），0 字节禁用并直出原因",
+      "endpoint": "shell open_path_trusted",
+      "impl": "tauri-shell/src/components/media/ItemDetailDialog.tsx:195",
+      "result": "交给系统默认程序打开文件本体",
+      "error": "web 调试模式 / 打开失败如实报错（media.fileList.openWebUnsupported）",
       "status": "wired"
     },
     {
       "id": "A2",
+      "label": "打开所在目录并选中文件",
+      "position": "item-detail · item-detail-reveal",
+      "precondition": "成品有绝对路径",
+      "endpoint": "shell reveal_item_path",
+      "impl": "tauri-shell/src/components/media/ItemDetailDialog.tsx:204",
+      "result": "系统文件管理器定位到该文件",
+      "error": "无路径 / 通道不可用如实报错",
+      "status": "wired"
+    },
+    {
+      "id": "A3",
+      "label": "删除单个受管成品文件",
+      "position": "item-detail · item-detail-delete → media-confirm-dialog · media-confirm-yes",
+      "precondition": "文件位于受管根边界内、非引擎内部路径且用户在 DialogShell 确认",
+      "endpoint": "DELETE /api/files",
+      "impl": "tauri-shell/src/components/media/ItemDetailDialog.tsx:212",
+      "result": "删除文件本体（DELETE /api/files，daemon files.rs:382，联动清理 .orighub-resume 票）并刷新列表、清选择",
+      "error": "根外/引擎内部路径 403 拒绝；部分失败仍刷新并报错",
+      "status": "wired"
+    },
+    {
+      "id": "A4",
       "label": "批量删除所选受管成品",
-      "position": "items-selection-bar · items-files-delete",
-      "precondition": "选中集非空且均为受管根内用户可见成品，用户确认",
-      "endpoint": "/api/files",
-      "impl": "tauri-shell/src/components/MediaLibraryPanel.tsx:2796",
-      "result": "逐条 DELETE /api/files 删除文件本体并刷新列表",
-      "error": "任一路径越界/内部路径 403，错误如实报出",
+      "position": "items-selection-bar · items-files-delete → media-confirm-dialog · media-confirm-yes",
+      "precondition": "选中集非空且为受管根内用户可见成品（计数=选中 ∩ 当前可见行），用户确认；确认框列出将删文件名",
+      "endpoint": "DELETE /api/files",
+      "impl": "tauri-shell/src/components/MediaLibraryPanel.tsx:2813",
+      "result": "逐条 DELETE /api/files（确认按钮 media-confirm-yes 在 MediaLibraryPanel.tsx:3338）删除文件本体并刷新列表",
+      "error": "任一路径越界/内部路径 403，错误如实报出；部分失败仍刷新并清选择",
+      "status": "wired"
+    },
+    {
+      "id": "A5",
+      "label": "全选 / 全不选（清除选择）",
+      "position": "items-selection-bar · media-select-all / media-select-none",
+      "precondition": "文件域列表有可见行",
+      "endpoint": "无（纯前端选择状态）",
+      "impl": "tauri-shell/src/components/MediaLibraryPanel.tsx:2802",
+      "result": "选中/清空当前可见行集合；切换分类/搜索/tab 自动清空选择",
+      "error": "无",
       "status": "wired"
     }
   ],
@@ -63,8 +96,8 @@
       "id": "S1",
       "endpoint": "/api/files",
       "method": "GET",
-      "provider": "tauri-shell/src/api/files.ts:98",
-      "impl": "download-engine/crates/orig-daemon/src/files.rs:306",
+      "provider": "tauri-shell/src/api/files.ts:103",
+      "impl": "download-engine/crates/orig-daemon/src/files.rs:199",
       "provides": [
         "roots",
         "files",
@@ -85,7 +118,7 @@
       {
         "n": 1,
         "actor": "前端",
-        "action": "打开文件域请求 GET /api/files",
+        "action": "打开文件域请求 GET /api/files（文件域零 /api/media/* 请求）",
         "async": false
       },
       {
@@ -97,31 +130,35 @@
       {
         "n": 3,
         "actor": "用户",
-        "action": "点击删除或勾选后点删除所选并确认",
+        "action": "单击行打开详情（ItemDetailDialog，唯一动作承载者）；或勾选后点删除所选",
         "async": false
       },
       {
         "n": 4,
         "actor": "前端",
-        "action": "DELETE /api/files {path}（联动清续传票），成功后刷新列表",
+        "action": "DELETE /api/files {path}（联动清续传票），成功后刷新列表；部分失败刷新并报错",
         "async": true
       }
     ],
-    "state_machine": "",
+    "state_machine": "未选中 → 选中（RowCheckbox / 全选）→ 删除确认（DialogShell）→ 确认删除（成功：刷新+清选择；部分失败：刷新+清选择+报错）；切换分类/搜索/tab 清空选择",
     "error_branches": [
       "无受管根 → roots=[]（与「根下没有成品」区分，不冒充空结果）",
       "路径越出受管根或落在引擎内部目录/隐藏路径/续传票 → 403 拒绝删除",
-      "size=0 → 照常显示并带缺字节标记"
+      "size=0 → 照常显示并带缺字节状态徽标；详情打开按钮禁用并直出原因",
+      "批量删除部分失败 → 已删项不再挂在屏上（刷新 + 清选择 + 报错）"
     ]
   },
   "acceptance": {
     "script": "tauri-shell/verify/verify_bug1389_files_managed_content.cjs",
     "assertions": [
-      "文件域数据源是 daemon GET /api/files，行集只由受管成品派生",
+      "文件域数据源唯一为 daemon GET /api/files；行集与 API 一致；进入文件域零 /api/media/* 请求",
       "引擎内部物（transcode/stream-ingest/.orighub-resume）不进入枚举，origin 区分 managed/legacy",
-      "文件域行内类型/来源按事实与 locale 渲染，无水印徽标",
-      "文件域选择条只保留删除所选文件动作",
-      "删除守卫拒绝引擎内部路径并联动清理续传票"
+      "列表行零常驻动作按钮、零 emoji、零原生 button/checkbox、行高 36±2、字号 ≥12px、列头与行对齐 ≤1px",
+      "缺字节用 status-presentation §1 徽标基类；选择条只含选择管理 + 删除所选（danger、计数=将删集）；切分类清选择",
+      "详情为单条动作唯一承载者：单关闭（仅 DialogShell ✕）、D7 三段式、共享 Button + danger、0 字节禁开给原因、无 TG/编辑死入口",
+      "确认删除走 DialogShell（role=dialog / Esc 可关 / destructive 主按钮 / 批量列文件名）",
+      "删除守卫拒绝引擎内部路径并联动清理续传票（Rust 单测）",
+      "反向牙齿 17 项：旧实现/违规形态装回后对应静态判据必红"
     ],
     "evidence_dir": "tauri-shell/verify/evidence"
   },

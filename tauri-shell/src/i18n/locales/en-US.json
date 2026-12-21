@@ -978,7 +978,7 @@
   "media.removeEpisodeImage": "Remove image (the record stays in the library)",
   "media.retryConnect": "Retry",
   "media.save": "Save",
-  "media.search": "Search title…",
+  "media.search": "Search file name…",
   "media.selectAll": "Select page",
   "media.selectNone": "Deselect all",
   "media.selected": "{n} selected",
