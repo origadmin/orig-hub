@@ -102,6 +102,32 @@
         "probeBatchTotal"
       ],
       "source": "S4"
+    },
+    {
+      "id": "D5",
+      "widget": "count-readout",
+      "label": "统计读数：剧集条 count / 工具行可见·基准 / 空态原因同源（BUG-1391）",
+      "fields": [
+        "countSource",
+        "visible",
+        "scope",
+        "episodeCounts",
+        "emptyReason"
+      ],
+      "source": "S2",
+      "countSource": "domains/tg/filterCounts.ts::resolveFilterCounts",
+      "emptyReason": [
+        "no_hits",
+        "filtered_empty",
+        "all_registered",
+        "all_present"
+      ],
+      "same_source": [
+        "episode_bar.count",
+        "hit_count.data-visible",
+        "hit_count.data-total",
+        "empty_state.reason"
+      ]
     }
   ],
   "actions": [
@@ -270,6 +296,20 @@
         "probeBatchTotal"
       ],
       "truth_source": "TG 前 1MB 有界 Range + ffprobe/抽帧/OCR 现场结果（不落库）；no_video 与批量进度为工作台本地前置态"
+    },
+    {
+      "id": "S5",
+      "endpoint": "local://filter-counts",
+      "method": "DERIVE",
+      "provider": "tauri-shell/src/domains/tg/filterCounts.ts:resolveFilterCounts",
+      "provides": [
+        "countSource",
+        "visible",
+        "scope",
+        "episodeCounts",
+        "emptyReason"
+      ],
+      "truth_source": "前端本地派生：units 施加无媒体默认隐藏得统计基准集；剧集条/工具行/空态三处读数同源（BUG-1391）"
     }
   ],
   "flow": {
@@ -332,7 +372,10 @@
       "doneAt>0 与 newHits=0 都是状态，规则实体不得从列表消失（BUG-1257）",
       "活动列表只承载监听中规则，历史在收集规则历史中可查看与重新开始",
       "命中行带 registered 投影，前端不用 downloaded 推断登记态",
-      "预检临时字节不写 cache_task/media_item/downloaded，探测前后库行数相同"
+      "预检临时字节不写 cache_task/media_item/downloaded，探测前后库行数相同",
+      "剧集条 count / 工具行 data-visible·data-total / 空态原因全部来自 resolveFilterCounts，禁直读过滤前 units.length（BUG-1391）",
+      "选中季集槽后可见行数 = 该槽 count（其余开关不变），不得出现『统计 N 条点进去 0 条』（BUG-1391）",
+      "空态按 filtered_empty / all_registered / all_present / no_hits 真实原因分支，不得一律念 all_present（BUG-1391）"
     ],
     "evidence_dir": "tauri-shell/verify/evidence"
   },

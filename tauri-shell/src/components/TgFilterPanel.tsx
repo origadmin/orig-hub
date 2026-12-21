@@ -57,6 +57,7 @@ import {
   settleProbeBatch,
   type ProbeBatchState,
 } from '../domains/tg/filterMedia'
+import { resolveFilterCounts } from '../domains/tg/filterCounts'
 import { contentTitleOf } from './tg/contentTitle'
 import { TG_CARD_SPEC, TgCardOpenInAppButton } from './tg/TgCardSpec'
 import { t } from '../i18n'
@@ -765,19 +766,38 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
     return draft && !keywordChips.includes(draft) ? [...keywordChips, draft] : keywordChips
   }, [keywordChips, chipDraft])
 
-  /** BUG-1350：聚合条计数与 chip 同一份已加载单元，同一 `parseEpisodeRange` 真源。 */
-  const episodeBarEntries = useMemo(() => {
-    const counts = new Map<string, { season: number; n: number; count: number }>()
-    for (const u of units) {
-      for (const { season, n } of episodeSlotsOfUnit(u, episodeRules)) {
-        const key = episodeSlotKey(season, n)
-        const prev = counts.get(key)
-        if (prev) prev.count += 1
-        else counts.set(key, { season, n, count: 1 })
-      }
-    }
-    return [...counts.values()].sort((a, b) => a.season - b.season || a.n - b.n)
-  }, [units, episodeRules])
+  /**
+   * BUG-1391：统计读数唯一真源。剧集条 count / 工具行 data-visible·data-total /
+   * 空态原因全部从 `resolveFilterCounts` 派生，不再各读过滤前 `units`。
+   * 剧集条 count 基于未选季集的统计基准集（scope），故选中季集后不自指归零。
+   */
+  const countUnits = useMemo(
+    () => units.map((u) => ({
+      key: u.key,
+      slots: episodeSlotsOfUnit(u, episodeRules).map((s) => episodeSlotKey(s.season, s.n)),
+      members: u.members,
+    })),
+    [units, episodeRules],
+  )
+  const filterCounts = useMemo(
+    () => resolveFilterCounts({
+      units: countUnits,
+      episodeChip,
+      showNoMediaUnits,
+      onlyRegistered,
+      onlyMissing,
+      registeredUnsupported,
+    }),
+    [countUnits, episodeChip, showNoMediaUnits, onlyRegistered, onlyMissing, registeredUnsupported],
+  )
+  /** BUG-1350 + BUG-1391：剧集聚合条从统计基准集派生，key=`season:n` 解析回季/集。 */
+  const episodeBarEntries = useMemo(
+    () => filterCounts.episodeCounts.map(({ key, count }) => {
+      const [season, n] = key.split(':').map(Number)
+      return { key, season, n, count }
+    }),
+    [filterCounts],
+  )
 
   const chipFilteredUnits = useMemo(
     () => units.filter((u) => chipMatchesUnit(effectiveChips, u.members)
@@ -831,8 +851,8 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
     if (onlyMissing) out = out.filter((u) => u.members.some((m) => !m.downloaded))
     return out
   }, [chipFilteredUnits, showNoMediaUnits, onlyMissing, onlyRegistered, registeredUnsupported])
-  /** 被开关/chip 隐去的单元数 —— 空态要说清「不是没有命中，是被筛掉了」。 */
-  const hiddenByMissing = chipFilteredUnits.length - visibleUnits.length
+  /** BUG-1391：被过滤隐去的单元数（统计基准集 − 可见集），空态/计数文案同源。 */
+  const hiddenByMissing = filterCounts.scope - filterCounts.visible
   /** 被 chip/开关隐藏但仍处于勾选态的单元：必须显式报数并可一键清掉，禁「看不见却被入库」。 */
   const hiddenSelectedKeys = useMemo(() => {
     const visible = new Set(visibleUnits.map((u) => u.key))
@@ -1860,12 +1880,12 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
           className="ml-auto shrink-0 rounded-md border border-border-subtle px-2 py-0.5 text-[12px] tabular-nums text-fg-mid"
           data-testid="tg-filter-hit-count"
           data-visible={visibleUnits.length}
-          data-total={units.length}
-          data-hidden-registered={onlyRegistered ? units.length - visibleUnits.length : 0}
+          data-total={filterCounts.scope}
+          data-hidden-registered={onlyRegistered ? filterCounts.scope - filterCounts.visible : 0}
         >
           {hiddenByMissing > 0
-            ? t('tg.filterHitsFiltered', { n: visibleUnits.length, total: units.length })
-            : t('tg.filterHits', { n: units.length })}
+            ? t('tg.filterHitsFiltered', { n: filterCounts.visible, total: filterCounts.scope })
+            : t('tg.filterHits', { n: filterCounts.scope })}
         </span>
       </div>
 
@@ -1883,12 +1903,16 @@ export function TgFilterPanel({ filter, onClose, onIngested, onChooseIngestTitle
         ) : units.length === 0 ? (
           <p className="px-2 py-6 text-center text-[13px] text-muted">{t('tg.filterNoHits')}</p>
         ) : visibleUnits.length === 0 ? (
-          /* 空态要说清是「被哪个开关筛空」，不是「没有命中」（BUG-389 同源纪律）。
+          /* BUG-1391：空态按真实原因分支，不再把「全下载」当万能解释（BUG-389 同源纪律）。
              BUG-1280：登记态开关为空 ≠ 字节态为空，两句话不能混。 */
           <p className="px-2 py-6 text-center text-[13px] text-muted" data-testid="tg-filter-all-present">
-            {onlyRegistered
-              ? t('tg.filterAllRegistered', { n: units.length })
-              : t('tg.filterAllPresent', { n: units.length })}
+            {filterCounts.emptyReason === 'all_registered'
+              ? t('tg.filterAllRegistered', { n: filterCounts.scope })
+              : filterCounts.emptyReason === 'all_present'
+                ? t('tg.filterAllPresent', { n: filterCounts.scope })
+                : filterCounts.emptyReason === 'filtered_empty'
+                  ? t('tg.filterFilteredEmpty', { n: filterCounts.scope })
+                  : t('tg.filterNoHits')}
           </p>
         ) : (
           visibleUnits.map((u) => {

@@ -1594,6 +1594,7 @@
   "tg.filterOnlyMissing": "Missing",
   "tg.filterOnlyMissingHint": "Byte state: units with members still to download; units with all bytes on disk are hidden (same rule as submit). Mutually exclusive with Ingested.",
   "tg.filterAllPresent": "All {n} matches are already on disk — nothing to download",
+  "tg.filterFilteredEmpty": "All {n} baseline matches are filtered out — adjust the episode / keyword / media switch",
   "tg.filterOnlyRegistered": "Ingested",
   "tg.filterOnlyRegisteredHint": "Registration state: media_item has a TG source ref, regardless of bytes on disk. Mutually exclusive with Missing.",
   "tg.filterAllRegistered": "All {n} matches are ingested — filtered by registration state",

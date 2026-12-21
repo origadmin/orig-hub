@@ -323,6 +323,7 @@ flowchart LR
 | 匹配口径 | 多 chip 取 **AND**：一个单元可见 ⇔ 每个 chip 都能在该单元**至少一个成员的 `caption`** 中找到。`file_name` 只作显示兜底，绝不参与匹配；大小写按 SQLite LIKE 的 ASCII 折叠语义 |
 | 有界范围 | 只对**已加载**命中做本地过滤（D1=A）；翻页仍走服务端游标，chip 不生成新端点、不改 `filter.hits` 服务端总数 |
 | 计数 | 头部 `tg-filter-hit-count` 显示「可见单元 / 已加载单元」；`data-visible` / `data-total` 与可见集同源 |
+| 统计基准集（BUG-1391） | 剧集条 count、工具行 `data-visible`/`data-total`、空态原因的唯一真源是 `domains/tg/filterCounts.ts::resolveFilterCounts`（`countSource`）。基准集 = `units` 施加「无媒体默认隐藏」后的集合，**不含 episodeChip**（剧集条是选季集入口，计数须基于未选季集，否则选中自指归零）。选中某槽后可见行数必须 = 该槽 count，禁止「统计 N 条点进去 0 条」。空态按 `no_hits`/`filtered_empty`/`all_registered`/`all_present` 真实原因分支，不得一律念 `all_present`。三处任一改回直读过滤前 `units.length` 必红 |
 | 勾选 | **BUG-1315：首次默认不选**（抽取命中仅千分之 1~10；BUG-327 的缓存任务默认全选口径不适用本域）；「全选」按钮只切换可见可入库单元；被 chip 隐去但仍选中的单元在底栏单列计数并可一键清除，防止「看不见却被入库」 |
 | 提交 | `ingest()` 只下发 `selected ∩ 可见单元`；chip 变化不改变用户已做的减法（touched 集合原样保留） |
 | 禁止 | 旧常驻条 `tg-filter-precise*` / 集号控件 / 「季号暂缓」说明；把 `file_name` 当作 chip 匹配源；在副条静态写「匹配文件名」 |

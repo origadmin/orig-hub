@@ -1431,3 +1431,15 @@ release 自动拉起未完成健康验证：壳进程 UP，但 `/api/config` 与
 **已回填**：BUG-1310（`a45711e`）、BUG-1354（`a25d088`）、BUG-1194（`80dac98`）、BUG-1288（`13ab9ca`）、BUG-1305（`e8eb72d`）各追加一条实现收口评论，状态 / 标签未动。新增两个判据已登记 `tauri-shell/verify/MANIFEST.md`。
 
 **出 bin（2026-12-21 21:16，用户「出 bin」授权）**：`bin-update.py probe` 显示无占用后，`hub.py release stop` 再跑 `bash scripts/deliver.sh --engine` 全量重建（tsc+vite → cargo build --release → sync-sidecars → tauri 打壳 → bin 落盘 → prune）。`check-delivery: PASS`。sha256：`bin/orig-hub.exe` = `77cadc8b9ac44c9fa8f1dd20c58c69f1f66b7468912eb79d956e5913fa5ce7b0`；`bin/orig-daemon.exe` = `c25363d3193571255df6b57e630f4b213f39c2c078fd19a705d727820e67ea73`；`bin/orig-tg.exe` = `07425ed9a57e40d552afaabfef3be7dea94e24f04220b8d79545f6ce5cbc4ea0`。release 拉起后 `/health` 的 `build=d54feaa4f34e` 与当前 HEAD 一致，19786 `/health` `/api/config` `/api/activity` 与 19787 `/health` 全 200。用户双击 `bin/orig-hub.exe` 验收。
+
+## 七十九、2026-12-22 BUG-1391：TG 过滤后统计口径同源（点进去 0 条 / 空态谎报全已下载）
+
+用户截图报障：「之前的BUG，过滤了，但是统计还在，导致点进去没数据。」截图：规则「红尘之殇」左侧 15 条、工具行 `0 / 15 条`、空态「15 条命中都已有字节，无需再下载」、`S1E3(2)` 选中。三视角评审命中 `multi-review.md` T3 判据假绿 + T1 同主题复报；查重 BUG-1194/1307/1361/1280 主题均不同，新建 BUG-1391（`68365a2`）。评审档 `tg-filter-count-source-assessment-2026-12-22.md`，主理人自行定案 R1-A。
+
+**根因归一**：剧集条 count、工具行 data-total、空态文案三处读数各读过滤前 `units`，只有 `visibleUnits` 是过滤后集合；D3-A 把 `hasIngestableMedia` 加进 visibleUnits 时未同步这条派生链。release 取证规则 485：15 单元里 video=13、noVideo=2、全下载=2，坐实空态谎报与「2 条点进去 0 条」。
+
+**实现层**：新增纯函数 `filterCounts.ts::resolveFilterCounts`（唯一统计真源：units → scope 无媒体默认隐藏且不含 episodeChip → episodeCounts → visible → emptyReason 四分支）；`TgFilterPanel.tsx` 三处读数全接该函数，data-total 同源 scope、空态按真实原因分支，新增双语 `tg.filterFilteredEmpty`。规格增「统计基准集」纪律、契约增 display D5 + 数据源 S5 + 三条同源断言。不动 caption-only SQL、不动 D3-A、不动底栏槽位、不动入库编号。
+
+**验收实数**：`verify_tg_filter_count_source.cjs` 常态 PASS + `--teeth` 4/4 全红；真 DOM `verify_tg_filter_count_source_live.cjs` 夹具「红尘之殇」6/6（data-visible=13/data-total=13，剧集条 S1E1(11)→可见 11、S1E2(4)→可见 4，截图「点进去 0 条」不再复现，data-total 篡改必红）。回归 `verify_bug1194_keyword_chips` 13/13、`verify_bug1309_caption_only_copy` 6/6、`verify_tg_precheck_boundaries` PASS；`npm run build` 通过；`check-docs` OK（fail=0）；`check-fcs` 22 契约 0 违规；`check-multi-review` 90/90；`git diff --check` 干净。已向 BUG-1391 追加修复评论，状态 / 标签未动（fixed ≠ closed，待用户按编号确认）。
+
+**待确认**：BUG-1391 修复已在 dev 栈与判据层验证，是否出 bin 由用户另行指令。存量判据欠账（非本轮引入，HEAD 版本对比取证）：`verify_tg_filter_only_missing.cjs` 的 ingestSameRule 文本窗口、`verify_bug1194_filter_input_placement.cjs` 的 R5/R12 与 BUG-1350 定稿剧集条冲突，在 HEAD 版本同样失败，未扩大范围清理。

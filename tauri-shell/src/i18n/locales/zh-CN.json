@@ -1594,6 +1594,7 @@
   "tg.filterOnlyMissing": "缺失",
   "tg.filterOnlyMissingHint": "按字节态筛：单元内还有未下载成员；整组已有字节的不显示（与提交口径一致）。与「已入库」互斥。",
   "tg.filterAllPresent": "{n} 条命中都已有字节，无需再下载",
+  "tg.filterFilteredEmpty": "当前筛选下 {n} 条基准命中均被筛除，请调整季集 / 关键词 / 媒体开关",
   "tg.filterOnlyRegistered": "已入库",
   "tg.filterOnlyRegisteredHint": "按登记态筛：media_item 有 TG 来源登记，不看是否已下载。与「缺失」互斥。",
   "tg.filterAllRegistered": "{n} 条命中都已入库，已按登记态全部筛出",
