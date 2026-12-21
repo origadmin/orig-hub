@@ -1537,4 +1537,6 @@ sha256：`bin/orig-hub.exe` = `3e4eae0cea0f3aba355794b5aa93595ae1cf20fd9e5670dec
 
 **验证**：`verify_episode_slot_logic_chain.cjs` 19 pass / 0 fail（L1 7 + L2 4 + L3 静态 2 + B3 真 SQLite 单测 1 + T 反向 5）；`verify_bug1356_main_only_playlist.cjs` 5/5；`cargo test -p orig-media --lib -- --test-threads=2` 586 passed / 0 failed；`npm run build` 通过；`check-docs` OK、`check-fcs` 23 契约 0 违规、`check-multi-review` 135/135、`check-pollution` 干净、`git diff --check` 干净。
 
-**出 bin**：待执行（引擎改动，需 `bash scripts/deliver.sh --engine` 全量重建）。
+**出 bin（2026-12-22 02:37，引擎改动全量重建）**：`bin-update.py probe` occupied=false → `bash scripts/deliver.sh --engine` → `check-delivery: PASS` → probe 无占用。sha256：`bin/orig-hub.exe` = `22fb0841f217312955055e97a8902f0879cef1d2c38ffc63610c61f2e186e3f5`（旧 `71c90854...`）；`bin/orig-daemon.exe` = `eab843b890ed08ad7e35d28f29f928fc84d41034ffdc32a36ab15f51fc0a0151`（旧 `f6adc68d...`，含引擎删除链修复）；`bin/orig-tg.exe` = `102f2f29e39edd4c2194d94bb5c5b9c157de4193a1552026e8ad9843bc5ef047`（旧 `c4abd824...`）。提交 `1a1d463d`。
+
+**回填与待确认**：BUG-1394（`c55dea3`）已追加修复评论，状态 / 标签未动（fixed ≠ closed）。请用户双击 `bin/orig-hub.exe` 验收「错误集可整槽删除、不再出现 E3X2 播放、误点剧级删除时确认框回显作用域与剧名」，并按编号确认 OK / NG。release 未由 agent 拉起（agent 环境 exit 5 已定性环境问题），已停壳释放端口。
