@@ -407,8 +407,11 @@ flowchart LR
 ### 9.10.4 选主接入与五道闸
 - `media_episode` 增 `primary_locked`（默认 0）、`quality_label`（可空），只走 `migrate()` 的 ALTER 补齐，不进建表批（旧库→新代码路径必须可迁移）。
 - 新增 `auto_pick_primary(ep)`：按「干净 > 未标 > 脏」分档、档内 `height` 降序；只在写路径重算；`primary_locked=1` 时整体短路；相等不切；切换留痕可撤销；脏版永不从 `media_episode_source` 删除。
+- **BUG-1393（2026-12-22）选主第一判据 = 内容类型**：`auto_pick_primary_on` 的唯一排序键 `clean_source_key` 以 `is_extra = (media_item.content_type != 'main')` 为首键，正片（`main`）严格优先于附带内容（`pt/pv/trailer/special/...`），其次才是 verdict 档位、同档 `height` 降序；`clean_source_strictly_better` 同口径（正片压过附带内容，相等不切）。
+  - 根因：BUG-1172 的升主只写在手动重归 `move_item_in_tx`，入库落位路径（`append_episodes_ranged` 撞号并入 / `append_slot` 显式编号）没有 content_type 维度 ⇒ 媒体库把 E3 改成 PT 后，按规则入库的 main 正片 3 撞号沦为备用、PT 继续占主位 ⇒ API 报 `pt` ⇒ 前端 `mainEps` 过滤掉 E3（「3 全入 PT」）。
+  - 修复：`append_episodes_ranged` 撞号并入后立即调 `auto_pick_primary`；显式编号路径本就调用，纳入 is_extra 首键后自动生效。BUG-1172 的手动重归分流保留，两者同口径，不再各自为政。
 - 人工 `POST /api/media/episodes/:id/sources/primary` 置 `primary_locked=1`；摘除到源表空时重置 0；批处理禁写标题、修正归属只改归属不写标题。
-- 判据 V1–V7 见 `tg-clean-source-preference-handoff-2026-12-11.md §5.3`，与代码同批落 `tauri-shell/verify/`，反向变异必 FAIL + exit 1；verdict 读写真栈回读，stub 不算。
+- 判据 V1–V7 见 `tg-clean-source-preference-handoff-2026-12-11.md §5.3`，与代码同批落 `tauri-shell/verify/`，反向变异必 FAIL + exit 1；verdict 读写真栈回读，stub 不算。BUG-1393 判据 `tauri-shell/verify/verify_bug1393_ingest_promote.cjs`（A 静态 8 + T 反向 3 + B 真 SQLite 单测 4，含 bug1393/bug1172/BUG-1350 回归）。
 
 ## 9.11 收集规则顺序：进入置顶 → 点击不变 → 新绿标浮顶（BUG-1359，2026-12-14）
 

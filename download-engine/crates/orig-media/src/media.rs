@@ -63,20 +63,28 @@ pub struct CleanSourceCandidate {
     pub verdict: i64,
     pub height: i64,
     pub created_at: i64,
+    /// BUG-1393：`media_item.content_type != 'main'`（pt/pv/trailer/special/... 附带内容）。
+    /// 正片（false）必须严格优先于附带内容（true）：API 按主条目报 contentType，
+    /// 前端 `mainEps` 过滤掉非 main ⇒ 附带内容占主位等于正片集消失（BUG-1172/1393）。
+    pub is_extra: bool,
 }
 
-/// 档位升序、同档高度降序；created_at / item_id 只做确定性兜底，
+/// 正片优先 → 档位升序 → 同档高度降序；created_at / item_id 只做确定性兜底，
 /// 不参与「是否更优」判定（相等不切）。
-fn clean_source_key(c: &CleanSourceCandidate) -> (u8, i64, i64, i64) {
-    (clean_source_tier(c.verdict), -c.height.max(0), c.created_at, c.item_id)
+fn clean_source_key(c: &CleanSourceCandidate) -> (u8, u8, i64, i64, i64) {
+    (c.is_extra as u8, clean_source_tier(c.verdict), -c.height.max(0), c.created_at, c.item_id)
 }
 
 pub fn choose_clean_primary(candidates: &[CleanSourceCandidate]) -> Option<i64> {
     candidates.iter().min_by_key(|c| clean_source_key(c)).map(|c| c.item_id)
 }
 
-/// 只有严格更优才切主：档位更小（更干净），或同档 `height` 更高；相等一律不切。
+/// 只有严格更优才切主：正片压过附带内容；同为同类时档位更小（更干净），
+/// 或同档 `height` 更高；相等一律不切。
 pub fn clean_source_strictly_better(a: &CleanSourceCandidate, b: &CleanSourceCandidate) -> bool {
+    if a.is_extra != b.is_extra {
+        return !a.is_extra;
+    }
     let (ta, tb) = (clean_source_tier(a.verdict), clean_source_tier(b.verdict));
     ta < tb || (ta == tb && a.height.max(0) > b.height.max(0))
 }
@@ -102,7 +110,8 @@ pub async fn auto_pick_primary_on(conn: &Connection, episode_id: i64) -> libsql:
 
     let stmt = conn
         .prepare(
-            "SELECT s.item_id, COALESCE(i.watermark_verdict, 0), COALESCE(i.height, 0), s.created_at
+            "SELECT s.item_id, COALESCE(i.watermark_verdict, 0), COALESCE(i.height, 0), s.created_at,
+                    CASE WHEN COALESCE(i.content_type, 'main') != 'main' THEN 1 ELSE 0 END
                FROM (
                  SELECT item_id, 0 AS created_at FROM media_episode WHERE id = ?1
                  UNION ALL
@@ -119,6 +128,7 @@ pub async fn auto_pick_primary_on(conn: &Connection, episode_id: i64) -> libsql:
             verdict: r.get(1)?,
             height: r.get(2)?,
             created_at: r.get(3)?,
+            is_extra: r.get::<i64>(4)? != 0,
         });
     }
     let current_id: i64 = match conn
@@ -138,7 +148,7 @@ pub async fn auto_pick_primary_on(conn: &Connection, episode_id: i64) -> libsql:
         .find(|c| Some(c.item_id) == choose_clean_primary(&candidates))
         .copied();
     let current = candidates.iter().find(|c| c.item_id == current_id).copied()
-        .unwrap_or(CleanSourceCandidate { item_id: current_id, verdict: 0, height: 0, created_at: 0 });
+        .unwrap_or(CleanSourceCandidate { item_id: current_id, verdict: 0, height: 0, created_at: 0, is_extra: false });
     let Some(best) = best else { return Ok(false) };
     if best.item_id == current_id || !clean_source_strictly_better(&best, &current) {
         return Ok(false)
@@ -10298,6 +10308,11 @@ impl Store {
                 if s == e && occupied.contains(&s) {
                     if let Ok(Some(ep_id)) = self.episode_id_of_no(series_id, season, *s).await {
                         if self.attach_episode_source(ep_id, *id).await.is_ok() {
+                            // BUG-1393：撞号并入后立即自动选主。若占位主条目是附带内容
+                            // （pt/pv/...）而并入的是 main 正片 ⇒ 升主，原附带内容降备用；
+                            // 否则 verdict/height 择优，相等不切（BUG-1350）。
+                            // locked=1 由底层短路，尊重人工锁定。
+                            let _ = self.auto_pick_primary(ep_id).await;
                             continue;
                         }
                     }
@@ -18018,10 +18033,10 @@ mod tests {
     /// BUG-1350：三档映射与「只有严格更优才切」。未标独立居中，绝不当干净。
     #[test]
     fn clean_source_tier_and_choice_bug1350() {
-        let clean720 = CleanSourceCandidate { item_id: 1, verdict: 1, height: 720, created_at: 1 };
-        let clean1080 = CleanSourceCandidate { item_id: 2, verdict: 1, height: 1080, created_at: 2 };
-        let unknown1920 = CleanSourceCandidate { item_id: 3, verdict: 0, height: 1920, created_at: 3 };
-        let dirty2160 = CleanSourceCandidate { item_id: 4, verdict: 2, height: 2160, created_at: 4 };
+        let clean720 = CleanSourceCandidate { item_id: 1, verdict: 1, height: 720, created_at: 1, is_extra: false };
+        let clean1080 = CleanSourceCandidate { item_id: 2, verdict: 1, height: 1080, created_at: 2, is_extra: false };
+        let unknown1920 = CleanSourceCandidate { item_id: 3, verdict: 0, height: 1920, created_at: 3, is_extra: false };
+        let dirty2160 = CleanSourceCandidate { item_id: 4, verdict: 2, height: 2160, created_at: 4, is_extra: false };
         assert_eq!(clean_source_tier(1), CLEAN_TIER_CLEAN);
         assert_eq!(clean_source_tier(0), CLEAN_TIER_UNKNOWN);
         assert_eq!(clean_source_tier(2), CLEAN_TIER_DIRTY);
@@ -24438,5 +24453,88 @@ mod tests {
 
         let _ = std::fs::remove_file(&f);
         let _ = std::fs::remove_dir(&dir);
+    }
+
+    /// BUG-1393：媒体库把 E3 改成 PT 后，按规则入库（Append 路径，caption 集号 3）
+    /// 正确的 main 正片，必须升主入 E3，原 PT 降为备用来源；不得让 PT 继续占主位、
+    /// 正片沦为备用（那样 API 报 pt ⇒ 前端 mainEps 过滤掉 E3，"3 全入 PT"）。
+    /// 这是 BUG-1172 升主语义在**入库落位路径**的缺失（BUG-1172 只覆盖手动重归）。
+    #[tokio::test]
+    async fn bug1393_append_episodes_ranged_promotes_main_over_pt() {
+        let s = Store::open(tmp_db("bug1393_append_ranged")).await.unwrap();
+        let sid = s
+            .create_series("媒体库3改PT剧", None, "series", None, None)
+            .await
+            .unwrap();
+        let pt_item = s
+            .upsert_media_item("local", "D:/x/bug1393_e3_pt.mp4", "E3预告", "video", None, None, None, None)
+            .await
+            .unwrap();
+        let main_item = s
+            .upsert_media_item("local", "D:/x/bug1393_e3_main.mp4", "E3正片", "video", None, None, None, None)
+            .await
+            .unwrap();
+        s.conn
+            .execute("UPDATE media_item SET content_type = 'pt' WHERE id = ?1", params![pt_item])
+            .await
+            .unwrap();
+        // E3 主条目为 pt（用户在媒体库把 3 改成 PT）
+        s.add_episode_ranged(sid, pt_item, 1, 3, None).await.unwrap();
+
+        // 按规则入库正确的 3（caption EP3 → append_episodes_ranged 撞已占号 3，BUG-867 并入分支）
+        let added = s.append_episodes_ranged(sid, 1, &[(main_item, Some((3, 3)))]).await.unwrap();
+        assert_eq!(added, 0, "撞号并入备用源，不新开集");
+        assert_eq!(item_at(&s, sid, 3).await, main_item, "E3 主条目必须是 main 正片（升主）");
+        assert_eq!(
+            s.item_content_type(main_item).await.unwrap().as_deref(),
+            Some("main"),
+            "API 读到的 contentType 必须是 main（前端 mainEps 才会显示 E3）"
+        );
+        assert_eq!(
+            scalar_i64(
+                &s.conn,
+                &format!(
+                    "SELECT COUNT(*) FROM media_episode_source \
+                      WHERE episode_id = (SELECT id FROM media_episode WHERE series_id = {sid} AND season = 1 AND episode_no = 3) \
+                        AND item_id = {pt_item}"
+                ),
+            )
+            .await,
+            1,
+            "被换下的 PT 必须降为备用来源（内容不丢）"
+        );
+    }
+
+    /// BUG-1393 显式编号路径（FromStart/Custom/landingRows 撞号并入）：
+    /// attach_episode_source 后 auto_pick_primary 必须让 main 正片压过 PT 占主位。
+    #[tokio::test]
+    async fn bug1393_explicit_numbering_promotes_main_over_pt() {
+        let s = Store::open(tmp_db("bug1393_explicit")).await.unwrap();
+        let sid = s
+            .create_series("显式编号PT剧", None, "series", None, None)
+            .await
+            .unwrap();
+        let pt_item = s
+            .upsert_media_item("local", "D:/x/bug1393_exp_pt.mp4", "E3预告", "video", None, None, None, None)
+            .await
+            .unwrap();
+        let main_item = s
+            .upsert_media_item("local", "D:/x/bug1393_exp_main.mp4", "E3正片", "video", None, None, None, None)
+            .await
+            .unwrap();
+        s.conn
+            .execute("UPDATE media_item SET content_type = 'pt' WHERE id = ?1", params![pt_item])
+            .await
+            .unwrap();
+        s.add_episode_ranged(sid, pt_item, 1, 3, None).await.unwrap();
+
+        let ep = s.episode_id_of_no(sid, 1, 3).await.unwrap().unwrap();
+        s.attach_episode_source(ep, main_item).await.unwrap();
+        s.auto_pick_primary(ep).await.unwrap();
+        assert_eq!(
+            item_at(&s, sid, 3).await,
+            main_item,
+            "显式编号撞号并入后，auto_pick_primary 必须让 main 正片升主"
+        );
     }
 }
