@@ -1,11 +1,12 @@
 ---
-status: draft
+status: superseded
+superseded-by: docs/design/decisions/taskbar-requirements-assessment-2026-12-21.md
 topic: ux
 module: engine+shell
 date: 2026-12-21
 author: AI（三视角独立评审）＋主理人汇编
-decided-by: 未拍板（本档为评审档，待用户从 §7 选项裁定）
-decided-at: —
+decided-by: 用户 2026-12-21 判「全错」，方向被推翻，本档作废
+decided-at: 2026-12-21
 landed-in: 无（本档只做设计与逐项对应，未改产品代码）
 scope: 入库全流程端到端对应 + 底部任务栏功能划分/模块/显示内容/显示方式重设；含 FCL 能力矩阵与判据方向；不含产品代码实现
 enforced-by: scripts/check-multi-review.py、scripts/check-docs.py、scripts/check-fcs.py
