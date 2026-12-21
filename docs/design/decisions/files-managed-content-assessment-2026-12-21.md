@@ -1,10 +1,11 @@
 ---
-status: implemented
+status: superseded
 topic: ux
 module: engine+shell
 date: 2026-12-21
 decided-by: 用户 2026-12-21（「评估权限,内容,操作,布局. 重新设计优化,实现.」）
 decided-at: 2026-12-21
+superseded-by: docs/design/decisions/files-managed-redesign-assessment-2026-12-21.md
 landed-in: BUG-1389（files.rs 枚举/权限、FileListView/MediaLibraryPanel/ItemDetailDialog、verify_bug1389_files_managed_content.cjs、check-files-fixture-isolation.py）
 scope: 文件管理「全部文件」Explorer 列表的受管范围、内容列、操作面与布局；含引擎内部物排除、测试夹具隔离与删除权限加固
 enforced-by: tauri-shell/verify/verify_bug1389_files_managed_content.cjs、download-engine/crates/orig-daemon/src/files.rs 单测、scripts/check-files-fixture-isolation.py
