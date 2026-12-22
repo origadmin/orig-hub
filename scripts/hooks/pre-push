@@ -38,6 +38,9 @@ run_gate() {
 
 run_gate check-bugs.py "bug registry" --quiet
 run_gate check-decisions.py "decision decidability"
+# BUG-1398 脱敏门禁：扫 HEAD 可达全历史 blob，真实部署域名不得随代码推到远端。
+run_gate check-privacy.py "privacy desensitization"
+"$PY" "$ROOT/scripts/check-privacy.py" --self-test || rc=1
 
 # BUG-899 方案 A：建号纪律门禁。self-test 无条件跑（有牙证明）；全量提交审计需要
 # git-bug webui 实读编号，未设 GITBUG_GRAPHQL 时只告警，不拿陈旧 CLI 索引误判。

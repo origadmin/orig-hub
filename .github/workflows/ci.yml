@@ -96,6 +96,12 @@ jobs:
       - name: Bug-create discipline (self-test)
         run: python3 scripts/check-bug-create.py --self-test
 
+      # BUG-1398 脱敏门禁：HEAD 可达全历史不得含真实部署域名（含反向证伪）。
+      - name: Privacy desensitization gate (HEAD history + self-test)
+        run: |
+          python3 scripts/check-privacy.py --self-test
+          python3 scripts/check-privacy.py
+
       # BUG-923 / docs/rules/bug-flow-stack.md §7：状态栈门禁。CI runner 没有
       # git-bug webui，故用 `--sync` 生成并入库的派生快照跑同一份栈帧结构。
       - name: Defect flow stack (self-test + offline gate)
