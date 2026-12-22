@@ -1619,3 +1619,12 @@ sha256：`bin/orig-hub.exe` = `3e4eae0cea0f3aba355794b5aa93595ae1cf20fd9e5670dec
 **验证**：`verify_bug1398_privacy_naming.py` N1–N6 ALL PASS + self-test T1–T5；`verify_bug1390_ee_upload_closure.py` 6/6 + self-test 旧红新绿；`verify_bug1390_oauth_client.py` 6/6；`cargo test -p orig-media --lib` oauth_client 11 / cred_store 1 / studio_upload 8 passed；`cargo check -p orig-daemon` PASS；`npx tsc --noEmit` rc=0；`check-docs` OK；i18n 欠账仍 1122（未增长）；`check-privacy` PASS。提交 `e72afdd4`。
 
 **待确认**：请按 BUG-1398 验收「设置 → OAuth 授权 分区、服务站点地址、连接 OAuth 服务、OAuth 客户端管理」，并按编号确认 OK / NG。注意本轮只改命名，client_id 仍需在对端后台按上一轮说明注册为 `orighub-desktop`、白名单 `http://127.0.0.1:`、scope 两项。
+
+## 九十二、2026-12-23 REV-B 跨仓对接后续：两条独立 BUG 建档（未实施）
+
+用户 2026-12-23 裁定按方案 B 在 hub 侧按规则开单，仅提供定位与判据。经只读核查，hub 客户端实现与 REV-B（对端 `docs/modules/auth/oauth/00-INDEX.md` §11：内置受保护 `orighub-desktop`、零 Client 配置）逐项对齐，三项判据（`verify_bug1390_oauth_client.py` 6/6、`verify_bug1390_ee_upload_closure.py` 6/6、`verify_bug1398_privacy_naming.py` ALL PASS）全绿。按 `AGENTS.md` §4 唯一建号通道开两条独立实体，均停 `stage:记录`，方案评审前不写实现代码：
+
+- **BUG-1399**（`ae6f702`）：现象——`oauth_client.rs:158` 已持久化 `refresh_token`，但 `:252` `current_token()` 只返回 `access_token`，对端 `access_token_ttl=3600s` / `refresh_token_ttl=720h`，授权满 1 小时后上传 401 须重连。处置——按 §4 八阶段评审 `ensure_valid_token()` 续期、凭据轮换、并发单飞与失败提示，评审确定后实施。
+- **BUG-1400**（`9ebb189`）：现象——决策档 §2/§3 与 `oauth.openSettings` 中英文案仍把「后台注册客户端」写成 hub 授权前置，与 REV-B 零配置契约冲突。处置——同步决策档与按钮文案为「内置受保护客户端 / OAuth 授权设置」，保持 `OAUTH_CLIENT_ID`、跳转路径与 `data-testid` 不变，补判据断言。
+
+**待确认**：请按编号确认 BUG-1399、BUG-1400 的修复方案（或给出调整意见），确认后再进入确定与执行阶段；当前未改任何 hub 源码或文案。
