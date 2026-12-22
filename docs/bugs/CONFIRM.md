@@ -1589,3 +1589,17 @@ sha256：`bin/orig-hub.exe` = `3e4eae0cea0f3aba355794b5aa93595ae1cf20fd9e5670dec
 **验证**：`verify_bug1398_privacy_naming.py` 5/5 + self-test；`verify_bug1390_ee_upload_closure.py` 6/6 + self-test 旧红新绿；`verify_bug1390_oauth_client.py` 6/6；`cargo test -p orig-media --lib oauth_client::` 11 passed、`studio_upload::` 8 passed；`tsc --noEmit` rc=0；`check-docs` OK；`check-delivery: PASS`。新 bin sha256：`bin/orig-hub.exe` = `efc265f547e74db8ca7031c25e631c14dbeffd93e2ded9aca0eab41a0d70024f`；`bin/orig-daemon.exe` = `ac38ae1a506f2f326424fb031b80d0470c0c8c4173fc2e85a7726db632ee9ee7`；`bin/orig-tg.exe` = `de524fdd27cd77c9c3a3cf449fe39f11791fc459e559bacfd8d6079467eb983b`。
 
 **回填与待确认**：BUG-1398（`b12635c`）已追加修复评论并挂 `WAIT:USER` + `stage:完成`（未关闭）。请用户双击 `bin/orig-hub.exe` 验收「设置 → 内容站授权 占位符为 `https://example.com`、导出预览『上传到内容站』占位符同、界面文案无 EE、OAuth 回调页中文显示『已连接内容站…』」，并按编号确认 OK / NG。
+
+## 九十、2026-12-22 BUG-1398 追加：GitHub 公开历史脱敏清除 + 防复发门禁
+
+用户追加「我现在非常怀疑脱敏内容泄漏到了github了」「修复,防治,一点脱敏意识都没有」。经远端逐项核实：**确证已泄漏**——GitHub `main`（`e35a3a39`）与 tag `v0.2.0`（`d63d3dff`）的两份 TSX 含明文真实部署域名，引入提交 `ef4f1654`（12-16）、`f4dc0137`（12-21）已在 GitHub 历史；`go-backup` / `backup/main-pre-rust` 与所有提交信息、公开 issue 干净。
+
+**清除（彻底档，非仅 HEAD 止血）**：
+1. 隔离克隆 `git filter-repo --replace-text` 把 5 个含域名 blob 的域名替换为 `https://example.com`，全对象库 25627 → 0 命中；1400 个 `refs/bugs/*` 实体零引用代码提交 hash，全程未动。
+2. 生成 commit-map（111 个提交 hash 变化），同步 52 处文档 hash 引用与 `FIX_RULE_BASELINE`（`14e161bc`→`1382be11`），隔离克隆全套门禁自洽后切回主库，`git push --force origin main`。
+3. 删除污染 tag `v0.2.0` 并重建指向干净对应提交 `d49ddc44`；删除旧 Release，用干净 tag 重新触发 `release.yml` 发布新资产。
+4. GitHub API 回读 `main` 两处文件 → 0 命中；本地 `main == origin/main`；`scripts/check-privacy.py` PASS。
+
+**防治**：新增 `scripts/check-privacy.py`（P1 扫 HEAD 可达全历史 blob 无真实域名、P2 两处 placeholder 为示例域、`--self-test` T1–T4 反向证伪；检测串分段拼接、脚本自身不落地域名；只扫 HEAD 可达链，不碰含举报原文的 git-bug `refs/bugs/*`），接入 `scripts/hooks/pre-push` 与 `.github/workflows/ci.yml` registry job。规则 `docs/rules/code-constraints.md`、`docs/rules/bug-evidence.md` 补记「历史同受管辖、须重写而非只修 HEAD」。
+
+**提交**：`80ca3ab5`（门禁）、`d5416a4e`（重写后 main）、`d4ed4a8a`（规则）；远端 main 现为 `d4ed4a8a`，tag `v0.2.0` 为 `d49ddc44`。Release 资产由干净 tag 重建中。
