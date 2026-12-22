@@ -1556,3 +1556,24 @@ sha256：`bin/orig-hub.exe` = `3e4eae0cea0f3aba355794b5aa93595ae1cf20fd9e5670dec
 **出 bin（2026-12-22 02:51，前端改动）**：`bin-update.py probe` occupied=false（dev sidecar 持有但文件未锁）→ `bash scripts/deliver.sh` → `check-delivery: PASS`。sha256：`bin/orig-hub.exe` = `f0fad1d4ae77fdddeb3feee4711ee7377d6b9fab2e2ba4b9044f8a861e6bc498`（旧 `22fb0841...`）；`bin/orig-daemon.exe` = `eab843b890ed08ad7e35d28f29f928fc84d41034ffdc32a36ab15f51fc0a0151`（未改）；`bin/orig-tg.exe` = `102f2f29e39edd4c2194d94bb5c5b9c157de4193a1552026e8ad9843bc5ef047`（未改）。提交 `46b6354c`。
 
 **回填与待确认**：BUG-1395（`5fc78dc`）已追加修复评论，状态 / 标签未动（fixed ≠ closed）。请用户双击 `bin/orig-hub.exe` 验收「各自源 → 预览 → 直接播放，主版本预览不再弹『选择缓存来源』确认框，重缓存的多来源选择仍保留」，并按编号确认 OK / NG。
+
+## 八十八、2026-12-22 BUG-1390 复报：EE 上传端到端不可用（HUB 侧 6 处断点修复）
+
+用户报「看下EE上传能用吗? 没有插件入口.」「这是最初的案,从来没改过.哪里有问题? 该提BUG提,HUB该修,修!」。查重命中既有 OPEN BUG-1390（`8a5d95b`，stage:执行）——入口形态按 12-21 定案档不变（设置 → EE 授权 分区；EE 上传不是插件，`plugins[]` 无 EE 项属既定方案），复报为 HUB 侧实现未闭合。
+
+**根因归一**：上一轮 6/6 静态判据只做字符串存在性匹配，真栈链路 6 处断点：① `EEConnectionPanel` 调 `eeConnect()` 后直接把响应当状态写入，从不打开 `authorizeUrl`；② `oauth_client.rs` `redirect_uri` 硬编码 `127.0.0.1:0`，无回环监听；③ token 只存进程内 `OnceLock`，重启即丢且 `base_url` 恒 None；④ 面板挂载不回读 `eeStatus()`；⑤ EE 契约路径错位：换 token 打 `{base}/oauth/token`（EE 实际 `/api/v1/oauth/token`）、后台页 `/admin/settings/oauth/clients`（EE 实际 `/admin/settings/oauth`）；⑥ 上传端点读不到 token 必 401。
+
+**实现（HUB 侧）**：
+- 引擎：`oauth_client.rs` 真绑 `127.0.0.1:0` 回环监听并返回带真实端口的 `authorizeUrl`/`redirectUri`；回调校验 state 后向 `{base}/api/v1/oauth/token` 换 token；token+base_url 落系统凭据库（新增 `cred_store.rs`，Windows Credential Manager），daemon 重启自动回读；`/api/ee/status` camelCase 返回 `connected/user/baseUrl/error`；`ee_disconnect` 调 `/api/v1/oauth/revoke` 并清凭据；`studio_upload` 优先使用已授权 base_url。
+- 前端：`EEConnectionPanel` 挂载回读 `eeStatus()`、点连接用系统浏览器（opener）打开 `authorizeUrl`、有界轮询（1.5s×120s）直到已连接或拿到失败原因；`EE_ADMIN_CLIENTS_PATH` 改 `/admin/settings/oauth`；`ExportPreviewDialog` 挂载回填已授权地址；zh-CN/en-US 补 `ee.connected`/`ee.authorizing`/`ee.timeout`。
+- 设计档 `hub-ee-third-party-oauth-2026-12-21.md §3` 对齐 EE 仓 BUG-493 实际路由。
+
+**判据与验证**：
+- 引擎单测 `cargo test -p orig-media --lib oauth_client::` **11/11**（含本地 stub EE 完整授权码流：真回环端口、PKCE S256 一致、`/api/v1/oauth/token`、状态转已连接 alice）；`cred_store::` **1/1**；`studio_upload::` **8/8**；全量 `orig-media --lib -- --test-threads=4` **600 passed / 0 failed / 1 ignored**；`cargo check -p orig-daemon` PASS。
+- 新静态判据 `scripts/verify_bug1390_ee_upload_closure.py` **6/6** + `--self-test` 旧实现全红/新实现全绿；旧判据 `verify_bug1390_oauth_client.py` **6/6** + self-test（G2 路径改 EE 实际路由）。
+- 真栈 CDP `tauri-shell/verify/verify_bug1390_ee_oauth_flow.cjs`（dev 栈 + 本地 stub EE）**13/13**：连接按钮打开带真实端口的 stub 授权页、PKCE 校验一致、回调 200、面板轮询显示「已连接 EE（alice）」、未连接上传 401 → 已连接 200 → 断开回 401；旧 CDP `verify_bug1390_oauth_client.cjs` **4/4**。另实测 dev daemon 重启后 `/api/ee/status` 仍返回 `connected:true`（凭据库回读），`POST /api/ee/disconnect` 清除后回到 `{"connected":false}`。
+- BUG-1379 回归：`verify_bug1379_studio_upload_plan.py` 17/17、`verify_bug1379_studio_upload_orchestration.py` 6/6；`check-docs` OK、`check-delivery: PASS`、`check-pollution` 干净。
+
+**出 bin（2026-12-22 16:57，引擎+前端全量重建）**：`bin-update.py probe` occupied=true（release sidecar orig-daemon pid 5016）→ `hub.py release stop` → `bash scripts/deliver.sh --engine` → `check-delivery: PASS` → probe 复核 occupied=false。sha256：`bin/orig-hub.exe` = `41983814a12512a9830124e010c783b82033c4d1e95b2b0497002c1bf3919cfb`（旧 `3b5b3f8e...`）；`bin/orig-daemon.exe` = `03af11d12649a11de562d6e780810acbdbb963899fd6750fefd31bacc418efea`（旧 `fa8e8f53...`，含引擎修复）；`bin/orig-tg.exe` = `d62fbdae5e10d6c5bad153fe47b122c2520ac84ed999815b6f8189e6d38a70a6`（旧 `7e0c060d...`）。提交 `f27e9b91`。
+
+**回填与待确认**：BUG-1390（`8a5d95b`）已追加修复评论，状态 / 标签未动（fixed ≠ closed）。请用户双击 `bin/orig-hub.exe` 验收「设置 → EE 授权 填 EE 地址 → 前往 EE 后台设置跳到 `/admin/settings/oauth` → 连接 EE 打开系统浏览器授权 → 回到设置显示已连接（用户）→ 导出后上传到 Studio 可用；断开后上传恢复 401 提示」，并按编号确认 OK / NG。注意：EE 侧需已在后台注册 `orighub-desktop` 客户端（redirect_uri 白名单含 `http://127.0.0.1:` 前缀）且 EE 后端 `/api/v1/oauth/*` 可用。
