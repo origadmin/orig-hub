@@ -2294,7 +2294,10 @@
   "ee.connecting": "Connecting…",
   "ee.disconnect": "Disconnect",
   "ee.connectedAs": "Connected to EE ({user})",
+  "ee.connected": "Connected to EE",
   "ee.notConnected": "Not connected to EE",
   "ee.needBaseUrl": "Enter the EE site address first",
+  "ee.authorizing": "Complete authorization in your browser…",
+  "ee.timeout": "Authorization timed out, please reconnect",
   "media.studioUpload.authHint": "Upload uses the account connected in Settings → EE connection; authorize there first."
 }

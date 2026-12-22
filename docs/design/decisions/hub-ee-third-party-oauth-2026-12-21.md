@@ -64,17 +64,19 @@ P6 导出完成 → 上传到 Studio → 用已授权 token 调 initiate→parts
 
 ### EE 侧（orig-cms-ee）
 
-1. **授权端点**：新增 `GET /oauth/authorize`（登录态校验 + 同意页 + code 签发）、`POST /oauth/token`（授权码换 token，校验 PKCE）、`POST /oauth/revoke`。
-2. **后台设置页**：新增 OAuth 客户端管理（注册 client_id、配置 redirect_uri 白名单、勾选 scope），即需求2的"EE 后台设置"。
+> 2026-12-22 对齐 EE 仓 BUG-493 实际路由：后端端点统一在 `/api/v1/oauth/*` 下，浏览器打开的同意页是 EE 前端 SPA 路由 `/oauth/authorize`（SPA 再调 `/api/v1/oauth/authorize` 校验、`/api/v1/oauth/consent` 签发 code），后台 OAuth 客户端管理页为 `/admin/settings/oauth`。
+
+1. **授权端点**：新增 `GET /api/v1/oauth/authorize`（参数校验）、`POST /api/v1/oauth/consent`（签发 code）、`POST /api/v1/oauth/token`（授权码换 token，校验 PKCE）、`POST /api/v1/oauth/revoke`。
+2. **后台设置页**：新增 OAuth 客户端管理（`/admin/settings/oauth`：注册 client_id、配置 redirect_uri 白名单、勾选 scope），即需求2的"EE 后台设置"。
 3. **复用现有 JWT**：token 签发复用 `github.com/golang-jwt/jwt/v5`（已在 go.mod），不引入新依赖。
 4. **scope 与审核**：token 携带用户身份与 scope，上传链路按 BUG-1365/1366 的 review_policy 判定可见性——授权用户即上传者身份，免审逻辑有据可依。
 
 ### hub 侧（orig-hub）
 
 1. **设置分区**：`SettingsSection` 新增 `eeConnection`（需求4：入口）。放在 `plugins` 与 `share` 之间。
-2. **授权面板**：`EEConnectionPanel` 组件——EE 地址输入、跳转 EE 后台设置按钮、连接/断开按钮、连接状态与用户标识。
-3. **PKCE 实现**：引擎侧（Rust）生成 verifier/challenge、起回环监听、处理回调、换 token；token 交由系统凭据存储。
-4. **上传改造**：`POST /api/media/studio/upload` 从"请求体收 username/password"改为"读已授权 token"；无 token 时返回 401 并提示去 EE 授权分区连接。
+2. **授权面板**：`EEConnectionPanel` 组件——EE 地址输入、跳转 EE 后台设置按钮（`/admin/settings/oauth`）、连接/断开按钮、连接状态与用户标识；点连接后用系统浏览器打开 `authorizeUrl` 并有界轮询状态。
+3. **PKCE 实现**：引擎侧（Rust）生成 verifier/challenge、绑定 `127.0.0.1:<随机端口>` 回环监听、处理回调、向 `{base}/api/v1/oauth/token` 换 token；token 与会话 base_url 落系统凭据库（Windows Credential Manager），daemon 重启后回读。
+4. **上传改造**：`POST /api/media/studio/upload` 从"请求体收 username/password"改为"读已授权 token"，站点地址优先取已授权会话 base_url；无 token 时返回 401 并提示去 EE 授权分区连接。
 5. **保留兼容**：账号密码直传路径标记 deprecated，一个版本后移除（不为新代码)。
 
 ## 4. 判据（方案定稿后落成可执行验收）

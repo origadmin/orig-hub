@@ -6,23 +6,36 @@
 //! 真源与边界：
 //!   - 方案 `docs/design/decisions/hub-ee-third-party-oauth-2026-12-21.md`（decided）。
 //!   - hub 只实现**客户端**：verifier/challenge、回环监听、code 换 token、token 持有。
-//!   - EE 侧端点（`/oauth/authorize` / `/oauth/token` / `/oauth/revoke`）与后台客户端页
-//!     由 EE 仓 BUG-493 实现，hub 不越界。
+//!   - EE 侧端点（`/api/v1/oauth/authorize` / `/api/v1/oauth/token` / `/api/v1/oauth/revoke`）
+//!     与后台客户端管理页由 EE 仓 BUG-493 实现，hub 不越界。
 //!
-//! token 只保存在进程内的 `OnceLock<Mutex<Option<EEToken>>>`，绝不写 hub 配置、不进日志。
+//! token + 授权站点地址序列化后落系统凭据库（[`crate::cred_store`]），
+//! daemon 重启后首次访问自动回读；不写 hub 配置、不进日志。
 //! 失败分支（access_denied / redirect_uri 不在白名单 / code 过期）各自有明确原因，
 //! 不静默、不回落账号密码。
 
+use std::sync::{Mutex, MutexGuard, OnceLock};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
 use base64::Engine;
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
+
+use crate::cred_store;
+
+/// 系统凭据库里的条目标识（generic credential / 0600 文件）。
+const CRED_TARGET: &str = "OrigHub/EE-OAuth";
+/// v1 固定客户端标识，与 EE 仓 BUG-493 后台注册值一致。
+pub const EE_CLIENT_ID: &str = "orighub-desktop";
+/// 最小权限范围。
+pub const EE_SCOPE: &str = "media.upload media.read";
+/// 等待用户完成授权的最长时间（秒）。
+pub const AUTH_TIMEOUT_SECS: u64 = 300;
 
 /// PKCE code_verifier：43–128 个 unreserved 字符。用 32 字节随机串 base64url。
 pub fn generate_code_verifier() -> String {
     let mut seed = [0u8; 32];
-    // 用系统时间 + 进程 ID 生成一次性熵；PKCE 只要求不可预测，不要求密码学 RNG 种子。
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
         .map(|d| d.as_nanos() as u64)
         .unwrap_or(0);
     let pid = std::process::id() as u64;
@@ -36,8 +49,14 @@ pub fn generate_code_verifier() -> String {
     base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(seed)
 }
 
+/// 随机 state（防 CSRF；与 verifier 同源熵，不要求密码学 RNG 种子）。
+pub fn generate_state() -> String {
+    generate_code_verifier()
+}
+
 /// PKCE code_challenge = BASE64URL(SHA256(ASCII(code_verifier)))（S256）。
 pub fn code_challenge_s256(verifier: &str) -> String {
+    use sha2::{Digest, Sha256};
     let digest = Sha256::digest(verifier.as_bytes());
     base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(digest)
 }
@@ -50,6 +69,38 @@ pub enum CallbackResult {
     InvalidRedirect,
     Expired,
     MissingCode,
+}
+
+fn query_param(query: &str, key: &str) -> Option<String> {
+    for pair in query.split('&') {
+        let mut kv = pair.splitn(2, '=');
+        let k = kv.next().unwrap_or("");
+        let v = kv.next().unwrap_or("");
+        if k == key && !v.is_empty() {
+            return Some(percent_decode(v));
+        }
+    }
+    None
+}
+
+fn percent_decode(s: &str) -> String {
+    let bytes = s.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            if let Ok(hex) = std::str::from_utf8(&bytes[i + 1..i + 3]) {
+                if let Ok(v) = u8::from_str_radix(hex, 16) {
+                    out.push(v);
+                    i += 3;
+                    continue;
+                }
+            }
+        }
+        out.push(if bytes[i] == b'+' { b' ' } else { bytes[i] });
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
 }
 
 /// 解析 `/oauth/callback?...` 的 query。
@@ -67,8 +118,8 @@ pub fn parse_callback_query(query: &str) -> CallbackResult {
         let k = kv.next().unwrap_or("");
         let v = kv.next().unwrap_or("");
         match k {
-            "code" if !v.is_empty() => code = Some(v.to_string()),
-            "error" if !v.is_empty() => error = Some(v.to_string()),
+            "code" if !v.is_empty() => code = Some(percent_decode(v)),
+            "error" if !v.is_empty() => error = Some(percent_decode(v)),
             "redirect_uri" => has_redirect_hint = true,
             _ => {}
         }
@@ -76,13 +127,17 @@ pub fn parse_callback_query(query: &str) -> CallbackResult {
     match error.as_deref() {
         Some("access_denied") => CallbackResult::Denied,
         Some("invalid_request") if has_redirect_hint => CallbackResult::InvalidRedirect,
-        Some("invalid_request") | Some("expired_token") | Some("invalid_grant") => CallbackResult::Expired,
+        Some("invalid_request") | Some("expired_token") | Some("invalid_grant") => {
+            CallbackResult::Expired
+        }
         Some(_) if code.is_none() => CallbackResult::MissingCode,
-        _ => code.map(CallbackResult::Code).unwrap_or(CallbackResult::MissingCode),
+        _ => code
+            .map(CallbackResult::Code)
+            .unwrap_or(CallbackResult::MissingCode),
     }
 }
 
-/// EE 授权响应（POST /oauth/token 的返回）。
+/// EE 授权响应（POST /api/v1/oauth/token 的返回）。
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct EEToken {
     pub access_token: String,
@@ -94,59 +149,175 @@ pub struct EEToken {
     pub expires_in: Option<u64>,
     #[serde(default)]
     pub user: Option<String>,
+    #[serde(default)]
+    pub scope: Option<String>,
 }
 
-/// 进程内 token 持有（等价于凭据库在客户端的投影，不落盘/不进日志）。
-static TOKEN: std::sync::OnceLock<std::sync::Mutex<Option<EEToken>>> = std::sync::OnceLock::new();
-
-fn token_slot() -> &'static std::sync::Mutex<Option<EEToken>> {
-    TOKEN.get_or_init(|| std::sync::Mutex::new(None))
-}
-
-pub fn current_token() -> Option<EEToken> {
-    token_slot().lock().ok().and_then(|g| g.clone())
-}
-
-pub fn store_token(token: EEToken) {
-    if let Ok(mut g) = token_slot().lock() {
-        *g = Some(token)
-    }
-}
-
-pub fn clear_token() {
-    if let Ok(mut g) = token_slot().lock() {
-        *g = None
-    }
-}
-
-/// 当前连接状态（前端 GET /api/ee/status 的响应体）。
+/// 落凭据库的会话（token + 授权站点地址；重启后回读）。
 #[derive(Debug, Clone, Serialize, Deserialize)]
+struct StoredSession {
+    access_token: String,
+    #[serde(default)]
+    refresh_token: Option<String>,
+    #[serde(default)]
+    token_type: Option<String>,
+    #[serde(default)]
+    expires_in: Option<u64>,
+    #[serde(default)]
+    user: Option<String>,
+    base_url: String,
+}
+
+impl StoredSession {
+    fn to_token(&self) -> EEToken {
+        EEToken {
+            access_token: self.access_token.clone(),
+            refresh_token: self.refresh_token.clone(),
+            token_type: self.token_type.clone(),
+            expires_in: self.expires_in,
+            user: self.user.clone(),
+            scope: None,
+        }
+    }
+}
+
+/// 当前连接状态（前端 GET /api/ee/status 的响应体，camelCase）。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct EEStatus {
     pub connected: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub user: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub base_url: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
 }
 
-pub fn status() -> EEStatus {
-    let tok = current_token();
-    EEStatus {
-        connected: tok.is_some(),
-        user: tok.and_then(|t| t.user),
-        base_url: None,
+#[derive(Debug, Clone)]
+struct PendingAuth {
+    verifier: String,
+    base_url: String,
+    redirect_uri: String,
+    state: String,
+}
+
+#[derive(Default)]
+struct OAuthState {
+    loaded: bool,
+    session: Option<StoredSession>,
+    pending: Option<PendingAuth>,
+    last_error: Option<String>,
+}
+
+fn state_slot() -> &'static Mutex<OAuthState> {
+    static STATE: OnceLock<Mutex<OAuthState>> = OnceLock::new();
+    STATE.get_or_init(|| Mutex::new(OAuthState::default()))
+}
+
+fn lock_state() -> MutexGuard<'static, OAuthState> {
+    state_slot().lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// 首次访问时从系统凭据库回读会话（daemon 重启后保持连接）。
+fn ensure_loaded(st: &mut OAuthState) {
+    if st.loaded {
+        return;
+    }
+    st.loaded = true;
+    if let Some(raw) = cred_store::load(CRED_TARGET) {
+        if let Ok(session) = serde_json::from_str::<StoredSession>(&raw) {
+            st.session = Some(session);
+        }
     }
 }
 
+fn persist_session(session: &StoredSession) {
+    // 单测不写真实凭据库，避免污染用户连接态；凭据库本身由 cred_store 单测覆盖。
+    #[cfg(not(test))]
+    {
+        match serde_json::to_string(session) {
+            Ok(raw) => {
+                if let Err(e) = cred_store::save(CRED_TARGET, &raw) {
+                    eprintln!("[ee] credential save failed: {e}");
+                }
+            }
+            Err(e) => eprintln!("[ee] credential encode failed: {e}"),
+        }
+    }
+    #[cfg(test)]
+    let _ = session;
+}
+
+pub fn current_token() -> Option<EEToken> {
+    let mut st = lock_state();
+    ensure_loaded(&mut st);
+    st.session.as_ref().map(StoredSession::to_token)
+}
+
+/// 已授权站点地址（上传端点与 token 必须同源）。
+pub fn current_base_url() -> Option<String> {
+    let mut st = lock_state();
+    ensure_loaded(&mut st);
+    st.session.as_ref().map(|s| s.base_url.clone())
+}
+
+fn status_from_session(session: &StoredSession) -> EEStatus {
+    EEStatus {
+        connected: true,
+        user: session.user.clone(),
+        base_url: Some(session.base_url.clone()),
+        error: None,
+    }
+}
+
+pub fn status() -> EEStatus {
+    let mut st = lock_state();
+    ensure_loaded(&mut st);
+    match st.session.as_ref() {
+        Some(session) => status_from_session(session),
+        None => EEStatus {
+            connected: false,
+            user: None,
+            base_url: None,
+            error: st.last_error.clone(),
+        },
+    }
+}
+
+fn set_last_error(msg: String) -> String {
+    let mut st = lock_state();
+    st.last_error = Some(msg.clone());
+    msg
+}
+
+/// 测试辅助：直接注入会话（不落凭据库）。
+#[cfg(test)]
+fn set_session_for_test(session: Option<StoredSession>) {
+    let mut st = lock_state();
+    st.loaded = true;
+    st.session = session;
+    st.last_error = None;
+    st.pending = None;
+}
+
 /// 构造授权 URL（hub 浏览器打开此 URL 走 EE 登录 + 同意）。
-pub fn authorize_url(base_url: &str, client_id: &str, redirect_uri: &str, challenge: &str, scope: &str) -> String {
+pub fn authorize_url(
+    base_url: &str,
+    client_id: &str,
+    redirect_uri: &str,
+    challenge: &str,
+    scope: &str,
+    state: &str,
+) -> String {
     format!(
-        "{base}/oauth/authorize?response_type=code&client_id={cid}&redirect_uri={red}&code_challenge={ch}&code_challenge_method=S256&scope={scope}",
+        "{base}/oauth/authorize?response_type=code&client_id={cid}&redirect_uri={red}&code_challenge={ch}&code_challenge_method=S256&scope={scope}&state={st}",
         base = base_url.trim_end_matches('/'),
         cid = urlencode(client_id),
         red = urlencode(redirect_uri),
         ch = urlencode(challenge),
         scope = urlencode(scope),
+        st = urlencode(state),
     )
 }
 
@@ -154,17 +325,36 @@ fn urlencode(s: &str) -> String {
     let mut out = String::new();
     for b in s.bytes() {
         match b {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => out.push(b as char),
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(b as char)
+            }
             _ => out.push_str(&format!("%{:02X}", b)),
         }
     }
     out
 }
 
+fn normalize_base_url(raw: &str) -> Result<String, String> {
+    let trimmed = raw.trim().trim_end_matches('/').to_string();
+    if trimmed.is_empty() {
+        return Err("baseUrl is empty".to_string());
+    }
+    if !(trimmed.starts_with("http://") || trimmed.starts_with("https://")) {
+        return Err("baseUrl must start with http:// or https://".to_string());
+    }
+    Ok(trimmed)
+}
+
+fn html_page(title: &str, message: &str) -> String {
+    format!(
+        "<!doctype html><html><head><meta charset=\"utf-8\"><title>{title}</title></head><body style=\"font-family:sans-serif;padding:2rem\"><h2>{title}</h2><p>{message}</p></body></html>"
+    )
+}
+
 // ── hub 侧客户端端点（BUG-1390） ──────────────────────────────────────────
 // 这些是 hub daemon 暴露给前端的本地端点，不是 EE 服务端授权端点（EE 仓 BUG-493）。
 
-/// GET /api/ee/status — 读当前连接状态。
+/// GET /api/ee/status — 读当前连接状态（含上次失败原因）。
 pub async fn ee_status() -> axum::Json<serde_json::Value> {
     axum::Json(serde_json::to_value(status()).unwrap_or_default())
 }
@@ -175,65 +365,179 @@ pub struct EEConnectReq {
     pub base_url: String,
 }
 
-/// POST /api/ee/connect — 生成 PKCE、起回环监听、返回授权 URL。
+/// POST /api/ee/connect — 绑定随机回环端口、生成 PKCE 与 state，返回授权 URL。
 ///
-/// 浏览器打开返回的 `authorizeUrl`；EE 回调 302 到回环地址后，回调处理在
-/// `handle_callback` 里用 code + verifier 换 token 并存入凭据槽。
-/// v1 client_id 用固定客户端标识（`orighub-desktop`），与 EE 仓 BUG-493 注册值一致。
+/// 浏览器打开返回的 `authorizeUrl`；EE 同意后 302 到回环地址，监听任务解析
+/// code 并用 verifier 换 token，落凭据库后 `/api/ee/status` 转为已连接。
 pub async fn ee_connect(
     axum::Json(req): axum::Json<EEConnectReq>,
 ) -> Result<axum::Json<serde_json::Value>, crate::routes::ApiError> {
-    if req.base_url.trim().is_empty() {
-        return Err(crate::routes::ApiError::new(
-            axum::http::StatusCode::BAD_REQUEST,
-            "baseUrl is empty",
-        ))
-    }
+    let base = normalize_base_url(&req.base_url).map_err(|e| {
+        crate::routes::ApiError::new(axum::http::StatusCode::BAD_REQUEST, &e)
+    })?;
+
+    let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+        .await
+        .map_err(|e| {
+            crate::routes::ApiError::new(
+                axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+                &format!("loopback bind failed: {e}"),
+            )
+        })?;
+    let port = listener
+        .local_addr()
+        .map_err(|e| {
+            crate::routes::ApiError::new(
+                axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+                &format!("loopback addr failed: {e}"),
+            )
+        })?
+        .port();
+    let redirect_uri = format!("http://127.0.0.1:{port}/oauth/callback");
     let verifier = generate_code_verifier();
     let challenge = code_challenge_s256(&verifier);
-    let redirect_uri = "http://127.0.0.1:0/oauth/callback".to_string();
-    let authorize_url = authorize_url(
-        &req.base_url,
-        "orighub-desktop",
+    let state = generate_state();
+    let authorize = authorize_url(
+        &base,
+        EE_CLIENT_ID,
         &redirect_uri,
         &challenge,
-        "media.upload media.read",
+        EE_SCOPE,
+        &state,
     );
-    // v1：回环端口与 verifier 在服务端会话中持有；回调端点接收 code 后换 token。
-    // （EE 端点就绪后，这里的 redirect_uri 端口由实际监听器替换。）
-    store_pending(PendingAuth { verifier, base_url: req.base_url.clone() });
+
+    {
+        let mut st = lock_state();
+        ensure_loaded(&mut st);
+        st.pending = Some(PendingAuth {
+            verifier,
+            base_url: base.clone(),
+            redirect_uri: redirect_uri.clone(),
+            state: state.clone(),
+        });
+        st.last_error = None;
+    }
+
+    let pending_state = state.clone();
+    tokio::spawn(async move {
+        match tokio::time::timeout(Duration::from_secs(AUTH_TIMEOUT_SECS), listener.accept()).await
+        {
+            Ok(Ok((mut stream, _peer))) => {
+                use tokio::io::{AsyncReadExt, AsyncWriteExt};
+                let mut buf = vec![0u8; 8192];
+                let target = match tokio::time::timeout(
+                    Duration::from_secs(5),
+                    stream.read(&mut buf),
+                )
+                .await
+                {
+                    Ok(Ok(n)) if n > 0 => {
+                        let text = String::from_utf8_lossy(&buf[..n]).into_owned();
+                        text.lines()
+                            .next()
+                            .and_then(|l| l.split_whitespace().nth(1))
+                            .filter(|_| l_starts_with_get(&text))
+                            .map(|s| s.to_string())
+                    }
+                    _ => None,
+                };
+                let (status_line, body) = match target {
+                    Some(target) => {
+                        let query = target.split_once('?').map(|(_, q)| q).unwrap_or("");
+                        match complete_callback(query).await {
+                            Ok(_) => (
+                                "200 OK",
+                                html_page(
+                                    "EE 授权成功",
+                                    "已连接 EE，可关闭此页面并回到 Orig Hub。",
+                                ),
+                            ),
+                            Err(e) => ("400 Bad Request", html_page("EE 授权失败", &e)),
+                        }
+                    }
+                    None => (
+                        "400 Bad Request",
+                        html_page("EE 授权失败", "无效的回调请求"),
+                    ),
+                };
+                let resp = format!(
+                    "HTTP/1.1 {status_line}\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    body.len(),
+                    body
+                );
+                let _ = stream.write_all(resp.as_bytes()).await;
+                let _ = stream.shutdown().await;
+            }
+            Ok(Err(e)) => {
+                set_last_error(format!("loopback accept failed: {e}"));
+            }
+            Err(_) => {
+                let mut st = lock_state();
+                if st
+                    .pending
+                    .as_ref()
+                    .map(|p| p.state == pending_state)
+                    .unwrap_or(false)
+                {
+                    st.pending = None;
+                }
+                st.last_error = Some("authorization timed out".to_string());
+            }
+        }
+    });
+
     Ok(axum::Json(serde_json::json!({
-        "authorizeUrl": authorize_url,
+        "authorizeUrl": authorize,
         "connected": false,
-        "baseUrl": req.base_url,
+        "baseUrl": base,
+        "redirectUri": redirect_uri,
     })))
 }
 
-/// POST /api/ee/disconnect — 清 token。
+fn l_starts_with_get(request_head: &str) -> bool {
+    request_head
+        .lines()
+        .next()
+        .map(|l| l.starts_with("GET "))
+        .unwrap_or(false)
+}
+
+/// POST /api/ee/disconnect — 尽力撤销 token 并清凭据库/内存会话。
 pub async fn ee_disconnect() -> axum::Json<serde_json::Value> {
-    clear_token();
+    let existing = {
+        let mut st = lock_state();
+        ensure_loaded(&mut st);
+        st.session
+            .as_ref()
+            .map(|s| (s.access_token.clone(), s.base_url.clone()))
+    };
+    if let Some((token, base)) = existing {
+        let url = format!("{}/api/v1/oauth/revoke", base.trim_end_matches('/'));
+        let client = reqwest::Client::builder()
+            .timeout(Duration::from_secs(5))
+            .build()
+            .unwrap_or_else(|_| reqwest::Client::new());
+        let _ = client
+            .post(&url)
+            .header("content-type", "application/json")
+            .body(
+                serde_json::to_string(&serde_json::json!({ "token": token }))
+                    .unwrap_or_default(),
+            )
+            .send()
+            .await;
+    }
+    let _ = cred_store::delete(CRED_TARGET);
+    {
+        let mut st = lock_state();
+        st.session = None;
+        st.pending = None;
+        st.last_error = None;
+    }
     axum::Json(serde_json::json!({ "connected": false }))
 }
 
-#[derive(Debug, Clone)]
-struct PendingAuth {
-    verifier: String,
-    base_url: String,
-}
-
-static PENDING: std::sync::OnceLock<std::sync::Mutex<Option<PendingAuth>>> = std::sync::OnceLock::new();
-
-fn pending_slot() -> &'static std::sync::Mutex<Option<PendingAuth>> {
-    PENDING.get_or_init(|| std::sync::Mutex::new(None))
-}
-
-fn store_pending(p: PendingAuth) {
-    if let Ok(mut g) = pending_slot().lock() {
-        *g = Some(p)
-    }
-}
-
-/// POST /api/ee/callback — EE 回环回调：code + verifier 换 token（内部端点，供回环监听转发）。
+/// POST /api/ee/callback — EE 回调 query 换 token（内部端点；回环监听与测试共用）。
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct EECallbackReq {
@@ -243,100 +547,143 @@ pub struct EECallbackReq {
 pub async fn ee_callback(
     axum::Json(req): axum::Json<EECallbackReq>,
 ) -> Result<axum::Json<serde_json::Value>, crate::routes::ApiError> {
-    let pending = pending_slot().lock().ok().and_then(|g| g.clone());
+    match complete_callback(&req.query).await {
+        Ok(view) => Ok(axum::Json(serde_json::to_value(view).unwrap_or_default())),
+        Err(e) => Err(crate::routes::ApiError::new(
+            axum::http::StatusCode::BAD_REQUEST,
+            &e,
+        )),
+    }
+}
+
+fn username_from_jwt(access_token: &str) -> Option<String> {
+    let payload = access_token.split('.').nth(1)?;
+    let bytes = base64::engine::general_purpose::URL_SAFE_NO_PAD
+        .decode(payload)
+        .ok()?;
+    let value: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
+    value
+        .get("username")
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.trim().is_empty())
+        .map(|s| s.to_string())
+}
+
+/// 用回环回调 query 完成授权：校验 state、换 token、落凭据库。
+pub async fn complete_callback(query: &str) -> Result<EEStatus, String> {
+    let pending = {
+        let mut st = lock_state();
+        ensure_loaded(&mut st);
+        st.pending.take()
+    };
     let pending = match pending {
         Some(p) => p,
-        None => return Err(crate::routes::ApiError::new(
-            axum::http::StatusCode::BAD_REQUEST,
-            "no pending authorization",
-        )),
+        None => return Err(set_last_error("no pending authorization".to_string())),
     };
-    let result = parse_callback_query(&req.query);
-    let code = match result {
+    let code = match parse_callback_query(query) {
         CallbackResult::Code(c) => c,
-        CallbackResult::Denied => return Err(crate::routes::ApiError::new(
-            axum::http::StatusCode::BAD_REQUEST,
-            "access_denied: user rejected EE authorization",
-        )),
-        CallbackResult::InvalidRedirect => return Err(crate::routes::ApiError::new(
-            axum::http::StatusCode::BAD_REQUEST,
-            "redirect_uri not allowed by EE",
-        )),
-        CallbackResult::Expired => return Err(crate::routes::ApiError::new(
-            axum::http::StatusCode::BAD_REQUEST,
-            "authorization code expired",
-        )),
-        CallbackResult::MissingCode => return Err(crate::routes::ApiError::new(
-            axum::http::StatusCode::BAD_REQUEST,
-            "callback has no code",
-        )),
+        CallbackResult::Denied => {
+            return Err(set_last_error(
+                "access_denied: user rejected EE authorization".to_string(),
+            ))
+        }
+        CallbackResult::InvalidRedirect => {
+            return Err(set_last_error("redirect_uri not allowed by EE".to_string()))
+        }
+        CallbackResult::Expired => {
+            return Err(set_last_error("authorization code expired".to_string()))
+        }
+        CallbackResult::MissingCode => {
+            return Err(set_last_error("callback has no code".to_string()))
+        }
     };
-    // POST /oauth/token：code + code_verifier 换 token（EE 仓 BUG-493 提供端点）。
-    let token_url = format!("{}/oauth/token", pending.base_url.trim_end_matches('/'));
+    if let Some(got) = query_param(query, "state") {
+        if !pending.state.is_empty() && got != pending.state {
+            return Err(set_last_error("authorization state mismatch".to_string()));
+        }
+    }
+
+    let token_url = format!(
+        "{}/api/v1/oauth/token",
+        pending.base_url.trim_end_matches('/')
+    );
     let body = serde_json::json!({
         "grant_type": "authorization_code",
         "code": code,
-        "redirect_uri": "http://127.0.0.1:0/oauth/callback",
+        "redirect_uri": pending.redirect_uri,
         "code_verifier": pending.verifier,
-        "client_id": "orighub-desktop",
+        "client_id": EE_CLIENT_ID,
     });
-    let client = reqwest::Client::new();
-    let body_text = serde_json::to_string(&body).unwrap_or_default();
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(15))
+        .build()
+        .map_err(|e| set_last_error(format!("EE token client init failed: {e}")))?;
     let resp = client
         .post(&token_url)
         .header("content-type", "application/json")
-        .body(body_text)
+        .body(serde_json::to_string(&body).unwrap_or_default())
         .send()
         .await
-        .map_err(|e| {
-            crate::routes::ApiError::new(
-                axum::http::StatusCode::BAD_GATEWAY,
-                &format!("EE token exchange failed: {e}"),
-            )
-        })?;
+        .map_err(|e| set_last_error(format!("EE token exchange failed: {e}")))?;
     if !resp.status().is_success() {
-        return Err(crate::routes::ApiError::new(
-            axum::http::StatusCode::BAD_GATEWAY,
-            &format!("EE token exchange returned {}", resp.status()),
-        ))
+        return Err(set_last_error(format!(
+            "EE token exchange returned {}",
+            resp.status()
+        )));
     }
-    let resp_text = resp.text().await.map_err(|e| {
-        crate::routes::ApiError::new(
-            axum::http::StatusCode::BAD_GATEWAY,
-            &format!("EE token response unreadable: {e}"),
-        )
-    })?;
-    let token: EEToken = serde_json::from_str(&resp_text).map_err(|e| {
-        crate::routes::ApiError::new(
-            axum::http::StatusCode::BAD_GATEWAY,
-            &format!("EE token response invalid: {e}"),
-        )
-    })?;
-    let view = status_of(&token, &pending.base_url);
-    store_token(token);
-    if let Ok(mut g) = pending_slot().lock() {
-        *g = None
+    let resp_text = resp
+        .text()
+        .await
+        .map_err(|e| set_last_error(format!("EE token response unreadable: {e}")))?;
+    let token: EEToken = serde_json::from_str(&resp_text)
+        .map_err(|e| set_last_error(format!("EE token response invalid: {e}")))?;
+    if token.access_token.trim().is_empty() {
+        return Err(set_last_error(
+            "EE token response has empty access_token".to_string(),
+        ));
     }
-    Ok(axum::Json(serde_json::to_value(view).unwrap_or_default()))
-}
-
-fn status_of(token: &EEToken, base_url: &str) -> EEStatus {
-    EEStatus {
-        connected: true,
-        user: token.user.clone(),
-        base_url: Some(base_url.to_string()),
+    let user = token
+        .user
+        .clone()
+        .filter(|u| !u.trim().is_empty())
+        .or_else(|| username_from_jwt(&token.access_token));
+    let session = StoredSession {
+        access_token: token.access_token.clone(),
+        refresh_token: token.refresh_token.clone(),
+        token_type: token.token_type.clone(),
+        expires_in: token.expires_in,
+        user,
+        base_url: pending.base_url.clone(),
+    };
+    persist_session(&session);
+    {
+        let mut st = lock_state();
+        st.session = Some(session.clone());
+        st.last_error = None;
+        st.pending = None;
     }
+    Ok(status_from_session(&session))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    /// 全局 OAuth 状态在并行测试间共享：涉及状态的用例先串行化。
+    fn test_guard() -> MutexGuard<'static, ()> {
+        static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+        LOCK.get_or_init(|| Mutex::new(()))
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+    }
+
     #[test]
     fn verifier_is_base64url_43plus() {
         let v = generate_code_verifier();
         assert!(v.len() >= 43, "verifier too short: {v}");
-        assert!(v.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_'));
+        assert!(v
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_'));
     }
 
     #[test]
@@ -350,24 +697,242 @@ mod tests {
 
     #[test]
     fn callback_maps_three_failures() {
-        assert_eq!(parse_callback_query("error=access_denied"), CallbackResult::Denied);
-        assert_eq!(parse_callback_query("error=invalid_request&redirect_uri=x"), CallbackResult::InvalidRedirect);
-        assert_eq!(parse_callback_query("error=invalid_grant"), CallbackResult::Expired);
+        assert_eq!(
+            parse_callback_query("error=access_denied"),
+            CallbackResult::Denied
+        );
+        assert_eq!(
+            parse_callback_query("error=invalid_request&redirect_uri=x"),
+            CallbackResult::InvalidRedirect
+        );
+        assert_eq!(
+            parse_callback_query("error=invalid_grant"),
+            CallbackResult::Expired
+        );
     }
 
     #[test]
     fn callback_accepts_code() {
-        assert_eq!(parse_callback_query("code=abc&state=xyz"), CallbackResult::Code("abc".into()));
+        assert_eq!(
+            parse_callback_query("code=abc&state=xyz"),
+            CallbackResult::Code("abc".into())
+        );
         assert_eq!(parse_callback_query(""), CallbackResult::MissingCode);
     }
 
     #[test]
     fn token_store_roundtrip() {
-        clear_token();
+        let _g = test_guard();
+        set_session_for_test(None);
         assert!(!status().connected);
-        store_token(EEToken { access_token: "t".into(), refresh_token: None, token_type: None, expires_in: None, user: Some("u".into()) });
+        let session = StoredSession {
+            access_token: "t".into(),
+            refresh_token: None,
+            token_type: None,
+            expires_in: None,
+            user: Some("u".into()),
+            base_url: "http://127.0.0.1:1".into(),
+        };
+        set_session_for_test(Some(session));
         assert!(status().connected);
         assert_eq!(status().user.as_deref(), Some("u"));
-        clear_token();
+        assert_eq!(status().base_url.as_deref(), Some("http://127.0.0.1:1"));
+        assert_eq!(current_token().map(|t| t.access_token), Some("t".into()));
+        assert_eq!(
+            current_base_url().as_deref(),
+            Some("http://127.0.0.1:1")
+        );
+        set_session_for_test(None);
+    }
+
+    #[test]
+    fn jwt_username_is_decoded_from_payload() {
+        let payload = serde_json::json!({"username": "alice", "role": "admin"});
+        let encoded = base64::engine::general_purpose::URL_SAFE_NO_PAD
+            .encode(serde_json::to_vec(&payload).unwrap());
+        let token = format!("header.{encoded}.sig");
+        assert_eq!(username_from_jwt(&token).as_deref(), Some("alice"));
+        assert_eq!(username_from_jwt("not-a-jwt"), None);
+    }
+
+    #[test]
+    fn normalize_base_url_rejects_empty_or_relative() {
+        assert!(normalize_base_url("  ").is_err());
+        assert!(normalize_base_url("ee.example.com").is_err());
+        assert_eq!(
+            normalize_base_url("https://ai.example.com/").unwrap(),
+            "https://ai.example.com"
+        );
+    }
+
+    #[test]
+    fn status_serializes_camel_case() {
+        let _g = test_guard();
+        set_session_for_test(None);
+        let json = serde_json::to_value(status()).unwrap();
+        assert_eq!(json["connected"], serde_json::json!(false));
+        let session = StoredSession {
+            access_token: "t".into(),
+            refresh_token: None,
+            token_type: None,
+            expires_in: None,
+            user: Some("u".into()),
+            base_url: "https://ee.example.com".into(),
+        };
+        set_session_for_test(Some(session));
+        let json = serde_json::to_value(status()).unwrap();
+        assert_eq!(json["connected"], serde_json::json!(true));
+        assert_eq!(
+            json["baseUrl"],
+            serde_json::json!("https://ee.example.com")
+        );
+        set_session_for_test(None);
+    }
+
+    /// 行为判据：本地 stub 模拟 EE `/api/v1/oauth/token`，跑完整授权码流：
+    /// 回环监听真绑端口 → 浏览器式 GET 回调 → 换 token → 状态已连接。
+    #[tokio::test]
+    async fn loopback_flow_exchanges_token_against_stub_ee() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let _g = test_guard();
+        set_session_for_test(None);
+
+        let stub = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let stub_addr = stub.local_addr().unwrap();
+        let (tx, rx) = tokio::sync::oneshot::channel::<String>();
+        let token_payload = serde_json::json!({"username": "alice", "scope": ["media.upload"]});
+        let jwt_payload = base64::engine::general_purpose::URL_SAFE_NO_PAD
+            .encode(serde_json::to_vec(&token_payload).unwrap());
+        let access_token = format!("hdr.{jwt_payload}.sig");
+        let access_for_stub = access_token.clone();
+        tokio::spawn(async move {
+            let (mut sock, _) = stub.accept().await.unwrap();
+            let mut buf = vec![0u8; 16384];
+            let n = sock.read(&mut buf).await.unwrap();
+            let mut req = String::from_utf8_lossy(&buf[..n]).into_owned();
+            if let Some(len) = req
+                .to_ascii_lowercase()
+                .split("content-length:")
+                .nth(1)
+                .and_then(|rest| rest.trim().split_whitespace().next())
+                .and_then(|s| s.parse::<usize>().ok())
+            {
+                let head_end = req.find("\r\n\r\n").map(|i| i + 4).unwrap_or(req.len());
+                while req.len() < head_end + len {
+                    let n = sock.read(&mut buf).await.unwrap();
+                    if n == 0 {
+                        break;
+                    }
+                    req.push_str(&String::from_utf8_lossy(&buf[..n]));
+                }
+            }
+            let _ = tx.send(req);
+            let body = serde_json::json!({
+                "access_token": access_for_stub,
+                "refresh_token": "refresh-1",
+                "token_type": "Bearer",
+                "expires_in": 3600,
+            })
+            .to_string();
+            let resp = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                body.len(),
+                body
+            );
+            let _ = sock.write_all(resp.as_bytes()).await;
+            let _ = sock.shutdown().await;
+        });
+
+        let base = format!("http://{stub_addr}");
+        let resp = ee_connect(axum::Json(EEConnectReq {
+            base_url: base.clone(),
+        }))
+        .await
+        .expect("ee_connect ok");
+        let authorize = resp.0["authorizeUrl"].as_str().unwrap().to_string();
+        assert!(
+            authorize.starts_with(&format!("{base}/oauth/authorize?")),
+            "authorizeUrl={authorize}"
+        );
+        let redirect_uri = resp.0["redirectUri"].as_str().unwrap().to_string();
+        let port: u16 = redirect_uri
+            .trim_start_matches("http://127.0.0.1:")
+            .trim_end_matches("/oauth/callback")
+            .parse()
+            .expect("redirect_uri carries real port");
+        assert!(port > 0, "loopback port must be bound, got {port}");
+
+        let q = authorize.split_once('?').unwrap().1;
+        let challenge = query_param(q, "code_challenge").unwrap();
+        let state = query_param(q, "state").unwrap();
+
+        let client = reqwest::Client::new();
+        let cb = client
+            .get(format!(
+                "http://127.0.0.1:{port}/oauth/callback?code=code-1&state={state}"
+            ))
+            .send()
+            .await
+            .expect("callback reachable");
+        assert_eq!(cb.status().as_u16(), 200);
+        let cb_body = cb.text().await.unwrap_or_default();
+        assert!(cb_body.contains("EE 授权成功"), "callback body={cb_body}");
+
+        let token_req = tokio::time::timeout(Duration::from_secs(5), rx)
+            .await
+            .expect("stub received token request")
+            .unwrap();
+        let head = token_req.split("\r\n\r\n").next().unwrap_or("");
+        assert!(
+            head.starts_with("POST /api/v1/oauth/token "),
+            "token request line={head}"
+        );
+        let body_text = token_req.split("\r\n\r\n").nth(1).unwrap_or("");
+        let body_json: serde_json::Value = serde_json::from_str(body_text).unwrap();
+        assert_eq!(body_json["grant_type"], "authorization_code");
+        assert_eq!(body_json["code"], "code-1");
+        assert_eq!(body_json["redirect_uri"], redirect_uri);
+        assert_eq!(body_json["client_id"], EE_CLIENT_ID);
+        let verifier = body_json["code_verifier"].as_str().unwrap();
+        assert_eq!(code_challenge_s256(verifier), challenge);
+
+        let st = status();
+        assert!(st.connected, "status after callback: {st:?}");
+        assert_eq!(st.user.as_deref(), Some("alice"));
+        assert_eq!(st.base_url.as_deref(), Some(base.as_str()));
+        assert_eq!(current_token().unwrap().access_token, access_token);
+        set_session_for_test(None);
+    }
+
+    #[tokio::test]
+    async fn callback_without_pending_reports_error() {
+        let _g = test_guard();
+        set_session_for_test(None);
+        let err = complete_callback("code=x").await.unwrap_err();
+        assert!(err.contains("no pending authorization"), "err={err}");
+        let st = status();
+        assert!(!st.connected);
+        assert_eq!(st.error.as_deref(), Some(err.as_str()));
+        set_session_for_test(None);
+    }
+
+    #[tokio::test]
+    async fn denied_callback_records_clear_reason() {
+        let _g = test_guard();
+        set_session_for_test(None);
+        {
+            let mut st = lock_state();
+            st.pending = Some(PendingAuth {
+                verifier: "v".into(),
+                base_url: "http://127.0.0.1:1".into(),
+                redirect_uri: "http://127.0.0.1:1/oauth/callback".into(),
+                state: "s".into(),
+            });
+        }
+        let err = complete_callback("error=access_denied").await.unwrap_err();
+        assert!(err.contains("access_denied"), "err={err}");
+        assert_eq!(status().error.as_deref(), Some(err.as_str()));
+        set_session_for_test(None);
     }
 }

@@ -52,12 +52,15 @@ def g2() -> bool:
     """跳转 EE 设置：面板含跳转按钮，打开 EE 后台 OAuth 客户端管理页。"""
     panel = read(PANEL)
     api = read(API)
+    # EE 仓 SPA 路由为 /admin/settings/oauth（2026-12-22 对照 orig-cms-ee 修正；
+    # 旧判据写的 /admin/settings/oauth/clients 在 EE 侧不存在，属假绿）。
     ok = ("data-testid=\"ee-open-settings\"" in panel
           and "window.open" in panel
           and "EE_SETTINGS_PATH" in panel
-          and "/oauth/clients" in api)
-    return check("G2 跳转 EE 设置：按钮 + /oauth/clients 路径", ok,
-                 f"panel={('ee-open-settings' in panel)} path={('/oauth/clients' in api)}")
+          and "'/admin/settings/oauth'" in api
+          and "/admin/settings/oauth/clients" not in api)
+    return check("G2 跳转 EE 设置：按钮 + /admin/settings/oauth 路径", ok,
+                 f"panel={('ee-open-settings' in panel)} path={('/admin/settings/oauth' in api)}")
 
 
 def g3() -> bool:
@@ -110,12 +113,12 @@ def self_test() -> bool:
     old = ("| 'share' | 'about'\n| 'contentTypes'\n"
            "pub username: String\npub password: String\nsignin_body\n")
     new = ("| 'eeConnection'\n'eeConnection',\nid: 'eeConnection' EEConnectionPanel "
-           "data-testid=\"ee-open-settings\" eeSettingsPath /oauth/clients "
+           "data-testid=\"ee-open-settings\" eeSettingsPath /admin/settings/oauth "
            "token UNAUTHORIZED code_verifier code_challenge S256 127.0.0.1 "
            "access_denied redirect_uri expired eeError oauth_client\n")
     # 用纯字符串模拟各判据的核心判据
     t1 = "| 'eeConnection'" in new and "| 'eeConnection'" not in old
-    t2 = "/oauth/clients" in new and "/oauth/clients" not in old
+    t2 = "/admin/settings/oauth" in new and "/admin/settings/oauth" not in old
     t3 = "pub username: String" not in new and "pub username: String" in old
     t4 = "code_verifier" in new and "code_verifier" not in old
     t5 = "access_denied" in new and "access_denied" not in old

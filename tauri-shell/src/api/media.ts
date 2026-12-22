@@ -1902,14 +1902,24 @@ export interface StudioUploadResult {
   failures: StudioUploadFailure[]
 }
 
-/** BUG-1390：EE 后台 OAuth 客户端管理页路径（与 EE 仓 BUG-493 契约一致）。 */
-export const EE_ADMIN_CLIENTS_PATH = '/admin/settings/oauth/clients'
+/** BUG-1390：EE 后台 OAuth 客户端管理页路径（EE 仓 SPA 路由 `/admin/settings/oauth`）。 */
+export const EE_ADMIN_CLIENTS_PATH = '/admin/settings/oauth'
 
 /** BUG-1390：EE 授权状态。token 只在系统凭据库，前端只读状态与用户标识。 */
 export interface EEConnectionState {
   connected: boolean
   user?: string
   baseUrl?: string
+  /** 上次授权失败原因（如 access_denied / redirect_uri not allowed by EE）。 */
+  error?: string
+}
+
+/** POST /api/ee/connect 的返回：授权 URL 与本次回环回调地址。 */
+export interface EEConnectStart {
+  authorizeUrl: string
+  connected: boolean
+  baseUrl: string
+  redirectUri?: string
 }
 
 /** GET /api/ee/status — 读当前 EE 授权状态。 */
@@ -1919,8 +1929,8 @@ export async function eeStatus(): Promise<EEConnectionState> {
   return (await res.json()) as EEConnectionState
 }
 
-/** POST /api/ee/connect — 发起 PKCE 授权码流（引擎起回环监听、换 token、存凭据库）。 */
-export async function eeConnect(baseUrl: string): Promise<EEConnectionState> {
+/** POST /api/ee/connect — 发起 PKCE 授权码流（引擎起回环监听、返回 authorizeUrl）。 */
+export async function eeConnect(baseUrl: string): Promise<EEConnectStart> {
   const res = await fetch(`${mediaBase()}/api/ee/connect`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -1934,7 +1944,7 @@ export async function eeConnect(baseUrl: string): Promise<EEConnectionState> {
     } catch { /* 保留状态码文案 */ }
     throw new Error(msg)
   }
-  return (await res.json()) as EEConnectionState
+  return (await res.json()) as EEConnectStart
 }
 
 /** POST /api/ee/disconnect — 撤销 token 并清凭据库。 */

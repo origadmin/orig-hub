@@ -351,8 +351,11 @@ pub async fn studio_upload(
     }
     // G4 的 part_count 只是规划值；G6 的分片边界只认 initiate 下发的 chunk_size。
     let plan = build_upload_plan(root, &manifest, &contents, 1, &|p: &Path| sha256_file(p).ok());
+    // BUG-1390：token 与站点地址必须同源 —— 以已授权会话的 base_url 为准，
+    // 未授权时才回落请求体地址（此分支随后仍会因无 token 返回 401）。
+    let base_url = crate::oauth_client::current_base_url().unwrap_or(req.base_url);
     let auth = StudioAuth {
-        base_url: req.base_url,
+        base_url,
         username: String::new(),
         password: String::new(),
     };

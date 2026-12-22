@@ -20,6 +20,8 @@
 pub mod blob;
 pub mod cache;
 pub mod config;
+/// BUG-1390：EE 授权令牌的系统凭据存储。
+pub mod cred_store;
 pub mod ffmpeg_caps;
 pub mod hash_backfill;
 pub mod installer;

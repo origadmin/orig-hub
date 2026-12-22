@@ -2294,7 +2294,10 @@
   "ee.connecting": "连接中…",
   "ee.disconnect": "断开连接",
   "ee.connectedAs": "已连接 EE（{user}）",
+  "ee.connected": "已连接 EE",
   "ee.notConnected": "未连接 EE",
   "ee.needBaseUrl": "请先填写 EE 站点地址",
+  "ee.authorizing": "请在浏览器中完成授权…",
+  "ee.timeout": "授权超时，请重新连接",
   "media.studioUpload.authHint": "上传使用「设置 → EE 授权」中已连接的账号；未连接时请先到该分区完成授权。"
 }

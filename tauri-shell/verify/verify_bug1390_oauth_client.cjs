@@ -86,7 +86,7 @@ async function main() {
     await sleep(200)
     const opened = await page.evaluate(() => window.__eeOpen)
     check('G2 跳转 EE 后台客户端管理页 URL 正确',
-      typeof opened === 'string' && opened.includes('ee.example.com') && opened.includes('/oauth/clients'),
+      typeof opened === 'string' && opened.includes('ee.example.com') && opened.includes('/admin/settings/oauth') && !opened.includes('/oauth/clients'),
       `opened="${opened}"`)
 
     // 导出面板：打开媒体库导出对话框验无凭据字段（若入口不可达则跳过，标 SKIP）

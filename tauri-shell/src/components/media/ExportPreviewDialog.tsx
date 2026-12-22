@@ -1,10 +1,11 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { DialogShell } from '../ui/dialog'
 import { Button } from '../ui/button'
 import {
   previewExport,
   exportMedia,
   studioUpload,
+  eeStatus,
   ExportError,
   type StudioUploadResult,
   type ExportBundleResult,
@@ -63,6 +64,22 @@ export function ExportPreviewDialog(props: {
   const [studioBase, setStudioBase] = useState('')
   const [studioBusy, setStudioBusy] = useState(false)
   const [studioResult, setStudioResult] = useState<StudioUploadResult | null>(null)
+
+  // BUG-1390：挂载时回读已授权站点地址并预填，避免用户重复输入或填错源站。
+  useEffect(() => {
+    let alive = true
+    eeStatus()
+      .then((s) => {
+        if (!alive || !s.connected || !s.baseUrl) return
+        setStudioBase((prev) => prev || s.baseUrl || '')
+      })
+      .catch(() => {
+        /* 未连接时保持空值，上传时由后端返回 401 明确原因 */
+      })
+    return () => {
+      alive = false
+    }
+  }, [])
 
   const toggle = (id: number) =>
     setChecked((prev) => {

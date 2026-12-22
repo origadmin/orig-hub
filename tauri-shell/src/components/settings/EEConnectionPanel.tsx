@@ -7,22 +7,48 @@
  *   ③ 跳转 EE 设置 —— 「前往 EE 后台设置」打开 EE 后台 OAuth 客户端管理页。
  *   ④ 整套流程有入口 —— 本分区即入口，连接后上传面板启用。
  *
+ * 授权码流：点「连接 EE」→ POST /api/ee/connect 拿到带真实回环端口的
+ * `authorizeUrl` → 系统浏览器打开 → 用户同意后 EE 302 回环回调 → 引擎换 token
+ * 落凭据库 → 本面板有界轮询 `/api/ee/status` 直到已连接或拿到失败原因。
+ *
  * 安全纪律：token 只在系统凭据库，前端不持有、不回显；这里只显示状态与用户标识。
  */
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Button } from '../ui/button'
 import { Input } from '../ui/input'
 import { useTranslation } from '../../i18n'
-import { eeConnect, eeDisconnect, eeStatus, EE_ADMIN_CLIENTS_PATH } from '../../api/media'
+import {
+  eeConnect,
+  eeDisconnect,
+  eeStatus,
+  EE_ADMIN_CLIENTS_PATH,
+  type EEConnectionState,
+} from '../../api/media'
+import { isTauri } from '../../lib/env'
 
-export interface EEConnectionState {
-  connected: boolean
-  user?: string
-  baseUrl?: string
-}
+export type { EEConnectionState }
 
-/** EE 后台 OAuth 客户端管理页路径（与 EE 仓 BUG-493 契约一致）。 */
+/** EE 后台 OAuth 客户端管理页路径（EE SPA 路由 `/admin/settings/oauth`）。 */
 export const EE_SETTINGS_PATH = EE_ADMIN_CLIENTS_PATH
+
+const POLL_INTERVAL_MS = 1500
+const POLL_TIMEOUT_MS = 120_000
+
+const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
+
+/** 打开外部地址：桌面端走系统浏览器（opener），网页调试模式回退 window.open。 */
+async function openExternal(url: string): Promise<void> {
+  if (isTauri()) {
+    try {
+      const { openUrl } = await import('@tauri-apps/plugin-opener')
+      await openUrl(url)
+      return
+    } catch {
+      /* 回退 window.open */
+    }
+  }
+  window.open(url, '_blank', 'noopener,noreferrer')
+}
 
 export function EEConnectionPanel() {
   const { t } = useTranslation()
@@ -30,28 +56,76 @@ export function EEConnectionPanel() {
   const [state, setState] = useState<EEConnectionState>({ connected: false })
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const aliveRef = useRef(true)
 
-  const openEESettings = () => {
-    const target = `${baseUrl.trim().replace(/\/$/, '')}${EE_SETTINGS_PATH}`
+  useEffect(() => {
+    aliveRef.current = true
+    let alive = true
+    eeStatus()
+      .then((s) => {
+        if (!alive) return
+        setState(s)
+        if (s.baseUrl) setBaseUrl((prev) => prev || s.baseUrl || '')
+        if (!s.connected && s.error) setError(s.error)
+      })
+      .catch(() => {
+        /* 引擎不可达时保留未连接态，不阻塞面板渲染 */
+      })
+    return () => {
+      alive = false
+      aliveRef.current = false
+    }
+  }, [])
+
+  const openEESettings = async () => {
+    const base = baseUrl.trim().replace(/\/$/, '')
+    if (!base) {
+      setError(t('ee.needBaseUrl'))
+      return
+    }
     // 真浏览器打开（用户裁定：判据真浏览器打开看，不用 401 推断）。
-    window.open(target, '_blank', 'noopener,noreferrer')
+    await openExternal(`${base}${EE_SETTINGS_PATH}`)
   }
 
   const connect = async () => {
-    if (!baseUrl.trim()) {
+    const base = baseUrl.trim()
+    if (!base) {
       setError(t('ee.needBaseUrl'))
       return
     }
     setBusy(true)
     setError('')
     try {
-      const next = await eeConnect(baseUrl.trim())
-      setState(next)
+      const start = await eeConnect(base)
+      setState({ connected: false, baseUrl: start.baseUrl })
+      await openExternal(start.authorizeUrl)
+      // 有界轮询：用户在浏览器完成授权后，引擎回环回调会把状态翻成已连接。
+      const deadline = Date.now() + POLL_TIMEOUT_MS
+      let outcome: 'connected' | 'error' | 'timeout' | 'unmounted' = 'timeout'
+      while (aliveRef.current && Date.now() < deadline) {
+        await sleep(POLL_INTERVAL_MS)
+        if (!aliveRef.current) {
+          outcome = 'unmounted'
+          break
+        }
+        const s = await eeStatus()
+        if (s.connected) {
+          setState(s)
+          outcome = 'connected'
+          break
+        }
+        if (s.error) {
+          setError(s.error)
+          outcome = 'error'
+          break
+        }
+      }
+      if (outcome === 'timeout' && aliveRef.current) setError(t('ee.timeout'))
     } catch (e) {
       // 失败分支：拒绝授权 / redirect_uri 不在白名单 / code 过期，各有明确原因。
       setError(e instanceof Error ? e.message : String(e))
     } finally {
-      setBusy(false)
+      if (aliveRef.current) setBusy(false)
     }
   }
 
@@ -67,6 +141,14 @@ export function EEConnectionPanel() {
       setBusy(false)
     }
   }
+
+  const statusText = busy
+    ? t('ee.authorizing')
+    : state.connected
+      ? state.user
+        ? t('ee.connectedAs').replace('{user}', state.user)
+        : t('ee.connected')
+      : t('ee.notConnected')
 
   return (
     <div className="mx-auto max-w-2xl space-y-4" data-sec="eeConnection" data-testid="ee-connection-panel">
@@ -101,9 +183,7 @@ export function EEConnectionPanel() {
       </div>
 
       <div className="text-[12px] text-fg-mid" data-testid="ee-status">
-        {state.connected
-          ? t('ee.connectedAs').replace('{user}', state.user ?? '')
-          : t('ee.notConnected')}
+        {statusText}
       </div>
 
       {error ? (
