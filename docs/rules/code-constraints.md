@@ -160,6 +160,9 @@
   保留示例域 `https://example.com`；用户可见文案禁止内部仓代号（如 `EE` 之于 `orig-cms-ee`），
   统一使用用户能理解的通用术语（本仓为「内容站 / Content site」）。判据
   `scripts/verify_bug1398_privacy_naming.py`（含反向证伪）。
+  防复发门禁 `scripts/check-privacy.py`（扫 HEAD 可达**全历史** blob，不落地真实域名字面量，
+  含 `--self-test` 反向证伪）已接入 `pre-push` 与 `ci.yml` registry job；历史提交里残留的真实域名
+  不能靠只修 HEAD 了事——须重写历史 (`git filter-repo --replace-text`) 并 force push + 重建 tag/Release。
 
 ## §D8 UI 一致性（2026-10-30 用户批准落档）
 
