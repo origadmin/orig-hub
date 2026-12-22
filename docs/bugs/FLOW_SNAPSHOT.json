@@ -9,6 +9,21 @@
   "frames": [
     {
       "codes": [],
+      "exit": "`DialogShell` 关闭按钮 computed `position=absolute` 且位于模态右上角可见可点，普通 Button 命中区扩展不退化；判据与牙齿全绿、出 bin PASS",
+      "has_frame": true,
+      "id": "5c46672",
+      "next": "用户按编号确认 OK/NG（WAIT:USER）",
+      "num": 1403,
+      "owner": "AI",
+      "related": "BUG-560 / BUG-1389",
+      "repeats": "1",
+      "schedule": "2026-12-23",
+      "stage": "stage:完成",
+      "status": "OPEN",
+      "title": "BUG-1403: DialogShell close button loses absolute position and disappears from modal"
+    },
+    {
+      "codes": [],
       "exit": "选择条折成两行时圆角恒定有界 20–24px、不随高度膨胀成椭圆，单行仍近胶囊；判据与牙齿全绿、标准同步、出 bin PASS",
       "has_frame": true,
       "id": "678e22a",
@@ -23104,7 +23119,7 @@
       "title": "BUG-795 视频多次切换（含待优化）后所有视频无法播放"
     }
   ],
-  "open": 173,
+  "open": 174,
   "p0": 5,
-  "total": 1399
+  "total": 1400
 }

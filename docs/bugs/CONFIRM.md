@@ -1712,3 +1712,19 @@ sha256：`bin/orig-hub.exe` = `3e4eae0cea0f3aba355794b5aa93595ae1cf20fd9e5670dec
 - 回归：`verify_bug1367_batch_action_bar.cjs` 7/7；`npx tsc --noEmit` rc=0；`npm run build` rc=0；`check-docs.py` OK；`check-privacy.py` PASS。
 - `bash scripts/deliver.sh`：`check-delivery: PASS`，`bin/orig-hub.exe` 刷新（05:32:17 ≥ 最新源码 05:20:36）。
 - git-bug `678e22a` 回填 `## 栈帧` + `## 验收证据`、`stage:完成` + `WAIT:USER`。待用户按 BUG-1402 编号确认 OK/NG。
+
+## 九十七、2026-12-23 BUG-1403：`.btn-hit` 覆盖 `absolute` 致模态关闭按钮消失
+
+用户「弹窗的关闭按钮呢? 怎么关闭? 基础流程都没做好.」（截图实证：文件管理页详情弹窗 `f0c2577f174aca3fcba19b52c311062f--100445769759...`，内容 类型视频/大小 114 MB/日期 2026-09-24/来源旧版下载/字节已在本地/路径 `D:/OrigDown/legacy-downloads/...`，底部只有 打开/打开目录/删除，右上角无 ✕）。查重无精确重复（相关历史 BUG-560 确立可见 ✕ 契约、BUG-1389 引入 `.btn-hit`），自动建档 `5c46672`。
+
+**根因**：BUG-1389 在 `tauri-shell/src/styles.css:15` Tailwind `@import` 之后的层外新增 `.btn-hit { position: relative; }`。构建 CSS `styles-MTWSoZKC.css` 中 `.btn-hit{position:relative}`（偏移 88257）位于 `.absolute{position:absolute}`（偏移 8198）之后，同为单类选择器，覆盖了 `dialog.tsx:36` `CLOSE_BTN` 的 `absolute right-3 top-3 z-30`。关闭按钮退化为面板前的流内元素，被挤到面板左上角外侧。真浏览器旧态量得 `position=relative`、按钮 `(292,268)` 在面板 `(304,288,512×156)` 外，`insidePanelTopRight=false`，截图复现孤立小 ✕。影响所有用 `DialogShell` 默认关闭按钮的弹窗。
+
+**判据先行 + 修复**：
+- `scripts/verify_bug1403_dialog_close_visible.py`（C1–C4 + `--self-test` T1–T7 旧红新绿、改坏单点必红）与 `tauri-shell/verify/verify_bug1403_dialog_close_visible.cjs --teeth --live`（读本仓构建 CSS 装 `DialogShell` fixture 量 computed 几何 + CSS 层牙齿）先行，旧实现 `EXIT=1`；接入 `scripts/hooks/pre-push` 与 `.github/workflows/ci.yml`。
+- `styles.css:15` 改 `.btn-hit:not(.absolute):not(.fixed):not(.sticky)`；`::after` 36×36 命中扩展保留，`DialogShell` / `ItemDetailDialog` 未改。
+
+**验证与出 bin**：
+- Python 4/4 + self-test 7/7 ALL PASS；`.cjs --teeth --live` 5/5 + 真浏览器 L1–L4 全绿，修复后 `position=absolute`、`insideTopRight=true`、按钮 `(772,280)` 落在面板 `(304,268,512×164)` 右上角、`::after` 36×36、普通 Button 仍 `relative`；CSS 层注入无条件 `.btn-hit{position:relative}` 必量出脱离右上角。截图确认 ✕ 回到标题行右侧可见。
+- 回归：BUG-1402 选择条判据 9/9 + 4/4、BUG-1367 7/7、`npx tsc --noEmit` rc=0、`npm run build` rc=0、`check-docs` OK、`check-privacy` PASS。
+- `bash scripts/deliver.sh`：`check-delivery: PASS`，`bin/orig-hub.exe` 刷新（06:08:31 ≥ 最新源码 06:01:15）。
+- git-bug `5c46672` 回填 `## 栈帧` + `## 验收证据`、`stage:完成` + `WAIT:USER`。待用户按 BUG-1403 编号确认 OK/NG。

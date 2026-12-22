@@ -11,8 +11,13 @@
   inset: -10px -3px;
 }
 /* BUG-1389 / buttons.md §4：共享 Button 的命中区扩展。
-   视觉高度按 token（sm=32px、xs=28px），命中区统一扩到 ≥36×36，不改布局占位。 */
-.btn-hit {
+   视觉高度按 token（sm=32px、xs=28px），命中区统一扩到 ≥36×36，不改布局占位。
+   BUG-1403：排除已自带 absolute/fixed/sticky 定位的元素。本规则位于 Tailwind
+   `@import` 之后的层外，若无条件写 `position: relative`，同特异性下会覆盖
+   `.absolute{position:absolute}`，使 DialogShell 关闭按钮脱离模态右上角
+   （BUG-560 的可见 ✕ 契约被静默破坏，弹窗看起来没有关闭按钮）。已自带定位的
+   元素本身就是 `::after` 的定位上下文，无需再设 relative，命中扩展照常生效。 */
+.btn-hit:not(.absolute):not(.fixed):not(.sticky) {
   position: relative;
 }
 .btn-hit::after {
