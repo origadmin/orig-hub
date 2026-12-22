@@ -39,6 +39,10 @@ FIX_SUBJECT = re.compile(r"^fix(\(|!|:|\s)", re.IGNORECASE)
 
 # CR 规则的生效点（该提交本身及其祖先 = 历史欠账）。
 CR_RULE_BASELINE = "3e856816dd98188aa23bc0c0fa840ba7a42ebe0c"
+# `fix` 必须引用 BUG 的生效点：首次全量推送暴露 2 条历史提交（a2e4c65d、18d4d57a，
+# 2026-12-10/11 以大写 `Fix` 绕过当时区分大小写的 commit-msg 钩子）未引用编号。
+# 不能为此重写已推送历史，故按 CR 同一口径：生效点及祖先只告警，其后代零容忍。
+FIX_RULE_BASELINE = "14e161bcd3078a41184cd94e57dfea1227a7e7cf"
 
 # 报错必须可行动：说清「为什么不行」+「怎么改」，而不是只打一个错误码。
 CR_HINT = (
@@ -81,22 +85,28 @@ def cr_violation(short: str, subject: str, body: str) -> str | None:
     return f"{short}: 提交信息含回车符 CR（\\r）→ …{snippet}…  （{subject}）\n" + CR_HINT
 
 
-def cr_grandfathered() -> set[str] | None:
-    """CR 规则的「历史欠账」集合（生效点及其祖先）。
-
-    返回 None = 基线不可解析（对象被 prune）：调用方须**降级为只告警并明说**，
-    不能据此把历史判成违规。
-    """
+def grandfathered(rev: str) -> set[str] | None:
+    """某规则生效点及其祖先的「历史欠账」集合；None = 基线不可解析（只告警）。"""
     probe = subprocess.run(
-        ["git", "rev-parse", "--verify", "--quiet", f"{CR_RULE_BASELINE}^{{commit}}"],
+        ["git", "rev-parse", "--verify", "--quiet", f"{rev}^{{commit}}"],
         capture_output=True,
     )
     if probe.returncode != 0:
         return None
-    out = subprocess.run(
-        ["git", "rev-list", CR_RULE_BASELINE], capture_output=True, text=True
-    ).stdout
+    out = subprocess.run(["git", "rev-list", rev], capture_output=True, text=True).stdout
     return set(out.split())
+
+
+def cr_grandfathered() -> set[str] | None:
+    """CR 规则的「历史欠账」集合（生效点及其祖先）。"""
+    return grandfathered(CR_RULE_BASELINE)
+
+
+def fix_violation(subject: str, body: str) -> str | None:
+    """`fix` 提交必须引用 BUG-<编号>；返回报错文本或 None。"""
+    if FIX_SUBJECT.match(subject) and not BUG_REF.search(body):
+        return f"`fix` 提交未引用 BUG-<编号> → {subject}"
+    return None
 
 
 def self_test() -> int:
@@ -118,10 +128,23 @@ def self_test() -> int:
         print("self-test FAIL: 真实含 CR 提交 206ee70 未被检出（%B 可能被换行转换吞掉 CR）")
         ok = False
 
+    if fix_violation("fix(shell): patch", "fix(shell): patch\n") is None:
+        print("self-test FAIL: fix 提交未引用 BUG 编号未被检出")
+        ok = False
+    if fix_violation("Fix something", "Fix something\n") is None:
+        print("self-test FAIL: 大写 Fix 提交未引用 BUG 编号未被检出（历史绕过点）")
+        ok = False
+    if fix_violation("fix(shell): patch", "fix(shell): patch\n\nRefs: BUG-1390\n") is not None:
+        print("self-test FAIL: 已引用 BUG 编号的 fix 提交被误判")
+        ok = False
+    if fix_violation("feat(shell): add", "feat(shell): add\n") is not None:
+        print("self-test FAIL: 非 fix 提交被误判为 fix 违规")
+        ok = False
+
     if not ok:
         print("check-commit-msgs: self-test FAIL")
         return 1
-    print("check-commit-msgs: self-test OK - CR 检测（合成 LF/CRLF + 真实含 CR 提交 206ee70）")
+    print("check-commit-msgs: self-test OK - CR 检测（合成 LF/CRLF + 真实含 CR 提交 206ee70）+ fix 引用检测")
     return 0
 
 
@@ -155,9 +178,14 @@ def main() -> int:
     if baseline is None:
         print(f"check-commit-msgs: CR 基线 {CR_RULE_BASELINE[:8]} 不可解析（对象被 prune？）"
               f"→ CR 检测降级为只告警，不阻断。")
+    fix_base = grandfathered(FIX_RULE_BASELINE)
+    if fix_base is None:
+        print(f"check-commit-msgs: fix 引用基线 {FIX_RULE_BASELINE[:8]} 不可解析"
+              f"→ fix 引用检测降级为只告警，不阻断。")
 
     errors: list[str] = []
     cr_debt: list[str] = []
+    fix_debt: list[str] = []
     for sha, subject, body in commits:
         short = sha[:8]
         if re.match(r"^(Merge|Revert)\b", subject):
@@ -167,8 +195,12 @@ def main() -> int:
         if hit:
             snippet = body[max(0, hit.start() - 20) : hit.start() + 20].replace("\n", " ")
             errors.append(f"{short}: 提交信息含中文/全角字符 → …{snippet}…  （{subject}）")
-        if FIX_SUBJECT.match(subject) and not BUG_REF.search(body):
-            errors.append(f"{short}: `fix` 提交未引用 BUG-<编号> → {subject}")
+        fix_err = fix_violation(subject, body)
+        if fix_err:
+            if fix_base is None or sha in fix_base:
+                fix_debt.append(f"{short}: {fix_err}")
+            else:
+                errors.append(f"{short}: {fix_err}")
         # CR：历史欠账（生效点及祖先）只计数，其后代一律阻断
         cr = cr_violation(short, subject, body)
         if cr:
@@ -180,6 +212,11 @@ def main() -> int:
     if cr_debt:
         print(f"check-commit-msgs: 历史欠账 {len(cr_debt)} 条提交信息含 CR"
               f"（生效点 {CR_RULE_BASELINE[:8]} 及其祖先 → 如实标注、只告警；重写历史后清零）")
+    if fix_debt:
+        print(f"check-commit-msgs: 历史欠账 {len(fix_debt)} 条 `fix` 提交未引用 BUG 编号"
+              f"（生效点 {FIX_RULE_BASELINE[:8]} 及其祖先 → 如实标注、只告警）：")
+        for d in fix_debt:
+            print("  DEBT " + d)
 
     if errors:
         print(f"check-commit-msgs: {len(errors)} 项违规 / 共 {len(commits)} 条提交（{rng}）")

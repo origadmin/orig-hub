@@ -40,7 +40,9 @@ fi
 
 # --- rule 2: fix commits must cite a bug id ---
 subject="$(head -n 1 "$msg_file")"
-case "$subject" in
+# 区分大小写曾让大写 `Fix ...` 绕过钩子（a2e4c65d、18d4d57a，CI 首次全量推送才暴露）。
+lc_subject="$(printf '%s' "$subject" | tr '[:upper:]' '[:lower:]')"
+case "$lc_subject" in
   fix:*|fix\(*|fix!*)
     if ! grep -qE 'BUG-[0-9]{3}' "$msg_file"; then
       echo "commit-msg: rejected - fix commit must cite a registered bug id (BUG-067 rule)" >&2
