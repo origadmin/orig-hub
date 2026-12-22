@@ -1656,3 +1656,14 @@ sha256：`bin/orig-hub.exe` = `3e4eae0cea0f3aba355794b5aa93595ae1cf20fd9e5670dec
 **验证**：`verify_bug1400_zero_config_copy.py` 3/3 + self-test ALL PASS；`verify_bug1398_privacy_naming.py` ALL PASS（含 N7）+ self-test ALL PASS；`verify_bug1390_oauth_client.py` 6/6、`verify_bug1390_ee_upload_closure.py` 6/6；`check-privacy` PASS；`npx tsc --noEmit` rc=0；`check-docs` OK；i18n 欠账仍 1122（2302 键集一致，未增长）。
 
 **提交**：`57ee318d`（实现 + 判据 + 门禁）。bin 与 git-bug 回填见下段。
+
+## 九十四、2026-12-23 BUG-1401：导出/上传被焊成串行流水线，导出设计与实现缺陷（用户推翻，停 stage:记录）
+
+用户「导出和上传有什么关系? 而且导出的设计和实现都有问题,完全是不同功能,甚至是异常功能,设计和实现完全有问题」。按 `AGENTS.md` §4 停 `stage:记录` 建档（`039c1f7`），未改任何代码。
+
+**实证**（只读核查，非推断）：
+- 设计档 `ee-export-p6-2026-09-25.md:14,78` 把导出定义为「供 studio 上传的临时包、库内字节不动」；`hub-studio-upload-plan-2026-12-16.md:9,40-65` 上传计划输入恒为 `export_dir` + `manifest.json`（schema `orighub-export/1`）+ `content.json`；`studio-upload-orchestration-2026-12-16.md:27,44` 上传入口嵌进导出成功视图。
+- 代码 `studio_upload.rs:288-291,313,342,153,165,188`：`StudioUploadReq { base_url, export_dir }`，读导出副本拼接本地路径；`ExportPreviewDialog.tsx:264,161`：上传面板仅 `exportResult` 存在时渲染，`studioUpload({ exportDir: exportResult.exportDir })`；`routes.rs:6259` 完备性闸口挂在导出端点。
+- 后果：上传前必须选空目录、`export_bundle` 全量复制视频字节到磁盘、写 manifest/content.json，再从副本读回逐片上传；库内已有 `cache::resolve_item_path` 可按 item 直取原始字节，导出中转是一次全量冗余复制 + 额外空目录约束。
+
+**待拍板**：方向 A 解耦（上传直连媒体库字节，导出若保留则为独立「导出到本地」功能，上传另立入口与契约）；方向 B 保留导出前置但改为临时缓冲、去掉用户选空目录并明确文案；方向 C 用户另指定范围。裁定后按 §4 走设计档 → 建单 → 实施，当前不动代码。
