@@ -1,6 +1,6 @@
 [package]
 name = "orig-hub"
-version = "0.1.0"
+version = "0.2.0"
 description = "Orig Hub — Desktop Download Manager (Tauri v2 + React)"
 authors = ["origadmin"]
 edition = "2021"
