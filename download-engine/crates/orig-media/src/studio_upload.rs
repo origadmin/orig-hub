@@ -323,12 +323,13 @@ pub async fn studio_upload(
         )
     })?;
     // BUG-1390：登录态来自 OAuth 授权分区建立的 token，不再由请求体收账号密码。
-    let token = match crate::oauth_client::current_token() {
-        Some(t) => t.access_token,
-        None => {
+    // BUG-1399：先续期（临近过期自动轮换 refresh_token），避免 1 小时后 access_token 过期 401。
+    let token = match crate::oauth_client::ensure_valid_token(false).await {
+        Ok(t) => t.access_token,
+        Err(e) => {
             return Err(crate::routes::ApiError::new(
                 axum::http::StatusCode::UNAUTHORIZED,
-                "Content site not connected: open Settings → Content site connection to authorize first",
+                &format!("Content site not connected or authorization expired: {e}"),
             ))
         }
     };
@@ -491,6 +492,28 @@ async fn post_json(
     Ok(text)
 }
 
+/// BUG-1399：上传请求收到 401（access_token 在批次中途过期）时，强制续期一次并重试。
+/// 仅在生产上传路径使用；`post_json` 本身保持纯粹，供 BUG-1379 兼容单测复用。
+async fn post_upload_json(
+    client: &reqwest::Client,
+    url: &str,
+    token: &mut String,
+    body: String,
+) -> Result<String, String> {
+    let header = format!("Bearer {token}");
+    match post_json(client, url, Some(&header), body.clone()).await {
+        Err(e) if e.contains("401") => {
+            let fresh = crate::oauth_client::ensure_valid_token(true)
+                .await
+                .map_err(|re| format!("{e}; token refresh failed: {re}"))?;
+            *token = fresh.access_token;
+            let retry = format!("Bearer {token}");
+            post_json(client, url, Some(&retry), body).await
+        }
+        other => other,
+    }
+}
+
 /// 把 G4 计划真跑成 studio 上传（BUG-1390：用 OAuth 授权分区建立的 token）。
 /// 单文件失败进结果，不中断整批；`progress` 只在文件终态回调。
 pub async fn run_upload(
@@ -515,7 +538,8 @@ pub async fn run_upload(
         return result
     }
     // Bearer token 只在内存里，整批复用；来自 OAuth 授权，不在此处收账号密码。
-    let auth_header = format!("Bearer {token}");
+    // BUG-1399：批次中途收到 401 时强制续期并更新此 token，后续分片用新 token。
+    let mut auth_token = token.to_string();
 
     for item in &plan.items {
         let mut run_item = UploadRunItem {
@@ -527,7 +551,7 @@ pub async fn run_upload(
             error: None,
         };
         let init_url = format!("{base}/api/v1/uploads/multipart");
-        let init_text = match post_json(client, &init_url, Some(&auth_header), initiate_body(item)).await {
+        let init_text = match post_upload_json(client, &init_url, &mut auth_token, initiate_body(item)).await {
             Ok(t) => t,
             Err(e) => {
                 run_item.error = Some(e);
@@ -575,10 +599,10 @@ pub async fn run_upload(
             let part_number = parts.len() as u32 + 1;
             let data_b64 = base64::engine::general_purpose::STANDARD.encode(&buf[..n]);
             let url = format!("{base}/api/v1/uploads/{upload_id}/parts/{part_number}");
-            let part_text = match post_json(
+            let part_text = match post_upload_json(
                 client,
                 &url,
-                Some(&auth_header),
+                &mut auth_token,
                 part_body(&upload_id, part_number, &data_b64),
             )
             .await
@@ -605,7 +629,7 @@ pub async fn run_upload(
             let url = format!("{base}/api/v1/uploads/{upload_id}/complete");
             // sha256 必须是整个源文件的原始字节摘要（G4 已算好），不是文件名 hash。
             let body = complete_body(&upload_id, &parts, &item.expected_sha256);
-            match post_json(client, &url, Some(&auth_header), body).await {
+            match post_upload_json(client, &url, &mut auth_token, body).await {
                 Ok(_) => run_item.status = "done".to_string(),
                 Err(e) => run_item.error = Some(e),
             }

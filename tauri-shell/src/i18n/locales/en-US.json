@@ -2290,7 +2290,7 @@
   "sec.oauthConnection": "OAuth connection",
   "sec.oauthConnection.desc": "Connect to a service site via OAuth 2.0 third-party authorization",
   "oauth.baseUrl": "Service site address",
-  "oauth.openSettings": "Open OAuth client settings",
+  "oauth.openSettings": "Open OAuth connection settings",
   "oauth.connect": "Connect OAuth service",
   "oauth.connecting": "Connecting…",
   "oauth.disconnect": "Disconnect",

@@ -2290,7 +2290,7 @@
   "sec.oauthConnection": "OAuth 授权",
   "sec.oauthConnection.desc": "通过 OAuth 2.0 第三方授权连接服务站点",
   "oauth.baseUrl": "服务站点地址",
-  "oauth.openSettings": "前往 OAuth 客户端管理",
+  "oauth.openSettings": "前往 OAuth 授权设置",
   "oauth.connect": "连接 OAuth 服务",
   "oauth.connecting": "连接中…",
   "oauth.disconnect": "断开连接",

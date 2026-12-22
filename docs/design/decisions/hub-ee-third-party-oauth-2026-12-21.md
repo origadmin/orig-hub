@@ -59,18 +59,24 @@ supersedes: docs/design/decisions/studio-upload-orchestration-2026-12-16.md（�
 
 ## 2. 端到端流程（四步闭合）
 
+> **零 Client 配置契约（2026-12-23，REV-B §11.2 B1/B4 / BUG-1400 同步）**：
+> hub 固定 `OAUTH_CLIENT_ID = "orighub-desktop"` 与 `OAUTH_SCOPE`，无任何 Client 输入控件；
+> 该内置受保护公共客户端由授权站点随代码发布幂等提供（管理 API 禁止删除/停用）。
+> 用户与 hub 均不填任何 Client ID / Secret，完整闭环为「点连接 → 浏览器授权登录 → 同意 → 回环取码 → token → 上传」。
+> 「前往 OAuth 授权设置」按钮用途是查看连接/授权状态与撤销，不是注册客户端。
+
 ```
-hub 设置页·EE 授权分区
-  ├─ [配置 EE 地址]  → 指向 EE 网关
-  ├─ [前往 EE 后台设置] → 浏览器打开 EE 后台的 OAuth 客户端管理页（需求3：跳转）
-  └─ [连接 EE]  → 发起授权
+hub 设置页·OAuth 授权分区
+  ├─ [配置服务站点地址]  → 指向授权站点网关
+  ├─ [前往 OAuth 授权设置] → 浏览器打开授权站点后台的 OAuth 连接与授权管理页（需求3：跳转；仅查看状态与撤销）
+  └─ [连接 OAuth 服务]  → 发起授权（零配置，无 Client ID/Secret 输入）
         ① hub 生成 code_verifier + code_challenge，随机端口起本地回调服务
-        ② 浏览器打开 EE /oauth/authorize?client_id=...&redirect_uri=127.0.0.1:<port>&code_challenge=...&scope=...
-        ③ 用户在 EE 登录并同意授权（EE 后台设置里已注册该客户端）
-        ④ EE 302 回跳 127.0.0.1:<port>/oauth/callback?code=...
-        ⑤ hub 用 code + code_verifier 换 token（POST /oauth/token），存系统凭据库
-        ⑥ hub 显示"已连接 EE（用户 X）"，上传入口启用
-P6 导出完成 → 上传到 Studio → 用已授权 token 调 initiate→parts→complete
+        ② 浏览器打开 {base}/oauth/authorize?client_id=orighub-desktop&redirect_uri=127.0.0.1:<port>&code_challenge=...&scope=...
+        ③ 用户在授权站点登录并同意授权（内置受保护公共客户端 orighub-desktop，由对端随代码发布提供）
+        ④ 授权站点 302 回跳 127.0.0.1:<port>/oauth/callback?code=...
+        ⑤ hub 用 code + code_verifier 换 token（POST /api/v1/oauth/token），存系统凭据库
+        ⑥ hub 显示"已连接 OAuth 服务（用户 X）"，上传入口启用
+P6 导出完成 → 上传到 Studio → 用已授权 token（临近过期经 refresh_token 续期）调 initiate→parts→complete
 ```
 
 ## 3. 两侧改动清单
@@ -79,18 +85,19 @@ P6 导出完成 → 上传到 Studio → 用已授权 token 调 initiate→parts
 
 > 2026-12-22 对齐 EE 仓 BUG-493 实际路由：后端端点统一在 `/api/v1/oauth/*` 下，浏览器打开的同意页是 EE 前端 SPA 路由 `/oauth/authorize`（SPA 再调 `/api/v1/oauth/authorize` 校验、`/api/v1/oauth/consent` 签发 code），后台 OAuth 客户端管理页为 `/admin/settings/oauth`。
 
-1. **授权端点**：新增 `GET /api/v1/oauth/authorize`（参数校验）、`POST /api/v1/oauth/consent`（签发 code）、`POST /api/v1/oauth/token`（授权码换 token，校验 PKCE）、`POST /api/v1/oauth/revoke`。
-2. **后台设置页**：新增 OAuth 客户端管理（`/admin/settings/oauth`：注册 client_id、配置 redirect_uri 白名单、勾选 scope），即需求2的"EE 后台设置"。
+1. **授权端点**：新增 `GET /api/v1/oauth/authorize`（参数校验）、`POST /api/v1/oauth/consent`（签发 code）、`POST /api/v1/oauth/token`（授权码换 token 与 refresh_token 轮换，校验 PKCE）、`POST /api/v1/oauth/revoke`。
+2. **内置受保护公共客户端 + 连接管理页**（2026-12-23 REV-B §11.2 B1/B4 纠偏，覆盖原「后台注册客户端作为 hub 前置」假设）：授权站点随代码发布幂等提供 `orighub-desktop`（Public，`enabled=true`，`redirect_uris=["http://127.0.0.1:/oauth/callback"]`，`scopes=["media.upload","media.read"]`），管理 API 以 409 `PROTECTED_CLIENT` 禁止删除/停用；后台 `/admin/settings/oauth` 改为「连接与授权管理」，展示内置客户端只读信息与授权/撤销状态，不再是 hub 闭环前置；通用第三方客户端 CRUD 作为平台能力保留。
 3. **复用现有 JWT**：token 签发复用 `github.com/golang-jwt/jwt/v5`（已在 go.mod），不引入新依赖。
 4. **scope 与审核**：token 携带用户身份与 scope，上传链路按 BUG-1365/1366 的 review_policy 判定可见性——授权用户即上传者身份，免审逻辑有据可依。
 
 ### hub 侧（orig-hub）
 
-1. **设置分区**：`SettingsSection` 新增 `eeConnection`（需求4：入口）。放在 `plugins` 与 `share` 之间。
-2. **授权面板**：`EEConnectionPanel` 组件——EE 地址输入、跳转 EE 后台设置按钮（`/admin/settings/oauth`）、连接/断开按钮、连接状态与用户标识；点连接后用系统浏览器打开 `authorizeUrl` 并有界轮询状态。
+1. **设置分区**：`SettingsSection` 新增 `oauthConnection`（需求4：入口）。放在 `plugins` 与 `share` 之间。
+2. **授权面板**：`OAuthConnectionPanel` 组件——服务站点地址输入、跳转 OAuth 授权设置按钮（`/admin/settings/oauth`，仅查看连接/授权状态与撤销，不注册客户端）、连接/断开按钮、连接状态与用户标识；无任何 Client ID/Secret 输入；点连接后用系统浏览器打开 `authorizeUrl` 并有界轮询状态。
 3. **PKCE 实现**：引擎侧（Rust）生成 verifier/challenge、绑定 `127.0.0.1:<随机端口>` 回环监听、处理回调、向 `{base}/api/v1/oauth/token` 换 token；token 与会话 base_url 落系统凭据库（Windows Credential Manager），daemon 重启后回读。
-4. **上传改造**：`POST /api/media/studio/upload` 从"请求体收 username/password"改为"读已授权 token"，站点地址优先取已授权会话 base_url；无 token 时返回 401 并提示去 EE 授权分区连接。
-5. **保留兼容**：账号密码直传路径标记 deprecated，一个版本后移除（不为新代码)。
+4. **token 续期**（BUG-1399）：`ensure_valid_token()` 解析 `expires_at_secs`，临近过期或上传 401 时用已存 `refresh_token` 调 `/api/v1/oauth/token`（`grant_type=refresh_token`）轮换并回写凭据库；并发单飞；失败清理会话并由 `status().error` 给出明确原因。
+5. **上传改造**：`POST /api/media/studio/upload` 从"请求体收 username/password"改为"读已授权 token"，站点地址优先取已授权会话 base_url；无 token 时返回 401 并提示去 OAuth 授权分区连接。
+6. **保留兼容**：账号密码直传路径标记 deprecated，一个版本后移除（不为新代码)。
 
 ## 4. 判据（方案定稿后落成可执行验收）
 

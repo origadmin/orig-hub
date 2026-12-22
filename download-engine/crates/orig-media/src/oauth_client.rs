@@ -30,6 +30,8 @@ pub const OAUTH_CLIENT_ID: &str = "orighub-desktop";
 pub const OAUTH_SCOPE: &str = "media.upload media.read";
 /// 等待用户完成授权的最长时间（秒）。
 pub const AUTH_TIMEOUT_SECS: u64 = 300;
+/// access_token 过期前的提前续期量（秒）：临近过期即主动续期，避免上传中途 401。
+const REFRESH_MARGIN_SECS: u64 = 60;
 
 /// PKCE code_verifier：43–128 个 unreserved 字符。用 32 字节随机串 base64url。
 pub fn generate_code_verifier() -> String {
@@ -154,6 +156,9 @@ pub struct OAuthToken {
 }
 
 /// 落凭据库的会话（token + 授权站点地址；重启后回读）。
+///
+/// `expires_at_secs` 为 access_token 的绝对过期时刻（Unix 秒，= 取得时刻 + expires_in）；
+/// 老凭据库条目没有该字段，`#[serde(default)]` 兼容为 `None`（视为不过期，靠 401 触发强制续期）。
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct StoredSession {
     access_token: String,
@@ -164,8 +169,27 @@ struct StoredSession {
     #[serde(default)]
     expires_in: Option<u64>,
     #[serde(default)]
+    expires_at_secs: Option<u64>,
+    #[serde(default)]
+    obtained_at_secs: Option<u64>,
+    #[serde(default)]
     user: Option<String>,
     base_url: String,
+}
+
+fn now_secs() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+/// 判断是否临近 access_token 过期，需要主动续期。
+fn should_refresh(session: &StoredSession, now: u64) -> bool {
+    match session.expires_at_secs {
+        Some(exp) => now.saturating_add(REFRESH_MARGIN_SECS) >= exp,
+        None => false,
+    }
 }
 
 impl StoredSession {
@@ -253,6 +277,128 @@ pub fn current_token() -> Option<OAuthToken> {
     let mut st = lock_state();
     ensure_loaded(&mut st);
     st.session.as_ref().map(StoredSession::to_token)
+}
+
+/// 续期单飞锁：同一 daemon 内并发触发续期时，只发一次 refresh 请求，其余等待结果。
+/// 用 tokio 异步互斥锁，避免跨 `.await` 持有 `std::sync::MutexGuard`。
+fn refresh_lock() -> &'static tokio::sync::Mutex<()> {
+    static LOCK: OnceLock<tokio::sync::Mutex<()>> = OnceLock::new();
+    LOCK.get_or_init(|| tokio::sync::Mutex::new(()))
+}
+
+/// 确保持有可用的 access_token：临近过期或 `force`（上传收到 401）时，
+/// 用已存 `refresh_token` 调 `/api/v1/oauth/token`（`grant_type=refresh_token`）轮换，
+/// 回写内存会话与系统凭据库。
+///
+/// 失败（无 refresh_token / 被撤销 / 网络失败 / 响应无效）时清理会话并通过
+/// `status().error` 返回明确原因，引导用户重连；不静默重试、不回落账号密码。
+pub async fn ensure_valid_token(force: bool) -> Result<OAuthToken, String> {
+    let _single = refresh_lock().lock().await;
+    // 分段持锁：任何 `.await` 之前必须释放 std::sync::MutexGuard，保证 future 为 Send。
+    let (session, refresh_token, now) = {
+        let mut st = lock_state();
+        ensure_loaded(&mut st);
+        let session = match st.session.clone() {
+            Some(s) => s,
+            None => {
+                return Err(set_last_error(
+                    "OAuth not connected: open Settings → OAuth connection to authorize first"
+                        .to_string(),
+                ))
+            }
+        };
+        let now = now_secs();
+        if !force && !should_refresh(&session, now) {
+            return Ok(session.to_token());
+        }
+        let refresh_token = match session
+            .refresh_token
+            .as_deref()
+            .filter(|r| !r.trim().is_empty())
+        {
+            Some(r) => r.to_string(),
+            None => {
+                return Err(clear_session_error(
+                    "OAuth session expired and no refresh_token available: reconnect in Settings",
+                ))
+            }
+        };
+        (session, refresh_token, now)
+    };
+
+    let token_url = format!(
+        "{}/api/v1/oauth/token",
+        session.base_url.trim_end_matches('/')
+    );
+    let body = serde_json::json!({
+        "grant_type": "refresh_token",
+        "refresh_token": refresh_token,
+        "client_id": OAUTH_CLIENT_ID,
+    });
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(15))
+        .build()
+        .map_err(|e| clear_session_error(&format!("refresh client init failed: {e}")))?;
+    let resp = client
+        .post(&token_url)
+        .header("content-type", "application/json")
+        .body(serde_json::to_string(&body).unwrap_or_default())
+        .send()
+        .await
+        .map_err(|e| clear_session_error(&format!("token refresh failed: {e}")))?;
+    if !resp.status().is_success() {
+        return Err(clear_session_error(&format!(
+            "token refresh returned {}",
+            resp.status()
+        )));
+    }
+    let resp_text = resp
+        .text()
+        .await
+        .map_err(|e| clear_session_error(&format!("refresh response unreadable: {e}")))?;
+    let token: OAuthToken = serde_json::from_str(&resp_text)
+        .map_err(|e| clear_session_error(&format!("refresh response invalid: {e}")))?;
+    if token.access_token.trim().is_empty() {
+        return Err(clear_session_error("refresh response has empty access_token"));
+    }
+    // 对端轮换新 refresh_token；若响应未带则保留旧值以尽量延长会话，旧 jti 撤销由对端处理。
+    let refreshed = StoredSession {
+        access_token: token.access_token.clone(),
+        refresh_token: token.refresh_token.clone().or(session.refresh_token),
+        token_type: token.token_type.clone().or(session.token_type),
+        expires_in: token.expires_in.or(session.expires_in),
+        expires_at_secs: token.expires_in.map(|ttl| now.saturating_add(ttl)),
+        obtained_at_secs: Some(now),
+        user: token
+            .user
+            .clone()
+            .filter(|u| !u.trim().is_empty())
+            .or(session.user),
+        base_url: session.base_url.clone(),
+    };
+    persist_session(&refreshed);
+    {
+        let mut st = lock_state();
+        st.session = Some(refreshed.clone());
+        st.last_error = None;
+    }
+    Ok(refreshed.to_token())
+}
+
+/// 续期失败：清理内存会话与系统凭据库，写入明确失败原因，引导重新连接。
+fn clear_session_error(msg: &str) -> String {
+    {
+        let mut st = lock_state();
+        st.session = None;
+        st.last_error = Some(msg.to_string());
+    }
+    #[cfg(not(test))]
+    {
+        if let Err(e) = cred_store::delete(CRED_TARGET) {
+            eprintln!("[oauth] credential clear after refresh failure failed: {e}");
+        }
+    }
+    msg.to_string()
 }
 
 /// 已授权站点地址（上传端点与 token 必须同源）。
@@ -647,11 +793,14 @@ pub async fn complete_callback(query: &str) -> Result<OAuthStatus, String> {
         .clone()
         .filter(|u| !u.trim().is_empty())
         .or_else(|| username_from_jwt(&token.access_token));
+    let obtained_at = now_secs();
     let session = StoredSession {
         access_token: token.access_token.clone(),
         refresh_token: token.refresh_token.clone(),
         token_type: token.token_type.clone(),
         expires_in: token.expires_in,
+        expires_at_secs: token.expires_in.map(|ttl| obtained_at.saturating_add(ttl)),
+        obtained_at_secs: Some(obtained_at),
         user,
         base_url: pending.base_url.clone(),
     };
@@ -730,6 +879,8 @@ mod tests {
             refresh_token: None,
             token_type: None,
             expires_in: None,
+            expires_at_secs: None,
+            obtained_at_secs: None,
             user: Some("u".into()),
             base_url: "http://127.0.0.1:1".into(),
         };
@@ -776,6 +927,8 @@ mod tests {
             refresh_token: None,
             token_type: None,
             expires_in: None,
+            expires_at_secs: None,
+            obtained_at_secs: None,
             user: Some("u".into()),
             base_url: "https://oauth.example.com".into(),
         };
@@ -934,5 +1087,195 @@ mod tests {
         assert!(err.contains("access_denied"), "err={err}");
         assert_eq!(status().error.as_deref(), Some(err.as_str()));
         set_session_for_test(None);
+    }
+
+    /// BUG-1399 C1/C2/C3：过期 access_token 主动续期，轮换后的 access/refresh 回写会话。
+    #[tokio::test]
+    async fn expired_access_token_refreshes_and_rotates_session() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let _g = test_guard();
+        set_session_for_test(None);
+
+        let stub = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let addr = stub.local_addr().unwrap();
+        let (tx, rx) = tokio::sync::oneshot::channel::<String>();
+        tokio::spawn(async move {
+            let (mut sock, _) = stub.accept().await.unwrap();
+            let mut buf = vec![0u8; 16384];
+            let n = sock.read(&mut buf).await.unwrap();
+            let mut req = String::from_utf8_lossy(&buf[..n]).into_owned();
+            if let Some(len) = req.to_ascii_lowercase().split("content-length:")
+                .nth(1).and_then(|r| r.trim().split_whitespace().next())
+                .and_then(|s| s.parse::<usize>().ok())
+            {
+                let head_end = req.find("\r\n\r\n").map(|i| i + 4).unwrap_or(req.len());
+                while req.len() < head_end + len {
+                    let n = sock.read(&mut buf).await.unwrap();
+                    if n == 0 { break }
+                    req.push_str(&String::from_utf8_lossy(&buf[..n]));
+                }
+            }
+            let _ = tx.send(req);
+            let body = serde_json::json!({
+                "access_token": "access-2",
+                "refresh_token": "refresh-2",
+                "token_type": "Bearer",
+                "expires_in": 3600,
+            }).to_string();
+            let resp = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                body.len(), body
+            );
+            let _ = sock.write_all(resp.as_bytes()).await;
+            let _ = sock.shutdown().await;
+        });
+
+        let now = now_secs();
+        set_session_for_test(Some(StoredSession {
+            access_token: "access-1-expired".into(),
+            refresh_token: Some("refresh-1".into()),
+            token_type: Some("Bearer".into()),
+            expires_in: Some(3600),
+            expires_at_secs: Some(now.saturating_sub(1)), // 已过期
+            obtained_at_secs: Some(now.saturating_sub(3601)),
+            user: Some("alice".into()),
+            base_url: format!("http://{addr}"),
+        }));
+
+        let token = ensure_valid_token(false).await.expect("renew ok");
+        assert_eq!(token.access_token, "access-2");
+        assert_eq!(token.refresh_token.as_deref(), Some("refresh-2"));
+        // C2 轮换后对新 token 落盘序列化（含新 access/refresh），不写 hub 配置
+        let saved = serde_json::to_string(lock_state().session.as_ref().unwrap()).unwrap();
+        assert!(saved.contains("access-2") && saved.contains("refresh-2"), "saved={saved}");
+        // C3 内存会话已更新且不过期
+        assert!(!should_refresh(lock_state().session.as_ref().unwrap(), now_secs()));
+        assert_eq!(current_token().unwrap().access_token, "access-2");
+
+        let req = tokio::time::timeout(Duration::from_secs(5), rx).await.unwrap().unwrap();
+        let head = req.split("\r\n\r\n").next().unwrap_or("");
+        assert!(head.starts_with("POST /api/v1/oauth/token "), "head={head}");
+        let body: serde_json::Value = serde_json::from_str(req.split("\r\n\r\n").nth(1).unwrap_or("")).unwrap();
+        assert_eq!(body["grant_type"], "refresh_token");
+        assert_eq!(body["refresh_token"], "refresh-1");
+        assert_eq!(body["client_id"], OAUTH_CLIENT_ID);
+        set_session_for_test(None);
+    }
+
+    /// BUG-1399 C3：refresh_token 失效（401）时清理会话并给明确原因，引导重连。
+    #[tokio::test]
+    async fn refresh_failure_clears_session_with_clear_error() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let _g = test_guard();
+        set_session_for_test(None);
+        let stub = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let addr = stub.local_addr().unwrap();
+        tokio::spawn(async move {
+            let (mut sock, _) = stub.accept().await.unwrap();
+            let mut buf = vec![0u8; 8192];
+            let _ = sock.read(&mut buf).await;
+            let body = r#"{"error":"invalid_grant"}"#;
+            let resp = format!(
+                "HTTP/1.1 401 Unauthorized\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                body.len(), body
+            );
+            let _ = sock.write_all(resp.as_bytes()).await;
+            let _ = sock.shutdown().await;
+        });
+        set_session_for_test(Some(StoredSession {
+            access_token: "expired".into(),
+            refresh_token: Some("revoked-refresh".into()),
+            token_type: None,
+            expires_in: Some(3600),
+            expires_at_secs: Some(now_secs().saturating_sub(1)),
+            obtained_at_secs: Some(now_secs().saturating_sub(3601)),
+            user: None,
+            base_url: format!("http://{addr}"),
+        }));
+        let err = ensure_valid_token(false).await.unwrap_err();
+        assert!(err.contains("token refresh returned 401"), "err={err}");
+        assert!(!status().connected);
+        assert_eq!(status().error.as_deref(), Some(err.as_str()));
+        assert!(current_token().is_none());
+        set_session_for_test(None);
+    }
+
+    /// BUG-1399 C4：并发触发多次续期只发一次 refresh 请求（单飞），不重复消费旧 refresh_token。
+    #[tokio::test]
+    async fn concurrent_refresh_is_singleflight() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::sync::Arc;
+
+        let _g = test_guard();
+        set_session_for_test(None);
+        let stub = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let addr = stub.local_addr().unwrap();
+        let hits = Arc::new(AtomicUsize::new(0));
+        let hits_srv = hits.clone();
+        tokio::spawn(async move {
+            loop {
+                let (mut sock, _) = match stub.accept().await {
+                    Ok(v) => v,
+                    Err(_) => break,
+                };
+                hits_srv.fetch_add(1, Ordering::SeqCst);
+                let mut buf = vec![0u8; 8192];
+                let _ = sock.read(&mut buf).await;
+                tokio::time::sleep(Duration::from_millis(120)).await;
+                let body = serde_json::json!({
+                    "access_token": "access-fresh",
+                    "refresh_token": "refresh-fresh",
+                    "expires_in": 3600,
+                }).to_string();
+                let resp = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    body.len(), body
+                );
+                let _ = sock.write_all(resp.as_bytes()).await;
+                let _ = sock.shutdown().await;
+            }
+        });
+        set_session_for_test(Some(StoredSession {
+            access_token: "expired".into(),
+            refresh_token: Some("refresh-old".into()),
+            token_type: None,
+            expires_in: Some(3600),
+            expires_at_secs: Some(now_secs().saturating_sub(1)),
+            obtained_at_secs: Some(now_secs().saturating_sub(3601)),
+            user: None,
+            base_url: format!("http://{addr}"),
+        }));
+        let mut handles = Vec::new();
+        for _ in 0..6 {
+            handles.push(tokio::spawn(async { ensure_valid_token(false).await }));
+        }
+        for h in handles {
+            let tok = h.await.unwrap().expect("all callers get fresh token");
+            assert_eq!(tok.access_token, "access-fresh");
+        }
+        assert_eq!(hits.load(Ordering::SeqCst), 1, "singleflight: exactly 1 refresh request");
+        set_session_for_test(None);
+    }
+
+    #[test]
+    fn should_refresh_respects_margin() {
+        let make = |exp: u64| StoredSession {
+            access_token: "t".into(),
+            refresh_token: None,
+            token_type: None,
+            expires_in: Some(3600),
+            expires_at_secs: Some(exp),
+            obtained_at_secs: Some(exp.saturating_sub(3600)),
+            user: None,
+            base_url: "http://127.0.0.1:1".into(),
+        };
+        let now = 1_000_000;
+        assert!(should_refresh(&make(now + 10), now));      // 10s < 60s 提前量 → 需续期
+        assert!(should_refresh(&make(now - 1), now));       // 已过期
+        assert!(!should_refresh(&make(now + 3600), now));   // 远未过期
+        assert!(should_refresh(&make(0), 0));               // exp=0 < now+margin → 需续期
     }
 }

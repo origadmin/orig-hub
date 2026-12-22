@@ -14,8 +14,9 @@
   N4 引擎回环回调页与上传未连接提示为中性术语（无 EE，含 OAuth/授权语义）
   N5 内部标识统一为通用 OAuth 命名（/api/oauth/*、OrigHub/OAuth、OAUTH_CLIENT_ID）
   N6 运行时源码（src/ + crates/）的授权相关代码无 EE 命名回流
+  N7 零 Client 配置契约（BUG-1400）：决策档 §2/§3 与 oauth.openSettings 不以「后台注册客户端」为 hub 前置
 
-`--self-test`：旧实现夹具（含真实域名、EE 文案、EE 内部标识）必须全红，新锚点全绿。
+`--self-test`：旧实现夹具（含真实域名、EE 文案、EE 内部标识、注册前置）必须全红，新锚点全绿。
 """
 from __future__ import annotations
 
@@ -141,6 +142,18 @@ def main() -> int:
 
     ee_hits = scan_ee_idents()
     ok &= check("N6 运行时源码无 EE 授权标识符回流", not ee_hits, "; ".join(ee_hits[:5]))
+
+    # N7 零 Client 配置契约（BUG-1400）：决策档 §2/§3 与按钮文案不得把「后台注册客户端」写成 hub 前置。
+    doc = read("docs/design/decisions/hub-ee-third-party-oauth-2026-12-21.md")
+    seg = doc.split("## 2.", 1)[1].split("## 4.", 1)[0] if ("## 2." in doc and "## 4." in doc) else ""
+    reg_gate = ("EE 后台设置里已注册该客户端", "注册 client_id", "配置 redirect_uri 白名单", "勾选 scope")
+    n7 = (seg != ""
+          and not any(g in seg for g in reg_gate)
+          and "内置受保护公共客户端" in seg
+          and "零配置" in seg
+          and zh.get("oauth.openSettings") == "前往 OAuth 授权设置"
+          and en.get("oauth.openSettings") == "Open OAuth connection settings")
+    ok &= check("N7 零 Client 配置契约（决策档 §2/§3 + 按钮文案）", n7)
     print(f"\nBUG-1398 判据: {'ALL PASS' if ok else 'FAIL'}")
     return 0 if ok else 1
 
@@ -166,6 +179,11 @@ def self_test() -> int:
     ok &= check("T5 旧 EE 内部标识必红、OAuth 标识必绿",
                 any(i in 'const EE_CLIENT_ID = "orighub-desktop"; /api/ee/status' for i in EE_IDENT)
                 and not any(i in 'const OAUTH_CLIENT_ID = "orighub-desktop"; /api/oauth/status' for i in EE_IDENT))
+    old_n7 = ("## 2. 端到端流程\n③ 用户在 EE 登录并同意授权（EE 后台设置里已注册该客户端）\n## 4. 判据\n")
+    new_n7 = ("## 2. 端到端流程\n内置受保护公共客户端 orighub-desktop，零配置闭环\n## 4. 判据\n")
+    n7_old = ("内置受保护公共客户端" in old_n7 and "零配置" in old_n7 and "已注册该客户端" not in old_n7)
+    n7_new = ("内置受保护公共客户端" in new_n7 and "零配置" in new_n7 and "已注册该客户端" not in new_n7)
+    ok &= check("T6 旧注册前置必红、新零配置契约必绿", (not n7_old) and n7_new)
     print(f"\nBUG-1398 --self-test: {'ALL PASS' if ok else 'FAIL'}")
     return 0 if ok else 1
 
