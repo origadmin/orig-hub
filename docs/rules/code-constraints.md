@@ -157,9 +157,14 @@
 
 - **公开界面 / 公开协议文案脱敏与中性命名（BUG-1398，用户 2026-12-22 裁定）**：
   输入框 placeholder、示例地址、文档示例一律不得写真实部署域名或内网地址，统一用 RFC 2606
-  保留示例域 `https://example.com`；用户可见文案禁止内部仓代号（如 `EE` 之于 `orig-cms-ee`），
-  统一使用用户能理解的通用术语（本仓为「内容站 / Content site」）。判据
-  `scripts/verify_bug1398_privacy_naming.py`（含反向证伪）。
+  保留示例域 `https://example.com`；用户可见文案禁止内部仓代号（如 `EE` 之于 `orig-cms-ee`）。
+  ★ 授权能力是通用 OAuth 2.0 协议，不属于任何项目限定（用户 2026-12-22 追加裁定）：
+  组件（`OAuthConnectionPanel`）、分区（`oauthConnection`）、i18n 键（`oauth.*`）、
+  API 路由（`/api/oauth/*`）、常量（`OAUTH_CLIENT_ID`/`OAUTH_SCOPE`）、类型（`OAuthToken`/`OAuthStatus`）、
+  凭据目标（`OrigHub/OAuth`）一律用通用 OAuth 命名，界面文案用「OAuth 授权 / OAuth connection」，
+  禁止 `EE`/项目限定词回流。跨仓契约值（`orighub-desktop`、scope、对端 `/oauth/authorize`、
+  `/api/v1/oauth/*`、`/admin/settings/oauth`）不随命名改动。判据
+  `scripts/verify_bug1398_privacy_naming.py`（N1–N6 含反向证伪）。
   防复发门禁 `scripts/check-privacy.py`（扫 HEAD 可达**全历史** blob，不落地真实域名字面量，
   含 `--self-test` 反向证伪）已接入 `pre-push` 与 `ci.yml` registry job；历史提交里残留的真实域名
   不能靠只修 HEAD 了事——须重写历史 (`git filter-repo --replace-text`) 并 force push + 重建 tag/Release。

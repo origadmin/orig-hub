@@ -4461,13 +4461,13 @@ fn media_router(state: Arc<orig_media::state::AppState>) -> axum::Router {
         .route("/api/media/items/by-refs", get(orig_media::routes::media_item_by_refs))
         .route("/api/media/export/preview", get(orig_media::routes::export_preview))
         .route("/api/media/export", axum::routing::post(orig_media::routes::export_media))
-        // BUG-1379 / G6：P6 导出目录 → studio 逐片上传（BUG-1390：读 EE 授权 token）。
+        // BUG-1379 / G6：P6 导出目录 → studio 逐片上传（BUG-1390：读 OAuth 授权 token）。
         .route("/api/media/studio/upload", axum::routing::post(orig_media::studio_upload::studio_upload))
-        // BUG-1390：EE 第三方授权客户端端点（hub 侧，非 EE 服务端端点）。
-        .route("/api/ee/status", get(orig_media::oauth_client::ee_status))
-        .route("/api/ee/connect", axum::routing::post(orig_media::oauth_client::ee_connect))
-        .route("/api/ee/callback", axum::routing::post(orig_media::oauth_client::ee_callback))
-        .route("/api/ee/disconnect", axum::routing::post(orig_media::oauth_client::ee_disconnect))
+        // BUG-1390：OAuth 第三方授权客户端端点（hub 侧，非对端授权服务）。
+        .route("/api/oauth/status", get(orig_media::oauth_client::oauth_status))
+        .route("/api/oauth/connect", axum::routing::post(orig_media::oauth_client::oauth_connect))
+        .route("/api/oauth/callback", axum::routing::post(orig_media::oauth_client::oauth_callback))
+        .route("/api/oauth/disconnect", axum::routing::post(orig_media::oauth_client::oauth_disconnect))
         // D24-A（BUG-311）：批量整理（mp3tag 式）—— 预览全表 diff 与执行分两端点。
         // 「一动词一端点」：preview 只读、可随意重复调用；apply 才落盘。
         .route(

@@ -55,7 +55,10 @@ git-bug 实体里图片只是 `[imageN]` 占位符，无字节、无附件；消
 
 - 同原则适用于入库源码、公开协议文案与界面占位符：真实部署域名 / 内网地址 / 内部代号不得进入
   示例或用户可见文案（BUG-1398：两处 placeholder 曾照抄 EE 集成稿里的真实站点域名，且 20 条界面
-  文案使用内部代号 `EE`）。示例统一 RFC 2606 `https://example.com`，术语用「内容站 / Content site」。
+  文案使用内部代号 `EE`）。示例统一 RFC 2606 `https://example.com`。
+  授权能力是通用 OAuth 2.0 协议（用户 2026-12-22 追加裁定），术语与内部命名一律
+  「OAuth 授权 / OAuth connection」与 `oauth.*` / `/api/oauth/*`，禁止 `EE` 或
+  项目限定词回流；跨仓契约值（client_id、scope、对端端点）不随命名改动。
   **历史同样受管辖**：已推远的提交里若含真实域名，只修 HEAD 不清除历史仍可被 `git log -S` /
   GitHub code search 检索；须重写整条可达历史并 force push + 重建 tag/Release，
   由 `scripts/check-privacy.py`（pre-push + CI）把关。

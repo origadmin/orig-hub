@@ -1,6 +1,6 @@
 //! 系统凭据存储（BUG-1390 / `hub-ee-third-party-oauth-2026-12-21.md` §1）。
 //!
-//! 设计档要求：EE 授权令牌入系统凭据存储（keychain / credential manager），
+//! 设计档要求：OAuth 授权令牌入系统凭据存储（keychain / credential manager），
 //! **不写 hub 配置、不进日志**。本模块只提供最小三操作（save / load / delete），
 //! 令牌序列化与生命周期由 [`crate::oauth_client`] 负责。
 //!

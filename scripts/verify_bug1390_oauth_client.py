@@ -2,7 +2,7 @@
 """BUG-1390 HUB 侧 OAuth 2.0 Auth Code + PKCE 客户端静态判据。
 
 判据取真源 = 方案 docs/design/decisions/hub-ee-third-party-oauth-2026-12-21.md §4。
-旧实现（账号密码直传、无 eeConnection 分区）必须全红；修复后全绿。
+旧实现（账号密码直传、无 oauthConnection 分区）必须全红；修复后全绿。
 reverse-mutation：把新实现换回旧锚点必须判红（验牙）。
 """
 from __future__ import annotations
@@ -32,35 +32,35 @@ def check(label: str, ok: bool, detail: str = "") -> bool:
     return ok
 
 
-PANEL = "tauri-shell/src/components/settings/EEConnectionPanel.tsx"
+PANEL = "tauri-shell/src/components/settings/OAuthConnectionPanel.tsx"
 
 
 def g1() -> bool:
-    """入口闭合：SettingsSection 含 eeConnection，SECTIONS 渲染之。"""
+    """入口闭合：SettingsSection 含 oauthConnection，SECTIONS 渲染之。"""
     nav = read(NAV)
     settings = read(SETTINGS)
-    ok = ("| 'eeConnection'" in nav
-          and "'eeConnection'," in nav
-          and "id: 'eeConnection'" in settings
-          and "activeTab === 'eeConnection'" in settings
-          and "EEConnectionPanel" in settings)
-    return check("G1 入口闭合：eeConnection 分区 + EEConnectionPanel", ok,
-                 f"nav={('eeConnection' in nav)} settings={('EEConnectionPanel' in settings)}")
+    ok = ("| 'oauthConnection'" in nav
+          and "'oauthConnection'," in nav
+          and "id: 'oauthConnection'" in settings
+          and "activeTab === 'oauthConnection'" in settings
+          and "OAuthConnectionPanel" in settings)
+    return check("G1 入口闭合：oauthConnection 分区 + OAuthConnectionPanel", ok,
+                 f"nav={('oauthConnection' in nav)} settings={('OAuthConnectionPanel' in settings)}")
 
 
 def g2() -> bool:
-    """跳转 EE 设置：面板含跳转按钮，打开 EE 后台 OAuth 客户端管理页。"""
+    """跳转 OAuth 设置：面板含跳转按钮，打开 授权站点后台 OAuth 客户端管理页。"""
     panel = read(PANEL)
     api = read(API)
-    # EE 仓 SPA 路由为 /admin/settings/oauth（2026-12-22 对照 orig-cms-ee 修正；
-    # 旧判据写的 /admin/settings/oauth/clients 在 EE 侧不存在，属假绿）。
-    ok = ("data-testid=\"ee-open-settings\"" in panel
+    # 对端 SPA 路由为 /admin/settings/oauth（2026-12-22 对照 orig-cms-ee 修正；
+    # 旧判据写的 /admin/settings/oauth/clients 在 对端不存在，属假绿）。
+    ok = ("data-testid=\"oauth-open-settings\"" in panel
           and "window.open" in panel
-          and "EE_SETTINGS_PATH" in panel
+          and "OAUTH_SETTINGS_PATH" in panel
           and "'/admin/settings/oauth'" in api
           and "/admin/settings/oauth/clients" not in api)
-    return check("G2 跳转 EE 设置：按钮 + /admin/settings/oauth 路径", ok,
-                 f"panel={('ee-open-settings' in panel)} path={('/admin/settings/oauth' in api)}")
+    return check("G2 跳转 OAuth 设置：按钮 + /admin/settings/oauth 路径", ok,
+                 f"panel={('oauth-open-settings' in panel)} path={('/admin/settings/oauth' in api)}")
 
 
 def g3() -> bool:
@@ -95,29 +95,29 @@ def g5() -> bool:
     oauth = read(OAUTH)
     panel = read(PANEL)
     needs = ("access_denied" in oauth, "redirect_uri" in oauth, "expired" in oauth)
-    ui = "data-testid=\"ee-error\"" in panel and "setError" in panel
+    ui = "data-testid=\"oauth-error\"" in panel and "setError" in panel
     return check("G5 失败分支：拒授权/白名单/过期 + UI 错误态", all(needs) and ui,
                  f"branches={needs} ui={ui}")
 
 
 def g6() -> bool:
-    """跨仓边界：hub 不实现 EE 端点（无 /oauth/authorize 路由实现）。"""
+    """跨仓边界：hub 不实现 OAuth 服务端点（无 /oauth/authorize 路由实现）。"""
     engine = read(ENGINE)
     routes = read("download-engine/crates/orig-daemon/src/routes.rs")
     ok = ("/oauth/authorize" not in engine and "/oauth/authorize" not in routes)
-    return check("G6 跨仓边界：hub 不实现 EE 授权端点", ok)
+    return check("G6 跨仓边界：hub 不实现 OAuth 授权端点", ok)
 
 
 def self_test() -> bool:
     """验牙：旧实现锚点全红，新实现锚点全绿。"""
     old = ("| 'share' | 'about'\n| 'contentTypes'\n"
            "pub username: String\npub password: String\nsignin_body\n")
-    new = ("| 'eeConnection'\n'eeConnection',\nid: 'eeConnection' EEConnectionPanel "
-           "data-testid=\"ee-open-settings\" eeSettingsPath /admin/settings/oauth "
+    new = ("| 'oauthConnection'\n'oauthConnection',\nid: 'oauthConnection' OAuthConnectionPanel "
+           "data-testid=\"oauth-open-settings\" oauthSettingsPath /admin/settings/oauth "
            "token UNAUTHORIZED code_verifier code_challenge S256 127.0.0.1 "
            "access_denied redirect_uri expired eeError oauth_client\n")
     # 用纯字符串模拟各判据的核心判据
-    t1 = "| 'eeConnection'" in new and "| 'eeConnection'" not in old
+    t1 = "| 'oauthConnection'" in new and "| 'oauthConnection'" not in old
     t2 = "/admin/settings/oauth" in new and "/admin/settings/oauth" not in old
     t3 = "pub username: String" not in new and "pub username: String" in old
     t4 = "code_verifier" in new and "code_verifier" not in old

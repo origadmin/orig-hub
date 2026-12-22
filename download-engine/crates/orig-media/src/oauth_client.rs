@@ -1,13 +1,13 @@
-//! Hub → EE 第三方授权客户端（BUG-1390 / hub-ee-third-party-oauth-2026-12-21）。
+//! Hub → 第三方 OAuth 2.0 授权客户端（BUG-1390 / hub-ee-third-party-oauth-2026-12-21）。
 //!
 //! 协议：OAuth 2.0 Authorization Code + PKCE（RFC 7636），Public Client，
 //! 回环重定向 `http://127.0.0.1:<随机端口>/oauth/callback`（RFC 8252）。
 //!
 //! 真源与边界：
-//!   - 方案 `docs/design/decisions/hub-ee-third-party-oauth-2026-12-21.md`（decided）。
+//!   - 方案 `docs/design/decisions/hub-ee-third-party-oauth-2026-12-21.md`（decided；EE 为历史档名，指向通用 OAuth 协议）。
 //!   - hub 只实现**客户端**：verifier/challenge、回环监听、code 换 token、token 持有。
-//!   - EE 侧端点（`/api/v1/oauth/authorize` / `/api/v1/oauth/token` / `/api/v1/oauth/revoke`）
-//!     与后台客户端管理页由 EE 仓 BUG-493 实现，hub 不越界。
+//!   - 授权站点端点（`/api/v1/oauth/authorize` / `/api/v1/oauth/token` / `/api/v1/oauth/revoke`）
+//!     与后台客户端管理页属对端实现（BUG-493），hub 不越界。
 //!
 //! token + 授权站点地址序列化后落系统凭据库（[`crate::cred_store`]），
 //! daemon 重启后首次访问自动回读；不写 hub 配置、不进日志。
@@ -23,11 +23,11 @@ use serde::{Deserialize, Serialize};
 use crate::cred_store;
 
 /// 系统凭据库里的条目标识（generic credential / 0600 文件）。
-const CRED_TARGET: &str = "OrigHub/EE-OAuth";
-/// v1 固定客户端标识，与 EE 仓 BUG-493 后台注册值一致。
-pub const EE_CLIENT_ID: &str = "orighub-desktop";
+const CRED_TARGET: &str = "OrigHub/OAuth";
+/// 固定客户端标识，与目标站点后台注册值一致；值本身属跨仓契约，不随命名改动。
+pub const OAUTH_CLIENT_ID: &str = "orighub-desktop";
 /// 最小权限范围。
-pub const EE_SCOPE: &str = "media.upload media.read";
+pub const OAUTH_SCOPE: &str = "media.upload media.read";
 /// 等待用户完成授权的最长时间（秒）。
 pub const AUTH_TIMEOUT_SECS: u64 = 300;
 
@@ -105,7 +105,7 @@ fn percent_decode(s: &str) -> String {
 
 /// 解析 `/oauth/callback?...` 的 query。
 ///
-/// - `error=access_denied` → Denied（用户在 EE 拒绝授权）
+/// - `error=access_denied` → Denied（用户在授权站点拒绝授权）
 /// - `error=invalid_request` 且含 redirect_uri → InvalidRedirect（redirect_uri 不在白名单）
 /// - `code` 空 → MissingCode
 /// - 其余带 code → Code
@@ -137,9 +137,9 @@ pub fn parse_callback_query(query: &str) -> CallbackResult {
     }
 }
 
-/// EE 授权响应（POST /api/v1/oauth/token 的返回）。
+/// OAuth 授权响应（POST /api/v1/oauth/token 的返回）。
 #[derive(Debug, Clone, Deserialize, Serialize)]
-pub struct EEToken {
+pub struct OAuthToken {
     pub access_token: String,
     #[serde(default)]
     pub refresh_token: Option<String>,
@@ -169,8 +169,8 @@ struct StoredSession {
 }
 
 impl StoredSession {
-    fn to_token(&self) -> EEToken {
-        EEToken {
+    fn to_token(&self) -> OAuthToken {
+        OAuthToken {
             access_token: self.access_token.clone(),
             refresh_token: self.refresh_token.clone(),
             token_type: self.token_type.clone(),
@@ -181,10 +181,10 @@ impl StoredSession {
     }
 }
 
-/// 当前连接状态（前端 GET /api/ee/status 的响应体，camelCase）。
+/// 当前连接状态（前端 GET /api/oauth/status 的响应体，camelCase）。
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct EEStatus {
+pub struct OAuthStatus {
     pub connected: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub user: Option<String>,
@@ -239,17 +239,17 @@ fn persist_session(session: &StoredSession) {
         match serde_json::to_string(session) {
             Ok(raw) => {
                 if let Err(e) = cred_store::save(CRED_TARGET, &raw) {
-                    eprintln!("[ee] credential save failed: {e}");
+                    eprintln!("[oauth] credential save failed: {e}");
                 }
             }
-            Err(e) => eprintln!("[ee] credential encode failed: {e}"),
+            Err(e) => eprintln!("[oauth] credential encode failed: {e}"),
         }
     }
     #[cfg(test)]
     let _ = session;
 }
 
-pub fn current_token() -> Option<EEToken> {
+pub fn current_token() -> Option<OAuthToken> {
     let mut st = lock_state();
     ensure_loaded(&mut st);
     st.session.as_ref().map(StoredSession::to_token)
@@ -262,8 +262,8 @@ pub fn current_base_url() -> Option<String> {
     st.session.as_ref().map(|s| s.base_url.clone())
 }
 
-fn status_from_session(session: &StoredSession) -> EEStatus {
-    EEStatus {
+fn status_from_session(session: &StoredSession) -> OAuthStatus {
+    OAuthStatus {
         connected: true,
         user: session.user.clone(),
         base_url: Some(session.base_url.clone()),
@@ -271,12 +271,12 @@ fn status_from_session(session: &StoredSession) -> EEStatus {
     }
 }
 
-pub fn status() -> EEStatus {
+pub fn status() -> OAuthStatus {
     let mut st = lock_state();
     ensure_loaded(&mut st);
     match st.session.as_ref() {
         Some(session) => status_from_session(session),
-        None => EEStatus {
+        None => OAuthStatus {
             connected: false,
             user: None,
             base_url: None,
@@ -301,7 +301,7 @@ fn set_session_for_test(session: Option<StoredSession>) {
     st.pending = None;
 }
 
-/// 构造授权 URL（hub 浏览器打开此 URL 走 EE 登录 + 同意）。
+/// 构造授权 URL（hub 浏览器打开此 URL 走 OAuth 登录 + 同意）。
 pub fn authorize_url(
     base_url: &str,
     client_id: &str,
@@ -352,25 +352,25 @@ fn html_page(title: &str, message: &str) -> String {
 }
 
 // ── hub 侧客户端端点（BUG-1390） ──────────────────────────────────────────
-// 这些是 hub daemon 暴露给前端的本地端点，不是 EE 服务端授权端点（EE 仓 BUG-493）。
+// 这些是 hub daemon 暴露给前端的本地端点，不是授权站点的服务端端点（BUG-493）。
 
-/// GET /api/ee/status — 读当前连接状态（含上次失败原因）。
-pub async fn ee_status() -> axum::Json<serde_json::Value> {
+/// GET /api/oauth/status — 读当前连接状态（含上次失败原因）。
+pub async fn oauth_status() -> axum::Json<serde_json::Value> {
     axum::Json(serde_json::to_value(status()).unwrap_or_default())
 }
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct EEConnectReq {
+pub struct OAuthConnectReq {
     pub base_url: String,
 }
 
-/// POST /api/ee/connect — 绑定随机回环端口、生成 PKCE 与 state，返回授权 URL。
+/// POST /api/oauth/connect — 绑定随机回环端口、生成 PKCE 与 state，返回授权 URL。
 ///
-/// 浏览器打开返回的 `authorizeUrl`；EE 同意后 302 到回环地址，监听任务解析
-/// code 并用 verifier 换 token，落凭据库后 `/api/ee/status` 转为已连接。
-pub async fn ee_connect(
-    axum::Json(req): axum::Json<EEConnectReq>,
+/// 浏览器打开返回的 `authorizeUrl`；授权站点同意后 302 到回环地址，监听任务解析
+/// code 并用 verifier 换 token，落凭据库后 `/api/oauth/status` 转为已连接。
+pub async fn oauth_connect(
+    axum::Json(req): axum::Json<OAuthConnectReq>,
 ) -> Result<axum::Json<serde_json::Value>, crate::routes::ApiError> {
     let base = normalize_base_url(&req.base_url).map_err(|e| {
         crate::routes::ApiError::new(axum::http::StatusCode::BAD_REQUEST, &e)
@@ -399,10 +399,10 @@ pub async fn ee_connect(
     let state = generate_state();
     let authorize = authorize_url(
         &base,
-        EE_CLIENT_ID,
+        OAUTH_CLIENT_ID,
         &redirect_uri,
         &challenge,
-        EE_SCOPE,
+        OAUTH_SCOPE,
         &state,
     );
 
@@ -449,7 +449,7 @@ pub async fn ee_connect(
                                 "200 OK",
                                 html_page(
                                     "授权成功",
-                                    "已连接内容站，可关闭此页面并回到 Orig Hub。",
+                                    "已连接 OAuth 服务，可关闭此页面并回到 Orig Hub。",
                                 ),
                             ),
                             Err(e) => ("400 Bad Request", html_page("授权失败", &e)),
@@ -502,8 +502,8 @@ fn l_starts_with_get(request_head: &str) -> bool {
         .unwrap_or(false)
 }
 
-/// POST /api/ee/disconnect — 尽力撤销 token 并清凭据库/内存会话。
-pub async fn ee_disconnect() -> axum::Json<serde_json::Value> {
+/// POST /api/oauth/disconnect — 尽力撤销 token 并清凭据库/内存会话。
+pub async fn oauth_disconnect() -> axum::Json<serde_json::Value> {
     let existing = {
         let mut st = lock_state();
         ensure_loaded(&mut st);
@@ -537,15 +537,15 @@ pub async fn ee_disconnect() -> axum::Json<serde_json::Value> {
     axum::Json(serde_json::json!({ "connected": false }))
 }
 
-/// POST /api/ee/callback — EE 回调 query 换 token（内部端点；回环监听与测试共用）。
+/// POST /api/oauth/callback — OAuth 回调 query 换 token（内部端点；回环监听与测试共用）。
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct EECallbackReq {
+pub struct OAuthCallbackReq {
     pub query: String,
 }
 
-pub async fn ee_callback(
-    axum::Json(req): axum::Json<EECallbackReq>,
+pub async fn oauth_callback(
+    axum::Json(req): axum::Json<OAuthCallbackReq>,
 ) -> Result<axum::Json<serde_json::Value>, crate::routes::ApiError> {
     match complete_callback(&req.query).await {
         Ok(view) => Ok(axum::Json(serde_json::to_value(view).unwrap_or_default())),
@@ -570,7 +570,7 @@ fn username_from_jwt(access_token: &str) -> Option<String> {
 }
 
 /// 用回环回调 query 完成授权：校验 state、换 token、落凭据库。
-pub async fn complete_callback(query: &str) -> Result<EEStatus, String> {
+pub async fn complete_callback(query: &str) -> Result<OAuthStatus, String> {
     let pending = {
         let mut st = lock_state();
         ensure_loaded(&mut st);
@@ -612,7 +612,7 @@ pub async fn complete_callback(query: &str) -> Result<EEStatus, String> {
         "code": code,
         "redirect_uri": pending.redirect_uri,
         "code_verifier": pending.verifier,
-        "client_id": EE_CLIENT_ID,
+        "client_id": OAUTH_CLIENT_ID,
     });
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(15))
@@ -635,7 +635,7 @@ pub async fn complete_callback(query: &str) -> Result<EEStatus, String> {
         .text()
         .await
         .map_err(|e| set_last_error(format!("token response unreadable: {e}")))?;
-    let token: EEToken = serde_json::from_str(&resp_text)
+    let token: OAuthToken = serde_json::from_str(&resp_text)
         .map_err(|e| set_last_error(format!("token response invalid: {e}")))?;
     if token.access_token.trim().is_empty() {
         return Err(set_last_error(
@@ -758,7 +758,7 @@ mod tests {
     #[test]
     fn normalize_base_url_rejects_empty_or_relative() {
         assert!(normalize_base_url("  ").is_err());
-        assert!(normalize_base_url("ee.example.com").is_err());
+        assert!(normalize_base_url("oauth.example.com").is_err());
         assert_eq!(
             normalize_base_url("https://ai.example.com/").unwrap(),
             "https://ai.example.com"
@@ -777,22 +777,22 @@ mod tests {
             token_type: None,
             expires_in: None,
             user: Some("u".into()),
-            base_url: "https://ee.example.com".into(),
+            base_url: "https://oauth.example.com".into(),
         };
         set_session_for_test(Some(session));
         let json = serde_json::to_value(status()).unwrap();
         assert_eq!(json["connected"], serde_json::json!(true));
         assert_eq!(
             json["baseUrl"],
-            serde_json::json!("https://ee.example.com")
+            serde_json::json!("https://oauth.example.com")
         );
         set_session_for_test(None);
     }
 
-    /// 行为判据：本地 stub 模拟 EE `/api/v1/oauth/token`，跑完整授权码流：
+    /// 行为判据：本地 stub 模拟授权站点 `/api/v1/oauth/token`，跑完整授权码流：
     /// 回环监听真绑端口 → 浏览器式 GET 回调 → 换 token → 状态已连接。
     #[tokio::test]
-    async fn loopback_flow_exchanges_token_against_stub_ee() {
+    async fn loopback_flow_exchanges_token_against_stub_oauth() {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
         let _g = test_guard();
@@ -845,11 +845,11 @@ mod tests {
         });
 
         let base = format!("http://{stub_addr}");
-        let resp = ee_connect(axum::Json(EEConnectReq {
+        let resp = oauth_connect(axum::Json(OAuthConnectReq {
             base_url: base.clone(),
         }))
         .await
-        .expect("ee_connect ok");
+        .expect("oauth_connect ok");
         let authorize = resp.0["authorizeUrl"].as_str().unwrap().to_string();
         assert!(
             authorize.starts_with(&format!("{base}/oauth/authorize?")),
@@ -893,7 +893,7 @@ mod tests {
         assert_eq!(body_json["grant_type"], "authorization_code");
         assert_eq!(body_json["code"], "code-1");
         assert_eq!(body_json["redirect_uri"], redirect_uri);
-        assert_eq!(body_json["client_id"], EE_CLIENT_ID);
+        assert_eq!(body_json["client_id"], OAUTH_CLIENT_ID);
         let verifier = body_json["code_verifier"].as_str().unwrap();
         assert_eq!(code_challenge_s256(verifier), challenge);
 

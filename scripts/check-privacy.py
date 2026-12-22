@@ -23,7 +23,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 NEEDLE = "moto" + "player"            # 真实部署域名的独特片段，脚本不自泄
 PLACEHOLDER = "https://example.com"
-PANEL = "tauri-shell/src/components/settings/EEConnectionPanel.tsx"
+PANEL = "tauri-shell/src/components/settings/OAuthConnectionPanel.tsx"
 EXPORT = "tauri-shell/src/components/media/ExportPreviewDialog.tsx"
 
 

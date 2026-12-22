@@ -292,15 +292,15 @@ export type SettingsSection =
   | 'about'
   // BUG-1283（方案 D）：内容类型可增删改列表；播放判据与写路径校验同源。
   | 'contentTypes'
-  // BUG-1390：EE 第三方授权（OAuth 2.0 Auth Code + PKCE）连接设置分区。
-  | 'eeConnection'
+  // BUG-1390：第三方 OAuth 授权（Auth Code + PKCE）连接设置分区。
+  | 'oauthConnection'
 
 export const SETTINGS_SECTIONS: readonly SettingsSection[] = [
   'downloads',
   'general',
   'network',
   'plugins',
-  'eeConnection',
+  'oauthConnection',
   'share',
   'contentTypes',
   'about',

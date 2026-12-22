@@ -13,10 +13,16 @@ supersedes: docs/design/decisions/studio-upload-orchestration-2026-12-16.md（�
 
 ## 术语与脱敏（2026-12-22，BUG-1398）
 
-- **对外术语统一「内容站 / Content site」**：界面文案、占位符、回调页与错误提示一律使用该术语。
-- `EE` / `orig-cms-ee` 仅为内部参考实现代号，不出现在用户可见文案与公开协议字段中。
+- **对外术语统一「OAuth 授权 / OAuth connection」**（用户 2026-12-22 追加裁定，覆盖此前「内容站」口径）：
+  授权能力是通用 OAuth 2.0 协议，不属于任何项目限定；界面文案、占位符、回调页与错误提示一律使用该术语。
+- `EE` / `orig-cms-ee` 仅为对端参考实现代号，不出现在用户可见文案、公开协议字段与代码命名中。
 - **脱敏红线**：任何真实部署域名、内网地址不得进入代码、占位符、文档示例；示例地址统一使用 RFC 2606 保留域 `https://example.com`。
-- 内部标识（`/api/ee/*` 路由、`eeConnection` 分区 id、`OrigHub/EE-OAuth` 凭据目标、data-testid）保留兼容，不对外可见。
+- **内部标识同受管辖**：组件 `OAuthConnectionPanel`、分区 `oauthConnection`、i18n 键 `oauth.*`、
+  API 路由 `/api/oauth/*`、常量 `OAUTH_CLIENT_ID`/`OAUTH_SCOPE`、类型 `OAuthToken`/`OAuthStatus`、
+  凭据目标 `OrigHub/OAuth`、data-testid 一律用通用 OAuth 命名；禁止 `EE`/项目限定词回流。
+  跨仓契约值（`orighub-desktop`、scope、对端 `/oauth/authorize`、`/api/v1/oauth/*`、
+  `/admin/settings/oauth`）不随命名改动。判据 `scripts/verify_bug1398_privacy_naming.py`。
+- 本档文件名含 `ee` 是历史决策档锚点，不随命名改动；正文术语以本段为准。
 
 ## 0. 需求真源（用户原话）
 

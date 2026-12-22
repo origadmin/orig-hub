@@ -1,6 +1,6 @@
 //! Hub → Studio 批量上传：上传计划纯决策（BUG-1379 / S1）。
 //!
-//! 需求来自 EE 侧（BUG-1379 正文 + EE 交接稿 28fbf2c7 §3/§4），studio 侧零改动。
+//! 需求来自授权站点侧（BUG-1379 正文 + 交接稿 28fbf2c7 §3/§4），studio 侧零改动。
 //! 本模块只做**纯决策**：把 P6 导出目录（manifest + 每剧 content.json）映射成逐视频
 //! 上传会话计划，不碰网络（登录 / parts / complete 属 G6）、不写 DB、不改字节归属。
 //!
@@ -289,7 +289,7 @@ pub struct StudioUploadReq {
     pub base_url: String,
     /// P6 导出根目录（含 manifest.json）。
     pub export_dir: String,
-    // BUG-1390：账号密码字段已移除。登录态来自设置 → EE 授权分区建立的 token
+    // BUG-1390：账号密码字段已移除。登录态来自设置 → OAuth 授权分区建立的 token
     // （crate::oauth_client::current_token()），不再由请求体传入。
 }
 
@@ -322,7 +322,7 @@ pub async fn studio_upload(
             &format!("manifest.json invalid: {e}"),
         )
     })?;
-    // BUG-1390：登录态来自 EE 授权分区建立的 token，不再由请求体收账号密码。
+    // BUG-1390：登录态来自 OAuth 授权分区建立的 token，不再由请求体收账号密码。
     let token = match crate::oauth_client::current_token() {
         Some(t) => t.access_token,
         None => {
@@ -491,7 +491,7 @@ async fn post_json(
     Ok(text)
 }
 
-/// 把 G4 计划真跑成 studio 上传（BUG-1390：用 EE 授权分区建立的 token）。
+/// 把 G4 计划真跑成 studio 上传（BUG-1390：用 OAuth 授权分区建立的 token）。
 /// 单文件失败进结果，不中断整批；`progress` 只在文件终态回调。
 pub async fn run_upload(
     client: &reqwest::Client,
@@ -514,7 +514,7 @@ pub async fn run_upload(
         });
         return result
     }
-    // Bearer token 只在内存里，整批复用；来自 EE 授权，不在此处收账号密码。
+    // Bearer token 只在内存里，整批复用；来自 OAuth 授权，不在此处收账号密码。
     let auth_header = format!("Bearer {token}");
 
     for item in &plan.items {
@@ -618,8 +618,8 @@ pub async fn run_upload(
 
 /// 兼容 wrapper（BUG-1390 / deprecated）：账号密码直传已经废弃，仅保留给存量
 /// BUG-1379 单测与编排判据使用，生产路径 `studio_upload()` 一律走
-/// `run_upload_with_token()`（读 EE 授权 token）。一个版本后移除。
-#[deprecated(note = "BUG-1390: use run_upload with EE-authorized token")]
+/// `run_upload_with_token()`（读 OAuth 授权 token）。一个版本后移除。
+#[deprecated(note = "BUG-1390: use run_upload with OAuth-authorized token")]
 pub async fn run_upload_legacy(
     client: &reqwest::Client,
     auth: &StudioAuth,

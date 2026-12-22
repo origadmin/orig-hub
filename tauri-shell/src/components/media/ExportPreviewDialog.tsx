@@ -5,7 +5,7 @@ import {
   previewExport,
   exportMedia,
   studioUpload,
-  eeStatus,
+  oauthStatus,
   ExportError,
   type StudioUploadResult,
   type ExportBundleResult,
@@ -60,7 +60,7 @@ export function ExportPreviewDialog(props: {
   const [exporting, setExporting] = useState(false)
   const [exportResult, setExportResult] = useState<ExportBundleResult | null>(null)
 
-  // BUG-1390：EE 授权走系统凭据库（设置 → EE 授权），弹窗不再收账号密码。
+  // BUG-1390：OAuth 授权走系统凭据库（设置 → OAuth 授权），弹窗不再收账号密码。
   const [studioBase, setStudioBase] = useState('')
   const [studioBusy, setStudioBusy] = useState(false)
   const [studioResult, setStudioResult] = useState<StudioUploadResult | null>(null)
@@ -68,7 +68,7 @@ export function ExportPreviewDialog(props: {
   // BUG-1390：挂载时回读已授权站点地址并预填，避免用户重复输入或填错源站。
   useEffect(() => {
     let alive = true
-    eeStatus()
+    oauthStatus()
       .then((s) => {
         if (!alive || !s.connected || !s.baseUrl) return
         setStudioBase((prev) => prev || s.baseUrl || '')
@@ -277,7 +277,7 @@ export function ExportPreviewDialog(props: {
                 />
               </label>
             </div>
-            {/* BUG-1390：授权状态由设置 → EE 授权分区统一承载；此处只读提示，不收凭据。 */}
+            {/* BUG-1390：授权状态由设置 → OAuth 授权分区统一承载；此处只读提示，不收凭据。 */}
             <p className="mt-2 text-[11px] text-muted" data-testid="studio-upload-auth-hint">
               {t('media.studioUpload.authHint')}
             </p>

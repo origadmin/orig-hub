@@ -7,7 +7,7 @@ import { useCallback, useEffect, useState } from 'react'
  * 用户在播放器里调好的音量与倍速，切到下一集、关掉再打开，都应延续。
  * 否则每次都要重调一遍，这正是「播放器不好用」的主要来源。
  *
- * 参考 orig-studio-web（EE）的同名 hook，差异：存储键换成 orighub 命名空间，
+ * 参考 orig-studio-web 的同名 hook，差异：存储键换成 orighub 命名空间，
  * 且去掉 quality（orig-hub 是本地文件直投，无多档转码，不存在清晰度概念）。
  */
 export interface PlayerSettings {
