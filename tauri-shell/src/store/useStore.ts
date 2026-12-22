@@ -96,6 +96,8 @@ export interface FilesActions {
   import: () => void
   createSeries: () => void
   export: () => void
+  /** BUG-1401：上传到 OAuth 服务（独立入口，与导出解耦） */
+  studioUpload: () => void
   manageTags: () => void
   /**
    * BUG-576：剧集下钻态的「返回」——由 `MediaLibraryPanel` 注册、`ContextBar`

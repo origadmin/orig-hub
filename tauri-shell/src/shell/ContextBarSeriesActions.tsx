@@ -52,6 +52,8 @@ export const ContextBarSeriesActions = memo(function ContextBarSeriesActions() {
   }[] = [
     { key: 'newSeries', label: t('media.newSeries'), onClick: filesActions.createSeries, testid: 'media-new-series' },
     { key: 'export', label: t('media.export'), onClick: filesActions.export, testid: 'media-export-preview' },
+    // BUG-1401（方向 A）：上传到 OAuth 服务与导出彻底解耦，独立常驻入口，不嵌导出弹窗。
+    { key: 'studioUpload', label: t('media.studioUpload.title'), onClick: filesActions.studioUpload, testid: 'media-studio-upload' },
     { key: 'tags', label: t('media.manageTags'), onClick: filesActions.manageTags, testid: 'media-tag-manage' },
     // BUG-703：全库重复内容清理。与「整理」（剧集级）区分：整理动的是**一部剧**的
     // 集号/标题，这里动的是**同一份内容被挂多次**产生的冗余。

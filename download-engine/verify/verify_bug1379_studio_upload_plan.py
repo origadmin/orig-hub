@@ -12,7 +12,10 @@ from pathlib import Path
 import sys
 
 ROOT = Path(__file__).resolve().parents[2]
-SRC = ROOT / "download-engine" / "crates" / "orig-media" / "src" / "studio_upload.rs"
+# BUG-1401 后导出目录纯决策迁入 studio_upload_legacy.rs（仅 #[cfg(test)]），生产链路不再依赖导出清单；
+# 纯决策与其依赖的 part_count/sha256_file 分处两文件，判据合并两者视图，检查项一条不减。
+SRC_ARCHIVE = ROOT / "download-engine" / "crates" / "orig-media" / "src" / "studio_upload_legacy.rs"
+SRC_MAIN = ROOT / "download-engine" / "crates" / "orig-media" / "src" / "studio_upload.rs"
 LIB = ROOT / "download-engine" / "crates" / "orig-media" / "src" / "lib.rs"
 DOC = ROOT / "docs" / "design" / "decisions" / "hub-studio-upload-plan-2026-12-16.md"
 
@@ -22,7 +25,8 @@ SHA_SIG = "pub fn sha256_file("
 
 
 def read_all() -> tuple[str, str, str]:
-    return tuple(p.read_text(encoding="utf-8") for p in (SRC, LIB, DOC))
+    src = SRC_ARCHIVE.read_text(encoding="utf-8") + "\n" + SRC_MAIN.read_text(encoding="utf-8")
+    return (src, LIB.read_text(encoding="utf-8"), DOC.read_text(encoding="utf-8"))
 
 
 def fn_body(text: str, sig: str) -> str:

@@ -46,6 +46,10 @@ run_gate verify_bug1399_token_refresh.py "oauth token refresh" --self-test
 run_gate verify_bug1399_token_refresh.py "oauth token refresh"
 run_gate verify_bug1400_zero_config_copy.py "oauth zero-config copy" --self-test
 run_gate verify_bug1400_zero_config_copy.py "oauth zero-config copy"
+# BUG-1401 导出/上传解耦门禁（含反向证伪）+ BUG-1379 归档判据。
+run_gate verify_bug1401_upload_decoupling.py "upload decouple from export" --self-test
+run_gate verify_bug1401_upload_decoupling.py "upload decouple from export"
+"$PY" "$ROOT/download-engine/verify/verify_bug1379_studio_upload_plan.py" || rc=1
 
 # BUG-899 方案 A：建号纪律门禁。self-test 无条件跑（有牙证明）；全量提交审计需要
 # git-bug webui 实读编号，未设 GITBUG_GRAPHQL 时只告警，不拿陈旧 CLI 索引误判。

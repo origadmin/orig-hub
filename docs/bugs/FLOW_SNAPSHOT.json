@@ -9,6 +9,21 @@
   "frames": [
     {
       "codes": [],
+      "exit": "上传按剧/分集直连媒体库原始字节、与导出彻底解耦；导出退为独立「导出到本地」；上传独立入口与请求契约；判据全绿、出 bin",
+      "has_frame": true,
+      "id": "039c1f7",
+      "next": "用户按编号签收 BUG-1401 OK/NG",
+      "num": 1401,
+      "owner": "agent（实现）/ 用户（签收）",
+      "related": "BUG-1398（脱敏/通用命名）、BUG-1399（token 续期）、BUG-1400（零配置契约）、BUG-1390（OAuth 上传闭合）、BUG-1379（上传计划历史归档）",
+      "repeats": "0",
+      "schedule": "2026-12-23",
+      "stage": "stage:完成",
+      "status": "OPEN",
+      "title": "BUG-1401: BUG: export and upload wrongly coupled as one pipeline; export design/implementation defective"
+    },
+    {
+      "codes": [],
       "exit": "决策档 §2/§3 与 oauth.openSettings 改为内置受保护客户端 + 零配置闭环，跨仓契约常量/跳转路径/data-testid 不变；判据 3/3 + N7 + 三项 OAuth 判据全绿",
       "has_frame": true,
       "id": "9ebb189",
@@ -23074,7 +23089,7 @@
       "title": "BUG-795 视频多次切换（含待优化）后所有视频无法播放"
     }
   ],
-  "open": 171,
+  "open": 172,
   "p0": 5,
-  "total": 1397
+  "total": 1398
 }

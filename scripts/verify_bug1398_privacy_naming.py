@@ -32,7 +32,8 @@ PLACEHOLDER = "https://example.com"
 SCAN_EXT = {".rs", ".ts", ".tsx", ".json", ".md", ".toml", ".yml", ".yaml", ".py", ".cjs", ".sh"}
 SKIP_DIRS = {".git", "node_modules", "target", "dist", ".workbuddy-ai", "verify_shots", "bin", "data"}
 PANEL = "tauri-shell/src/components/settings/OAuthConnectionPanel.tsx"
-EXPORT = "tauri-shell/src/components/media/ExportPreviewDialog.tsx"
+# BUG-1401 后服务站点输入框移到独立上传弹窗，仍是两处 placeholder。
+UPLOAD_DIALOG = "tauri-shell/src/components/media/StudioUploadDialog.tsx"
 OAUTH = "download-engine/crates/orig-media/src/oauth_client.rs"
 UPLOAD = "download-engine/crates/orig-media/src/studio_upload.rs"
 API = "tauri-shell/src/api/media.ts"
@@ -112,13 +113,13 @@ def main() -> int:
     ok &= check("N2b i18n 键统一为 oauth.* / sec.oauthConnection*", len(oauth_keys) >= 13
                 and not any(k.startswith("ee.") or "eeConnection" in k for k in zh))
 
-    panel, export = read(PANEL), read(EXPORT)
+    panel, upload_dialog = read(PANEL), read(UPLOAD_DIALOG)
     ok &= check(
         "N3 两处 placeholder 使用 RFC 2606 示例域，无真实域名",
         panel.count(f'placeholder="{PLACEHOLDER}"') == 1
-        and export.count(f'placeholder="{PLACEHOLDER}"') == 1
+        and upload_dialog.count(f'placeholder="{PLACEHOLDER}"') == 1
         and BANNED_HOST not in panel
-        and BANNED_HOST not in export,
+        and BANNED_HOST not in upload_dialog,
     )
 
     oauth, upload = read(OAUTH), read(UPLOAD)

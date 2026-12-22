@@ -71,7 +71,9 @@ def g3() -> bool:
     # 请求体不再收凭据（StudioUploadReq 块内无 username/password）；run_upload 读 token；无 token 401。
     req_block = engine.split("pub struct StudioUploadReq")[1].split("}")[0] if "pub struct StudioUploadReq" in engine else ""
     req_ok = ("username" not in req_block and "password" not in req_block)
-    token_ok = ("current_token()" in engine and "UNAUTHORIZED" in engine)
+    # BUG-1399 后上传路径改用 ensure_valid_token()（含自动续期）取代直接 current_token()。
+    token_ok = (("current_token()" in engine or "ensure_valid_token(" in engine)
+                and "UNAUTHORIZED" in engine)
     upload_fn = api.split("export async function studioUpload")[1][:400] if "export async function studioUpload" in api else ""
     api_ok = ("username" not in upload_fn and "password" not in upload_fn)
     export_ok = ("studio-upload-user" not in export and "studio-upload-password" not in export)

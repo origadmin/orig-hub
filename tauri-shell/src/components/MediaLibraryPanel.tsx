@@ -107,6 +107,7 @@ import { HintBubble } from './media/HintBubble'
 import { BulkTagDialog, TagManagerDialog } from './media/TagManagerDialog'
 import { AddToSeriesDialog, CreateSeriesDialog, MergeSeriesDialog, MergeSeriesMultiDialog } from './media/SeriesDialog'
 import { ExportPreviewDialog } from './media/ExportPreviewDialog'
+import { StudioUploadDialog } from './media/StudioUploadDialog'
 import { SeriesLibraryOrganizeWizard } from './media/SeriesLibraryOrganizeWizard'
 import { OrganizeWizard } from './media/OrganizeWizard'
 import { DedupeDialog } from './media/DedupeDialog'
@@ -432,6 +433,7 @@ export function MediaLibraryPanel({ mode, onModeChange, onCounts, onOpenTg }: Pr
       import: () => setImportOpen(true),
       createSeries: () => setCreateOpen(true),
       export: () => setExportOpen(true),
+      studioUpload: () => setStudioUploadOpen(true),
       manageTags: () => setTagMgrOpen(true),
       dedupe: () => setDedupeOpen(true),
       backFromSeries,
@@ -801,6 +803,8 @@ export function MediaLibraryPanel({ mode, onModeChange, onCounts, onOpenTg }: Pr
   const [tagMgrOpen, setTagMgrOpen] = useState(false)
   // 导出预览（P5）：只读完备性校验，不做导出本体（P6）
   const [exportOpen, setExportOpen] = useState(false)
+  // BUG-1401：上传到 OAuth 服务独立入口（与导出解耦）
+  const [studioUploadOpen, setStudioUploadOpen] = useState(false)
   /**
    * 剧集批量导出的**预勾选**（BUG-214）。
    *
@@ -3076,6 +3080,14 @@ export function MediaLibraryPanel({ mode, onModeChange, onCounts, onOpenTg }: Pr
             setExportOpen(false)
             setExportPreselect(null)
           }}
+          onError={(m) => setError(m)}
+        />
+      ) : null}
+
+      {studioUploadOpen ? (
+        <StudioUploadDialog
+          series={series}
+          onClose={() => setStudioUploadOpen(false)}
           onError={(m) => setError(m)}
         />
       ) : null}

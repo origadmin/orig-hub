@@ -24,7 +24,8 @@ ROOT = Path(__file__).resolve().parents[1]
 NEEDLE = "moto" + "player"            # 真实部署域名的独特片段，脚本不自泄
 PLACEHOLDER = "https://example.com"
 PANEL = "tauri-shell/src/components/settings/OAuthConnectionPanel.tsx"
-EXPORT = "tauri-shell/src/components/media/ExportPreviewDialog.tsx"
+# BUG-1401 后上传服务站点输入框从导出弹窗拆到独立 StudioUploadDialog；仍是两处 placeholder。
+UPLOAD = "tauri-shell/src/components/media/StudioUploadDialog.tsx"
 
 
 def git(*args: str) -> str:
@@ -72,11 +73,11 @@ def main() -> int:
     hits = scan_head_blobs(NEEDLE)
     ok &= check("P1 HEAD 可达全历史无真实部署域名", not hits,
                 ",".join(f"{s[:10]}:{p}" for s, p in hits[:8]) + (f" (+{len(hits)-8})" if len(hits) > 8 else ""))
-    panel, export = read(PANEL), read(EXPORT)
+    panel, upload = read(PANEL), read(UPLOAD)
     ok &= check("P2 两处 placeholder 为 RFC 2606 示例域",
                 panel.count(f'placeholder="{PLACEHOLDER}"') == 1
-                and export.count(f'placeholder="{PLACEHOLDER}"') == 1
-                and NEEDLE not in panel and NEEDLE not in export)
+                and upload.count(f'placeholder="{PLACEHOLDER}"') == 1
+                and NEEDLE not in panel and NEEDLE not in upload)
     print(f"\ncheck-privacy: {'PASS' if ok else 'FAIL'}")
     return 0 if ok else 1
 

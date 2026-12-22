@@ -1953,10 +1953,15 @@ export async function oauthDisconnect(): Promise<void> {
   if (!res.ok) throw new Error(`${res.status} ${res.statusText}`)
 }
 
-/** POST /api/media/studio/upload — BUG-1390：改用已授权 token，不再收账号密码。 */
+/**
+ * POST /api/media/studio/upload — BUG-1390/1401：用已授权 token，不收账号密码；
+ * 按 `seriesIds`/`episodeIds` 从媒体库直取原始字节，不再传导出目录（解耦）。
+ * 两者均缺省 = 全库；`baseUrl` 缺省取已授权会话的站点地址（同源）。
+ */
 export async function studioUpload(body: {
-  baseUrl: string
-  exportDir: string
+  baseUrl?: string
+  seriesIds?: number[]
+  episodeIds?: number[]
 }): Promise<StudioUploadResult> {
   const res = await fetch(`${mediaBase()}/api/media/studio/upload`, {
     method: 'POST',

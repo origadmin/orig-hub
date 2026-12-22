@@ -1,23 +1,23 @@
-//! Hub → Studio 批量上传：上传计划纯决策（BUG-1379 / S1）。
+//! Hub → OAuth 服务批量上传（BUG-1379 / BUG-1390 / BUG-1399 / BUG-1401）。
 //!
-//! 需求来自授权站点侧（BUG-1379 正文 + 交接稿 28fbf2c7 §3/§4），studio 侧零改动。
-//! 本模块只做**纯决策**：把 P6 导出目录（manifest + 每剧 content.json）映射成逐视频
-//! 上传会话计划，不碰网络（登录 / parts / complete 属 G6）、不写 DB、不改字节归属。
+//! BUG-1401（2026-12-23 用户裁定方向 A）：上传**直连媒体库原始字节**，
+//! 按 `series_ids` / `episode_ids` 查 `media_series JOIN media_episode JOIN media_item`
+//! 取 `media_item.file_path`，经 [`crate::cache::resolve_item_path`] 解析绝对路径，
+//! 零复制、无导出中转依赖。导出退为独立「导出到本地」功能。
 //!
 //! ## 不变量
 //!
-//! - 每个 `episode.video` → 一个会话计划；无 video 的 episode 跳过。
-//! - `filename` = 视频相对路径末段；`title/description` = episode 同名；
+//! - 每个库内视频行 → 一个会话计划；缺字节 → 进 `failures`，不静默吞、不中断整批。
+//! - `filename` = `file_path` 末段；`title` = `media_item.title` 或回落「剧名 + 集号」；
 //!   `content_type` 按扩展名（mp4 → `video/mp4`）。
-//! - `sha256` 对视频原始字节流式算（`sha256_file`），G6 complete 时传；
-//!   去重由 studio 按 sha256 + user 命中，hub 不造去重。
-//! - 视频文件缺失 → 进 `failures`，不静默吞。
+//! - `sha256` 对视频原始字节流式算（`sha256_file`），complete 时传；去重由对端按
+//!   sha256 + user 命中，hub 不造去重。
 //! - `part_count = ceil(file_size / chunk_size)`；`chunk_size` 由 initiate 下发，
 //!   **不在此硬编码 5MB**。
+//! - 鉴权走 OAuth `Bearer` token（`ensure_valid_token` 续期，BUG-1399），不收账号密码。
 //!
-//! 判据：`download-engine/verify/verify_bug1379_studio_upload_plan.py`。
+//! 判据：`scripts/verify_bug1401_upload_decoupling.py`。
 
-use std::collections::BTreeMap;
 use std::io;
 use std::path::Path;
 
@@ -25,61 +25,6 @@ use base64::Engine;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
-
-// ── P6 导出产物的 wire 结构（orighub-export/1，camelCase） ──────────────────
-
-#[derive(Debug, Clone, Deserialize, Serialize)]
-pub struct ExportManifestSeries {
-    pub id: i64,
-    pub title: String,
-    #[serde(default)]
-    pub description: Option<String>,
-    #[serde(default)]
-    pub kind: String,
-    /// 剧集目录名（如 `series-967`）。
-    #[serde(default)]
-    pub directory: String,
-    /// content.json 相对路径（如 `series-967/content.json`）。
-    #[serde(default)]
-    pub content_path: String,
-}
-
-#[derive(Debug, Clone, Deserialize, Serialize)]
-pub struct ExportManifest {
-    #[serde(default)]
-    pub schema: String,
-    #[serde(default)]
-    pub series_count: usize,
-    #[serde(default)]
-    pub series: Vec<ExportManifestSeries>,
-}
-
-#[derive(Debug, Clone, Deserialize, Serialize)]
-pub struct ExportEpisode {
-    #[serde(default)]
-    pub episode_id: i64,
-    #[serde(default)]
-    pub episode_no: String,
-    #[serde(default)]
-    pub title: Option<String>,
-    #[serde(default)]
-    pub description: Option<String>,
-    /// 视频文件在剧集目录内的相对路径（如 `S1E1-title.mp4`）。
-    #[serde(default)]
-    pub video: String,
-}
-
-#[derive(Debug, Clone, Deserialize, Serialize)]
-pub struct ExportContent {
-    #[serde(default)]
-    pub series_id: i64,
-    #[serde(default)]
-    pub title: String,
-    #[serde(default)]
-    pub description: Option<String>,
-    #[serde(default)]
-    pub episodes: Vec<ExportEpisode>,
-}
 
 // ── 上传计划（纯派生，不写 DB） ────────────────────────────────────────────
 
@@ -128,102 +73,6 @@ pub struct UploadPlan {
 /// 纯函数不碰 IO；G6 传 `sha256_file` 的包装，判据传假值。
 pub type DigestOf = dyn Fn(&Path) -> Option<(u64, String)>;
 
-/// 从 P6 导出目录生成上传计划。纯决策：不读盘（摘要经 `digest_of` 注入）、不写 DB。
-///
-/// - `export_dir`：P6 导出根目录（含 manifest.json）。
-/// - `manifest`：已解析的 manifest。
-/// - `contents`：`content_path`（相对路径）→ 已解析的 content.json。
-/// - `chunk_size`：studio initiate 下发的分片字节数（>0 才能保证 part_count 有意义）。
-/// - `digest_of`：给定视频绝对路径返回 `(file_size, sha256)`；`None` = 文件缺失 → failures。
-pub fn build_upload_plan(
-    export_dir: &Path,
-    manifest: &ExportManifest,
-    contents: &BTreeMap<String, ExportContent>,
-    chunk_size: u64,
-    digest_of: &DigestOf,
-) -> UploadPlan {
-    let mut plan = UploadPlan::default();
-    if chunk_size == 0 {
-        // 非法的 chunk_size 不能静默产出 part_count=0 的计划：整批进失败列表。
-        for s in &manifest.series {
-            let Some(content) = contents.get(&s.content_path) else {
-                plan.failures.push(UploadFailure {
-                    series_id: s.id,
-                    episode_id: 0,
-                    local_path: to_wire(&export_dir.join(&s.content_path)),
-                    reason: "content.json missing".into(),
-                });
-                continue
-            };
-            for ep in &content.episodes {
-                if ep.video.trim().is_empty() {
-                    continue
-                }
-                plan.failures.push(UploadFailure {
-                    series_id: s.id,
-                    episode_id: ep.episode_id,
-                    local_path: to_wire(&export_dir.join(&s.directory).join(ep.video.trim())),
-                    reason: "invalid chunk_size: 0".into(),
-                })
-            }
-        }
-        return plan
-    }
-    for s in &manifest.series {
-        // 该剧的 content.json 缺失：整剧视频无法枚举，记一条失败（series 级）。
-        let Some(content) = contents.get(&s.content_path) else {
-            plan.failures.push(UploadFailure {
-                series_id: s.id,
-                episode_id: 0,
-                local_path: to_wire(&export_dir.join(&s.content_path)),
-                reason: "content.json missing".into(),
-            });
-            continue
-        };
-        for ep in &content.episodes {
-            let video = ep.video.trim();
-            if video.is_empty() {
-                continue // 无 video 的 episode 跳过
-            }
-            let local = export_dir.join(&s.directory).join(video);
-            let wire_path = to_wire(&local);
-            let Some((file_size, sha256)) = digest_of(&local) else {
-                plan.failures.push(UploadFailure {
-                    series_id: s.id,
-                    episode_id: ep.episode_id,
-                    local_path: wire_path,
-                    reason: "video file missing or unreadable".into(),
-                });
-                continue
-            };
-            let filename = Path::new(video)
-                .file_name()
-                .map(|s| s.to_string_lossy().into_owned())
-                .unwrap_or_else(|| video.to_string());
-            let title = ep
-                .title
-                .as_deref()
-                .map(str::trim)
-                .filter(|t| !t.is_empty())
-                .map(str::to_string)
-                .unwrap_or_else(|| format!("{} {}", s.title, ep.episode_no));
-            plan.items.push(UploadPlanItem {
-                series_id: s.id,
-                episode_id: ep.episode_id,
-                local_path: wire_path,
-                filename,
-                title,
-                description: ep.description.clone(),
-                content_type: content_type_for(&local),
-                file_size,
-                expected_sha256: sha256,
-                part_count: part_count(file_size, chunk_size),
-            })
-        }
-    }
-    plan
-}
-
 /// 分片数 = ceil(file_size / chunk_size)。chunk_size 由 studio 下发，不硬编码。
 pub fn part_count(file_size: u64, chunk_size: u64) -> u32 {
     if chunk_size == 0 {
@@ -247,7 +96,7 @@ pub fn content_type_for(path: &Path) -> String {
     .to_string()
 }
 
-/// 对视频原始字节流式算 SHA-256（G6 编排时注入 `build_upload_plan`）。
+/// 对视频原始字节流式算 SHA-256（G6 编排时注入 `build_upload_plan_from_library`）。
 pub fn sha256_file(path: &Path) -> io::Result<(u64, String)> {
     use io::Read;
     let mut file = std::fs::File::open(path)?;
@@ -276,21 +125,138 @@ fn bytes_hex(bytes: &[u8]) -> String {
     out
 }
 
-fn to_wire(p: &Path) -> String {
+pub(crate) fn to_wire(p: &Path) -> String {
     let s = p.to_string_lossy().replace('\\', "/");
     s
 }
 
-// ── G6 daemon 端点：P6 导出目录 → 真上传 ───────────────────────────────────
+// ── G6 daemon 端点：媒体库直取 → 真上传（BUG-1401） ────────────────────────
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StudioUploadReq {
     pub base_url: String,
-    /// P6 导出根目录（含 manifest.json）。
-    pub export_dir: String,
+    /// BUG-1401：按剧/分集从媒体库直取字节，不再传导出目录字段。
+    #[serde(default)]
+    pub series_ids: Vec<i64>,
+    #[serde(default)]
+    pub episode_ids: Vec<i64>,
     // BUG-1390：账号密码字段已移除。登录态来自设置 → OAuth 授权分区建立的 token
-    // （crate::oauth_client::current_token()），不再由请求体传入。
+    // （crate::oauth_client::ensure_valid_token()），不再由请求体传入。
+}
+
+/// BUG-1401：媒体库直取的一行（剧/集/条目 + 库内相对路径）。
+#[derive(Debug, Clone)]
+pub struct LibraryVideoRow {
+    pub series_id: i64,
+    pub series_title: String,
+    pub series_description: Option<String>,
+    pub episode_id: i64,
+    pub episode_no: i64,
+    pub episode_title: Option<String>,
+    pub file_path: String,
+    pub item_description: Option<String>,
+}
+
+/// BUG-1401：按 series_ids / episode_ids 从媒体库查视频行（两者空 = 全库；都给同时过滤）。
+/// 直读 `st.store.conn`（`pub(crate)`，与 `media.rs::export_bundle` 同法），只取
+/// `media_item.file_path` 非空的行；标题/简介权威源为 `media_item`（BUG-848 后
+/// `media_episode.title` 恒 NULL），路径由 `resolve_item_path` 解析，不复制字节。
+async fn library_video_rows(
+    st: &crate::state::AppState,
+    series_ids: &[i64],
+    episode_ids: &[i64],
+) -> Result<Vec<LibraryVideoRow>, String> {
+    let mut sql = String::from(
+        "SELECT s.id, s.title, s.description, e.id, e.episode_no, i.title, i.file_path, i.description
+           FROM media_series s
+           JOIN media_episode e ON e.series_id = s.id
+           JOIN media_item i ON i.id = e.item_id
+          WHERE i.file_path IS NOT NULL AND i.file_path <> ''",
+    );
+    let mut vals: Vec<i64> = Vec::new();
+    if !series_ids.is_empty() {
+        let ph = series_ids.iter().map(|_| "?").collect::<Vec<_>>().join(",");
+        sql.push_str(&format!(" AND s.id IN ({ph})"));
+        vals.extend_from_slice(series_ids);
+    }
+    if !episode_ids.is_empty() {
+        let ph = episode_ids.iter().map(|_| "?").collect::<Vec<_>>().join(",");
+        sql.push_str(&format!(" AND e.id IN ({ph})"));
+        vals.extend_from_slice(episode_ids);
+    }
+    sql.push_str(" ORDER BY s.id ASC, e.season ASC, e.episode_no ASC, e.id ASC");
+    let stmt = st.store.conn.prepare(&sql).await.map_err(|e| format!("query prepare failed: {e}"))?;
+    let mut rows = stmt.query(vals).await.map_err(|e| format!("query failed: {e}"))?;
+    let mut out = Vec::new();
+    while let Some(row) = rows.next().await.map_err(|e| format!("row read failed: {e}"))? {
+        out.push(LibraryVideoRow {
+            series_id: row.get::<i64>(0).map_err(|e| format!("row decode failed: {e}"))?,
+            series_title: row.get::<String>(1).map_err(|e| format!("row decode failed: {e}"))?,
+            series_description: row.get::<Option<String>>(2).map_err(|e| format!("row decode failed: {e}"))?,
+            episode_id: row.get::<i64>(3).map_err(|e| format!("row decode failed: {e}"))?,
+            episode_no: row.get::<i64>(4).map_err(|e| format!("row decode failed: {e}"))?,
+            episode_title: row.get::<Option<String>>(5).map_err(|e| format!("row decode failed: {e}"))?,
+            file_path: row.get::<String>(6).map_err(|e| format!("row decode failed: {e}"))?,
+            item_description: row.get::<Option<String>>(7).map_err(|e| format!("row decode failed: {e}"))?,
+        });
+    }
+    Ok(out)
+}
+
+/// BUG-1401：把媒体库行映射成上传计划（纯映射，摘要经 digest_of 注入）。
+/// 视频绝对路径 = `resolve_item_path(lib_root, file_path)`；缺字节进 failures。
+pub fn build_upload_plan_from_library(
+    lib_root: &Path,
+    rows: &[LibraryVideoRow],
+    chunk_size: u64,
+    digest_of: &DigestOf,
+) -> UploadPlan {
+    let mut plan = UploadPlan::default();
+    if chunk_size == 0 {
+        for r in rows {
+            plan.failures.push(UploadFailure {
+                series_id: r.series_id,
+                episode_id: r.episode_id,
+                local_path: to_wire(&crate::cache::resolve_item_path(lib_root, &r.file_path)),
+                reason: "invalid chunk_size: 0".into(),
+            });
+        }
+        return plan
+    }
+    for r in rows {
+        let local = crate::cache::resolve_item_path(lib_root, &r.file_path);
+        let wire_path = to_wire(&local);
+        let Some((file_size, sha256)) = digest_of(&local) else {
+            plan.failures.push(UploadFailure {
+                series_id: r.series_id,
+                episode_id: r.episode_id,
+                local_path: wire_path,
+                reason: "video file missing or unreadable".into(),
+            });
+            continue
+        };
+        let filename = Path::new(&r.file_path)
+            .file_name()
+            .map(|s| s.to_string_lossy().into_owned())
+            .unwrap_or_else(|| r.file_path.clone());
+        let title = r.episode_title.as_deref().map(str::trim)
+            .filter(|t| !t.is_empty()).map(str::to_string)
+            .unwrap_or_else(|| format!("{} {}", r.series_title, r.episode_no));
+        plan.items.push(UploadPlanItem {
+            series_id: r.series_id,
+            episode_id: r.episode_id,
+            local_path: wire_path,
+            filename,
+            title,
+            description: r.item_description.clone().or_else(|| r.series_description.clone()),
+            content_type: content_type_for(&local),
+            file_size,
+            expected_sha256: sha256,
+            part_count: part_count(file_size, chunk_size),
+        });
+    }
+    plan
 }
 
 /// `POST /api/media/studio/upload`：同步跑完整批并返回逐文件结果。
@@ -298,30 +264,11 @@ pub struct StudioUploadReq {
 /// 凭据只在这次请求的内存里，不写配置、不进日志；`progress` 用 noop，
 /// 文件终态结果整批回传，任务视图由前端依据 `UploadRunResult` 呈现。
 pub async fn studio_upload(
-    axum::extract::State(_st): axum::extract::State<std::sync::Arc<crate::state::AppState>>,
+    axum::extract::State(st): axum::extract::State<std::sync::Arc<crate::state::AppState>>,
     axum::Json(req): axum::Json<StudioUploadReq>,
 ) -> Result<axum::response::Response, crate::routes::ApiError> {
     use axum::response::IntoResponse;
 
-    if req.export_dir.trim().is_empty() {
-        return Err(crate::routes::ApiError::new(
-            axum::http::StatusCode::BAD_REQUEST,
-            "exportDir is empty",
-        ))
-    }
-    let root = Path::new(req.export_dir.trim());
-    let manifest_text = std::fs::read_to_string(root.join("manifest.json")).map_err(|e| {
-        crate::routes::ApiError::new(
-            axum::http::StatusCode::BAD_REQUEST,
-            &format!("manifest.json unreadable: {e}"),
-        )
-    })?;
-    let manifest: ExportManifest = serde_json::from_str(&manifest_text).map_err(|e| {
-        crate::routes::ApiError::new(
-            axum::http::StatusCode::BAD_REQUEST,
-            &format!("manifest.json invalid: {e}"),
-        )
-    })?;
     // BUG-1390：登录态来自 OAuth 授权分区建立的 token，不再由请求体收账号密码。
     // BUG-1399：先续期（临近过期自动轮换 refresh_token），避免 1 小时后 access_token 过期 401。
     let token = match crate::oauth_client::ensure_valid_token(false).await {
@@ -333,25 +280,15 @@ pub async fn studio_upload(
             ))
         }
     };
-    let mut contents = BTreeMap::new();
-    for s in &manifest.series {
-        let path = root.join(&s.content_path);
-        let text = std::fs::read_to_string(&path).map_err(|e| {
-            crate::routes::ApiError::new(
-                axum::http::StatusCode::BAD_REQUEST,
-                &format!("content.json unreadable: {}: {e}", s.content_path),
-            )
-        })?;
-        let content: ExportContent = serde_json::from_str(&text).map_err(|e| {
-            crate::routes::ApiError::new(
-                axum::http::StatusCode::BAD_REQUEST,
-                &format!("content.json invalid: {}: {e}", s.content_path),
-            )
-        })?;
-        contents.insert(s.content_path.clone(), content);
-    }
-    // G4 的 part_count 只是规划值；G6 的分片边界只认 initiate 下发的 chunk_size。
-    let plan = build_upload_plan(root, &manifest, &contents, 1, &|p: &Path| sha256_file(p).ok());
+    // BUG-1401：库内直取原始字节，零复制、无导出中转清单依赖。
+    let lib_root = st.store.library_root().await;
+    let rows = library_video_rows(&st, &req.series_ids, &req.episode_ids)
+        .await
+        .map_err(|e| crate::routes::ApiError::new(
+            axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+            &format!("library query failed: {e}"),
+        ))?;
+    let plan = build_upload_plan_from_library(&lib_root, &rows, 1, &|p: &Path| sha256_file(p).ok());
     // BUG-1390：token 与站点地址必须同源 —— 以已授权会话的 base_url 为准，
     // 未授权时才回落请求体地址（此分支随后仍会因无 token 返回 401）。
     let base_url = crate::oauth_client::current_base_url().unwrap_or(req.base_url);
@@ -679,85 +616,81 @@ pub async fn run_upload_legacy(
 mod tests {
     use super::*;
 
-    fn manifest() -> ExportManifest {
-        ExportManifest {
-            schema: "orighub-export/1".into(),
-            series_count: 1,
-            series: vec![ExportManifestSeries {
-                id: 967,
-                title: "测试剧".into(),
-                description: None,
-                kind: "series".into(),
-                directory: "series-967".into(),
-                content_path: "series-967/content.json".into(),
-            }],
-        }
-    }
-    fn content() -> ExportContent {
-        ExportContent {
-            series_id: 967,
-            title: "测试剧".into(),
-            description: None,
-            episodes: vec![
-                ExportEpisode {
-                    episode_id: 1,
-                    episode_no: "1".into(),
-                    title: Some("第一集".into()),
-                    description: Some("_desc".into()),
-                    video: "S1E1.mp4".into(),
-                },
-                ExportEpisode {
-                    episode_id: 2,
-                    episode_no: "2".into(),
-                    title: None,
-                    description: None,
-                    video: String::new(), // 无 video → 跳过
-                },
-                ExportEpisode {
-                    episode_id: 3,
-                    episode_no: "3".into(),
-                    title: Some("第三集".into()),
-                    description: None,
-                    video: "S1E3.mkv".into(),
-                },
-            ],
-        }
+    fn library_rows() -> Vec<LibraryVideoRow> {
+        vec![
+            LibraryVideoRow {
+                series_id: 967,
+                series_title: "测试剧".into(),
+                series_description: Some("剧简介".into()),
+                episode_id: 1201,
+                episode_no: 1,
+                episode_title: Some("第一集".into()),
+                file_path: "chat-x/1-vid.mp4".into(),
+                item_description: Some("_desc".into()),
+            },
+            LibraryVideoRow {
+                series_id: 967,
+                series_title: "测试剧".into(),
+                series_description: Some("剧简介".into()),
+                episode_id: 1202,
+                episode_no: 2,
+                episode_title: None,
+                file_path: "chat-x/2-vid.mkv".into(),
+                item_description: None,
+            },
+        ]
     }
 
     #[test]
-    fn build_upload_plan_maps_fields_and_skips_missing() {
-        let mut contents = BTreeMap::new();
-        contents.insert("series-967/content.json".to_string(), content());
+    fn build_upload_plan_from_library_maps_rows_and_zero_copy() {
+        let lib_root = Path::new("D:/OrigHubLib");
         let digest = |p: &Path| -> Option<(u64, String)> {
-            if p.ends_with("S1E1.mp4") {
+            let s = to_wire(p);
+            if s.ends_with("1-vid.mp4") {
                 Some((1024, "aa".into()))
-            } else if p.ends_with("S1E3.mkv") {
+            } else if s.ends_with("2-vid.mkv") {
                 Some((2048, "bb".into()))
             } else {
                 None
             }
         };
-        let plan = build_upload_plan(Path::new("D:/export"), &manifest(), &contents, 512, &digest);
-        assert_eq!(plan.items.len(), 2, "两集有 video；无 video 的跳过");
-        assert_eq!(plan.items[0].filename, "S1E1.mp4");
+        let plan = build_upload_plan_from_library(lib_root, &library_rows(), 512, &digest);
+        assert_eq!(plan.items.len(), 2);
+        assert_eq!(plan.items[0].local_path, "D:/OrigHubLib/chat-x/1-vid.mp4",
+                   "路径须经 resolve_item_path 解析，零复制");
+        assert_eq!(plan.items[0].filename, "1-vid.mp4");
         assert_eq!(plan.items[0].title, "第一集");
         assert_eq!(plan.items[0].description.as_deref(), Some("_desc"));
         assert_eq!(plan.items[0].content_type, "video/mp4");
         assert_eq!(plan.items[0].expected_sha256, "aa");
         assert_eq!(plan.items[0].part_count, 2, "1024/512=2");
+        assert_eq!(plan.items[1].title, "测试剧 2", "无 item title 回落剧名+集号");
+        assert_eq!(plan.items[1].description.as_deref(), Some("剧简介"), "缺 item 描述回落剧描述");
         assert_eq!(plan.items[1].content_type, "video/x-matroska");
         assert!(plan.failures.is_empty());
     }
 
     #[test]
-    fn build_upload_plan_missing_file_goes_to_failures() {
-        let mut contents = BTreeMap::new();
-        contents.insert("series-967/content.json".to_string(), content());
+    fn build_upload_plan_from_library_missing_bytes_go_to_failures() {
         let digest = |_p: &Path| -> Option<(u64, String)> { None };
-        let plan = build_upload_plan(Path::new("D:/export"), &manifest(), &contents, 512, &digest);
+        let plan = build_upload_plan_from_library(Path::new("D:/OrigHubLib"), &library_rows(), 512, &digest);
         assert!(plan.items.is_empty());
-        assert_eq!(plan.failures.len(), 2, "两个有 video 但文件缺失 → 失败列表");
+        assert_eq!(plan.failures.len(), 2, "缺字节逐条进失败列表，不静默吞");
+        assert_eq!(plan.failures[0].series_id, 967);
+        assert_eq!(plan.failures[0].episode_id, 1201);
         assert!(plan.failures[0].reason.contains("missing"));
+    }
+
+    #[test]
+    fn build_upload_plan_from_library_absolute_path_stays_absolute() {
+        let rows = vec![LibraryVideoRow {
+            file_path: "D:/Legacy/absolute.mp4".into(),
+            ..library_rows().remove(0)
+        }];
+        let digest = |p: &Path| -> Option<(u64, String)> { Some((10, "x".into())) };
+        let plan = build_upload_plan_from_library(Path::new("D:/OrigHubLib"), &rows, 512, &digest);
+        assert_eq!(plan.items[0].local_path, "D:/Legacy/absolute.mp4",
+                   "绝对路径经 resolve_item_path 恒等");
     }
 
     #[test]
@@ -769,38 +702,6 @@ mod tests {
         // 同一文件在不同 chunk_size 下分片数不同 → 没有硬编码 5MB。
         assert_ne!(part_count(10 * 1024 * 1024, 5 * 1024 * 1024),
                    part_count(10 * 1024 * 1024, 1024 * 1024));
-    }
-
-    #[test]
-    fn empty_episodes_give_empty_plan() {
-        let mut contents = BTreeMap::new();
-        contents.insert("series-967/content.json".to_string(), ExportContent {
-            episodes: vec![], ..content()
-        });
-        let plan = build_upload_plan(Path::new("D:/export"), &manifest(), &contents, 512,
-            &|_p: &Path| Some((1, "x".into())));
-        assert!(plan.items.is_empty() && plan.failures.is_empty());
-    }
-
-    #[test]
-    fn zero_chunk_size_fails_whole_batch_without_planning() {
-        let mut contents = BTreeMap::new();
-        contents.insert("series-967/content.json".to_string(), content());
-        let plan = build_upload_plan(Path::new("D:/export"), &manifest(), &contents, 0,
-            &|_p: &Path| Some((1, "x".into())));
-        assert!(plan.items.is_empty(), "chunk_size=0 不产出计划");
-        assert_eq!(plan.failures.len(), 2, "两个有 video 的集都进失败列表");
-        assert!(plan.failures.iter().all(|f| f.reason.contains("invalid chunk_size")));
-    }
-
-    #[test]
-    fn missing_content_is_a_failure_not_a_silent_skip() {
-        let plan = build_upload_plan(Path::new("D:/export"), &manifest(), &BTreeMap::new(), 512,
-            &|_p: &Path| Some((1, "x".into())));
-        assert!(plan.items.is_empty());
-        assert_eq!(plan.failures.len(), 1);
-        assert!(plan.failures[0].reason.contains("content.json missing"));
-        assert_eq!(plan.failures[0].local_path, "D:/export/series-967/content.json");
     }
 
     #[test]

@@ -343,6 +343,7 @@
 | `docs/design/decisions/architecture-and-shell-standard-recheck-2026-12-08.md` | governance | engine+shell | draft | 2026-12-08 | 否 | 建档 BUG-1304 ~ BUG-1308；BUG-1306 组缺口撤档已实施并出 bin，动作条契约仍 OPEN |
 | `docs/design/decisions/aria2-backend-and-cdn-accel-2026-11-14.md` | delivery | engine+shell | decided | 2026-11-14 | 否 | 引擎与后端产品代码未动（评估/施工契约）；前端 UI 缺陷由 BUG-993 / BUG-994 单独落地 |
 | `docs/design/decisions/base-logic-contract-gate-2026-12-08.md` | media-library | engine+shell | decided | 2026-12-08 | 否 | BUG-1300 入库面动作契约 + cover_frame_index 全链 + 基础契约门禁（反向证伪 + 真栈 API/URL） |
+| `docs/design/decisions/bin-acceptance-four-regressions-assessment-2026-12-22.md` | ux | shell | draft | 2026-12-22 | 否 | 无 |
 | `docs/design/decisions/bittorrent-extension-assessment-2026-09-29.md` | download | docs | draft | 2026-09-29 | 否 | 无 |
 | `docs/design/decisions/boot-gate-tg-nonblocking-2026-11-20.md` | tg | shell | decided | 2026-11-20 | 否 | tauri-shell/src/store/useStore.ts、tauri-shell/src/api/tg.ts、tauri-shell/verify/verify_bug1096_boot_gate_tg_timeout.cjs |
 | `docs/design/decisions/boot-time-regression-analysis-2026-12-01.md` | governance | engine+shell | draft | 2026-12-01 | 否 | 无（本轮只做查证 + 方案，未改产品代码） |
@@ -413,6 +414,7 @@
 | `docs/design/decisions/startup-flow-assessment-2026-12-19.md` | governance | engine+shell | draft | 2026-12-19 | 否 | 无（本次只做评审与方案，不改启动链代码） |
 | `docs/design/decisions/startup-slowness-deep-dive-assessment-2026-12-19.md` | governance | engine+shell | implemented | 2026-12-19 | 是 | download-engine/crates/orig-media/src/media.rs；tauri-shell/verify/verify_startup_migration_gate.cjs；tauri-shell/verify/MANIFEST.md；docs/design/specs/boot-stage-timing.md |
 | `docs/design/decisions/stream-ingest-plugin-2026-11-19.md` | governance | engine+shell | decided | 2026-11-19 | 否 | projects/orig-hub-stream-ingest（独立插件项目）；hub 侧零改动（复用 `/api/media/ohc`、`/ohc/meta`、`/ohc/segment` 与声明式 `PluginPage`） |
+| `docs/design/decisions/studio-upload-decouple-from-export-2026-12-23.md` | delivery | engine+shell | decided | 2026-12-23 | 否 | BUG-1401（039c1f7）：上传直连媒体库字节，导出退为独立「导出到本地」，待实施 |
 | `docs/design/decisions/studio-upload-orchestration-2026-12-16.md` | delivery | engine+shell | decided | 2026-12-16 | 否 | BUG-1379（7c86f7e）G6 |
 | `docs/design/decisions/tag-filter-back-lock-assessment-2026-12-22.md` | media-library | shell | decided | 2026-12-22 | 否 | tauri-shell/src/components/MediaLibraryPanel.tsx；tauri-shell/src/shell/FilesGlobalSearch.tsx；tauri-shell/verify/verify_bug1392_tag_filter_back.cjs |
 | `docs/design/decisions/taskbar-prototype-gate-ng-assessment-2026-12-21.md` | ux | shell | decided | 2026-12-21 | 否 | 原型资产 docs/prototypes/taskbar-status-plugin.html（用户已确认，作为任务栏唯一目标态） |
@@ -448,7 +450,6 @@
 | `docs/design/decisions/tg-ux-implementation-plan.md` | tg | engine+shell | draft | — | 否 | 无 |
 | `docs/design/decisions/tg-ux-tech-assessment.md` | tg | engine+shell | draft | — | 否 | 无 |
 | `docs/design/decisions/tg-workbench-layout-regression-ng-assessment-2026-12-21.md` | tg | shell | decided | 2026-12-21 | 否 | tauri-shell/src/domains/tg/filterCounts.ts；tauri-shell/verify/verify_tg_filter_count_source.cjs；docs/design/specs/feature-tg.md；docs/standards/feature-contract/examples/tg-filter.contract.json |
-| `docs/design/decisions/bin-acceptance-four-regressions-assessment-2026-12-22.md` | ux | shell | draft | 2026-12-22 | 否 | 三视角评审档；bug1391/1394 复报 + bug1396 新建 |
 | `docs/design/decisions/transcode-conversion-redesign-2026-11-03.md` | governance | docs | draft | 2026-11-03 | 否 | 无 |
 | `docs/design/decisions/transcode-jobs-boundary-review-2026-11-03.md` | governance | docs | draft | 2026-11-03 | 否 | 无 |
 | `docs/design/decisions/unified-format-retention-2026-11-08.md` | media-library | engine+shell | draft | 2026-11-08 | 否 | 无（方案待拍板；未改产品代码） |
