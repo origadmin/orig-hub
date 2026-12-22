@@ -1,11 +1,4858 @@
 {
-  "closed": 1040,
+  "closed": 1226,
   "counts": {
-    "LEGACY_NO_FRAME": 1082,
+    "INCONSISTENT": 2,
+    "LEGACY_NO_FRAME": 1351,
+    "LEGACY_STALLED": 1,
+    "STALLED": 4,
     "UNPROVEN": 1
   },
-  "date": "2026-11-20",
+  "date": "2026-12-22",
   "frames": [
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "d31e2c8",
+      "next": null,
+      "num": 1397,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:分析",
+      "status": "OPEN",
+      "title": "BUG-1397: 删除附带内容(PT)连带删除正片集：remove_episode 按集号槽位删除全部 part，非 main 内容未隔离"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "c79ae6e",
+      "next": null,
+      "num": 1396,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:分析",
+      "status": "OPEN",
+      "title": "BUG-1396: 竖屏接横屏顺序播放时横屏被缩小化，且缩小化后下一部无法切换"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "5fc78dc",
+      "next": null,
+      "num": 1395,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:分析",
+      "status": "OPEN",
+      "title": "BUG-1395: 预览动作冲突：主版本预览弹「选择缓存来源」确认框，应各自源预览直接播放"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "c55dea3",
+      "next": null,
+      "num": 1394,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:分析",
+      "status": "OPEN",
+      "title": "BUG-1394: 删集/播放E3X2/删剧误删全局整条逻辑链错乱：对象层级身份缺失"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "a0f5b6d",
+      "next": null,
+      "num": 1393,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:分析",
+      "status": "OPEN",
+      "title": "BUG-1393: 媒体库3改PT后按规则入库正片仍入PT（入库落位路径缺content_type升主，BUG-1172漏路径）"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "394e961",
+      "next": null,
+      "num": 1392,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:分析",
+      "status": "OPEN",
+      "title": "BUG-1392: 媒体库点#标签筛选→进详情→返回后标签丢失、内容锁死无法恢复全量"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "68365a2",
+      "next": null,
+      "num": 1391,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:记录",
+      "status": "OPEN",
+      "title": "BUG-1391: TG 过滤后统计不随过滤收敛（剧集条点进去 0 条、空态谎报全已下载）"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "8a5d95b",
+      "next": null,
+      "num": 1390,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:完成",
+      "status": "OPEN",
+      "title": "BUG-1390: hub 侧 OAuth 2.0 Auth Code + PKCE 第三方授权客户端实现（EE 连接分区/授权面板/上传改造）"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "4e0d838",
+      "next": null,
+      "num": 1389,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:分析",
+      "status": "OPEN",
+      "title": "BUG-1389: 文件管理列表混入大量非下载文件：权限/内容/操作/布局重新设计"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "d7af241",
+      "next": null,
+      "num": 1388,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:验证",
+      "status": "OPEN",
+      "title": "BUG-1388: TG 卡片已缓存状态位置漂移：应按固定尾槽渲染"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "f1f7242",
+      "next": null,
+      "num": 1387,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:验证",
+      "status": "OPEN",
+      "title": "BUG-1387: TG 布局回归：订阅节头拥挤、筛选三行高度不齐、顶部动作按钮未适配大数量"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "bf1e890",
+      "next": null,
+      "num": 1386,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:完成",
+      "status": "OPEN",
+      "title": "BUG-1386: tg-ref plugin config duplicates builtin TG credentials instead of sharing single source"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "a78e99f",
+      "next": null,
+      "num": 1385,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:完成",
+      "status": "OPEN",
+      "title": "BUG-1385: tg-ref reference plugin unusable core listen list ingest flows"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "2c17b0a",
+      "next": null,
+      "num": 1384,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:完成",
+      "status": "OPEN",
+      "title": "BUG-1384: gitbug label tools drop stage label on idempotent transition"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "4332258",
+      "next": null,
+      "num": 1383,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:分析",
+      "status": "OPEN",
+      "title": "BUG-1383: bin/models 运行期模型副本未被交付脚本管理，OCR 路径与规范源分裂"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "025526e",
+      "next": null,
+      "num": 1382,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:完成",
+      "status": "OPEN",
+      "title": "BUG-1382: TG 相册封面 caption 的 EP 提示未继承到视频入库种子，多集编号从 1 起"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "d225769",
+      "next": null,
+      "num": 1381,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:完成",
+      "status": "OPEN",
+      "title": "BUG-1381: FCL 接入后 9 个前端动作模块无机器可读契约（B7 HARD 基线）"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "b4ce911",
+      "next": null,
+      "num": 1380,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:完成",
+      "status": "OPEN",
+      "title": "BUG-1380: 失败 TG 入库任务显示裸内部键 m:chat:msg 与伪文件名，误读为标题识别失败"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "7c86f7e",
+      "next": null,
+      "num": 1379,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:完成",
+      "status": "OPEN",
+      "title": "BUG-1379: hub to studio batch upload channel via plugin"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "b37da38",
+      "next": null,
+      "num": 1378,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:完成",
+      "status": "OPEN",
+      "title": "BUG-1378: 筛选入库目标被上次剧集记忆覆盖，归错剧"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "4ed59ea",
+      "next": null,
+      "num": 1377,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:完成",
+      "status": "OPEN",
+      "title": "BUG-1377: 水印候选缺人工纠正与可信度入口，漏检 xunse.org 无法补录"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "0af60ab",
+      "next": null,
+      "num": 1376,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:完成",
+      "status": "OPEN",
+      "title": "BUG-1376: TG 内容卡重复入库动作且频道流详情缺水印检测入口"
+    },
+    {
+      "codes": [
+        "STALLED"
+      ],
+      "exit": "用户按 CONFIRM.md 第五十一节 Z1–Z2 确认 OK",
+      "has_frame": true,
+      "id": "89f3c39",
+      "next": "等待用户按编号确认，OK 后关闭",
+      "num": 1375,
+      "owner": "AI",
+      "related": "BUG-1374（同批交付）",
+      "repeats": null,
+      "schedule": "2026-12-15",
+      "stage": "stage:完成",
+      "status": "OPEN",
+      "title": "BUG-1375: 摘除来源删除本地字节时文件已不存在仍报 os error 2 失败"
+    },
+    {
+      "codes": [
+        "STALLED"
+      ],
+      "exit": "用户按 CONFIRM.md 第五十节 Z1–Z3 确认 OK",
+      "has_frame": true,
+      "id": "afa7684",
+      "next": "等待用户按编号确认，OK 后关闭",
+      "num": 1374,
+      "owner": "AI",
+      "related": "BUG-1330（其「手动剧不可选」裁定被本单推翻）/ ING-6",
+      "repeats": null,
+      "schedule": "2026-12-15",
+      "stage": "stage:完成",
+      "status": "OPEN",
+      "title": "BUG-1374: 缓存入库无法归入手动创建的已有剧集：存在剧集必须可作为归档目标"
+    },
+    {
+      "codes": [
+        "STALLED"
+      ],
+      "exit": "用户按 CONFIRM.md 第四十九节 Z1–Z3 确认 OK",
+      "has_frame": true,
+      "id": "49ec1dd",
+      "next": "等待用户按编号确认，OK 后关闭",
+      "num": 1373,
+      "owner": "AI",
+      "related": "BUG-1370 / BL15",
+      "repeats": null,
+      "schedule": "2026-12-15",
+      "stage": "stage:完成",
+      "status": "OPEN",
+      "title": "BUG-1373: 水印组合判定与黑水印行标记缺失：黑=污染、白=官方、未知=未定"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "aecbb01",
+      "next": null,
+      "num": 1372,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:完成",
+      "status": "OPEN",
+      "title": "BUG-1372: 播放兼容性提醒反复弹出：应首次自动检测并持久化复用"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "f7298a3",
+      "next": null,
+      "num": 1371,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:验证",
+      "status": "OPEN",
+      "title": "BUG-1371: 后台设置功能开关空转:feature_*未进保存载荷且缺种子键"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "a68f4a9",
+      "next": null,
+      "num": 1370,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:完成",
+      "status": "OPEN",
+      "title": "BUG-1370: 按源把识别出的脏水印状态在入库时写入媒体库条目"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "cd537af",
+      "next": null,
+      "num": 1369,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:验证",
+      "status": "OPEN",
+      "title": "BUG-1369: 后台中文文案批量中英混杂与错误复数 s 污染"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "e2ea68e",
+      "next": null,
+      "num": 1368,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:完成",
+      "status": "OPEN",
+      "title": "BUG-1368: 剧集详情标签区无上限挤占下方选集——固定2行+展开"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "5dbc7d0",
+      "next": null,
+      "num": 1367,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:分析",
+      "status": "OPEN",
+      "title": "BUG-1367: 选择浮条位置与功能设计错误——视口居中压状态栏、内容是选择控件而非动作"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "7b0bda3",
+      "next": null,
+      "num": 1366,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:验证",
+      "status": "OPEN",
+      "title": "BUG-1366: 上传审核缺按角色免审 admin/editor 重复审核"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "2829484",
+      "next": null,
+      "num": 1365,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:验证",
+      "status": "OPEN",
+      "title": "BUG-1365: 上传转码终态绕过 review_mode 审核策略致 manual 失效"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "c5fb8ea",
+      "next": null,
+      "num": 1364,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:完成",
+      "status": "OPEN",
+      "title": "BUG-1364: 订阅分组仍是四行且全部/未分组逻辑冲突（应为三组+收藏快捷入口）"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "d22c5f7",
+      "next": null,
+      "num": 1363,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:分析",
+      "status": "OPEN",
+      "title": "BUG-1363: 同样的动作按钮在引擎下载行与TG入库行排出两种顺序"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "6d4967e",
+      "next": null,
+      "num": 1362,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:分析",
+      "status": "OPEN",
+      "title": "BUG-1362: 未入库行展示OCR水印文字且入库前弹确认，应只展示黑水印且不影响入库"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "bfbadd0",
+      "next": null,
+      "num": 1361,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:分析",
+      "status": "OPEN",
+      "title": "BUG-1361: 同集来源双数据双标准双显示，来源唯一性缺失"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "f0529bf",
+      "next": null,
+      "num": 1360,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:完成",
+      "status": "OPEN",
+      "title": "BUG-1360: 收集规则标题栏动作行元素过载且状态与结果重复输出"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "67b22eb",
+      "next": null,
+      "num": 1359,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:分析",
+      "status": "OPEN",
+      "title": "BUG-1359: 收集规则点击后顺序变更，违背进入→点击→顺序不变"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "73407e3",
+      "next": null,
+      "num": 1358,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:分析",
+      "status": "OPEN",
+      "title": "BUG-1358: 单视频移动集变成整集视频迁移"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "ffc5fbf",
+      "next": null,
+      "num": 1357,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:分析",
+      "status": "OPEN",
+      "title": "BUG-1357: 本集图组大量错误图片无法删除且无回退保底"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "db6ec49",
+      "next": null,
+      "num": 1356,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:分析",
+      "status": "OPEN",
+      "title": "BUG-1356: 附带内容无选择功能却进入播放列表"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "0458163",
+      "next": null,
+      "num": 1355,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:分析",
+      "status": "OPEN",
+      "title": "BUG-1355: 判据夹具污染真实媒体库，出现莫名其妙的择优测试视频"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "a25d088",
+      "next": null,
+      "num": 1354,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:分析",
+      "status": "OPEN",
+      "title": "BUG-1354: episode aggregation missing season, no batch watermark probe, compare panel conflicts with ingest"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "434cc87",
+      "next": null,
+      "num": 1353,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:分析",
+      "status": "OPEN",
+      "title": "BUG-1353: new green badge no longer floats newest rule to top"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "f39006f",
+      "next": null,
+      "num": 1352,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:分析",
+      "status": "OPEN",
+      "title": "BUG-1352: watermark list state not driving dirty verdict — semantic conflict"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "f389873",
+      "next": null,
+      "num": 1351,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:分析",
+      "status": "OPEN",
+      "title": "BUG-1351: watermark color semantics, watermark text as content identity, and ingest acceptance gate missing"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "905597b",
+      "next": null,
+      "num": 1350,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:分析",
+      "status": "OPEN",
+      "title": "BUG-1350: TG clean source preference flow missing"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "c3692d2",
+      "next": null,
+      "num": 1349,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:分析",
+      "status": "OPEN",
+      "title": "BUG-1349: watermark group probe and watermark list config missing"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "049b944",
+      "next": null,
+      "num": 1348,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:分析",
+      "status": "OPEN",
+      "title": "BUG-1348: 判据改了但 git-bug 事实源没改：实体正文仍留双列确认表"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "c430cbf",
+      "next": null,
+      "num": 1347,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:完成",
+      "status": "OPEN",
+      "title": "BUG-1347: 检查清单两列被错误赋予签字人语义，正确语义是同一检查项的修复前/修复后"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "40aee6e",
+      "next": null,
+      "num": 1346,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:分析",
+      "status": "OPEN",
+      "title": "BUG-1346: 检查清单 v2 四不像：两个未判勾选格无法回答确认与否、OK 还是 NG"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "5592fdf",
+      "next": null,
+      "num": 1345,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:完成",
+      "status": "OPEN",
+      "title": "BUG-1345: 重新下载链路真机崩溃：0B 文件标已完成/已校验、状态与块详情抖动、按钮几何不一致"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "b147c1c",
+      "next": null,
+      "num": 1344,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:完成",
+      "status": "OPEN",
+      "title": "BUG-1344: 侧栏水印文字检测插件页 404：插件无声明式 UI 却作为页面入口呈现"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "3dff4f4",
+      "next": null,
+      "num": 1343,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:完成",
+      "status": "OPEN",
+      "title": "BUG-1343: 状态判据缺失：未做写入/读取/提交派生三查即虚构状态冲突并引入 NG 态"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "229638b",
+      "next": null,
+      "num": 1342,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:分析",
+      "status": "OPEN",
+      "title": "BUG-1342: 水印黑名单无配置入口：仅条目编辑弹窗内嵌，预检与全局设置均无"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "f037e2f",
+      "next": null,
+      "num": 1341,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:分析",
+      "status": "OPEN",
+      "title": "BUG-1341: 入库前预检帧图片不可查看：dataUrl 为空只渲染问号"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "915e2ce",
+      "next": null,
+      "num": 1340,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:分析",
+      "status": "OPEN",
+      "title": "BUG-1340: 水印识别恒 502：插件回 ok=false，预检因此不产出水印标识"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "1045956",
+      "next": null,
+      "num": 1339,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:完成",
+      "status": "OPEN",
+      "title": "BUG-1339: 检查清单不可判定：无 OK/NG 列、无确认前/后双态、无全绿异常守卫"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "42f9a7d",
+      "next": null,
+      "num": 1338,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:完成",
+      "status": "OPEN",
+      "title": "BUG-1338: AGENTS.md 结构失序：3 处死链、1 处同节互斥、体量失衡 35% 集中在缺陷章节"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "38a033b",
+      "next": null,
+      "num": 1337,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:确定",
+      "status": "OPEN",
+      "title": "BUG-1337: CheckList 规则缺失：BUG 无逐分支检查清单"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "550cc8e",
+      "next": null,
+      "num": 1336,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:完成",
+      "status": "OPEN",
+      "title": "BUG-1336: TG 插件 restart 500 exit 5：migrations 23s 逼近 30s 启动窗口+stderr 证据被轮次截断+路径分隔符混用"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "b144232",
+      "next": null,
+      "num": 1335,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:完成",
+      "status": "OPEN",
+      "title": "BUG-1335: 下载优先级设置无效：前端展示排序不含 priority"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "04aa3e0",
+      "next": null,
+      "num": 1334,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:完成",
+      "status": "OPEN",
+      "title": "BUG-1334: 媒体库搜索标签：退格删除、字号放大、去掉 # 前缀"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "0d05f88",
+      "next": null,
+      "num": 1333,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:完成",
+      "status": "OPEN",
+      "title": "BUG-1333: TG 订阅频道搜索框视觉高度过小需调整"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "8f0b3b2",
+      "next": null,
+      "num": 1332,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:完成",
+      "status": "OPEN",
+      "title": "BUG-1332: 批量入库组→视频层级排序与集号传递递归错误"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "ef89628",
+      "next": null,
+      "num": 1331,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:完成",
+      "status": "OPEN",
+      "title": "BUG-1331: TG 卡片标题误用视频文件名 proc_2.mp4：标题只应来自消息组标题/内容"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "4f2a347",
+      "next": null,
+      "num": 1330,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:完成",
+      "status": "OPEN",
+      "title": "BUG-1330: 缓存入库选手动创建剧集后提交才报错：归档目标应在选择时即不可表达"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "5720e06",
+      "next": null,
+      "num": 1329,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:方案评审",
+      "status": "OPEN",
+      "title": "BUG-1329: 跳过入库按钮语义与字面冲突，用户看不懂用途"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "fe37621",
+      "next": null,
+      "num": 1328,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:完成",
+      "status": "OPEN",
+      "title": "BUG-1328: 视频格式探测失败后播放停在空源等待"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "0d9f2e0",
+      "next": null,
+      "num": 1327,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:完成",
+      "status": "OPEN",
+      "title": "BUG-1327: 新建下载任务缺少文件存在重名处理：静默改名用户不可见"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "1b255bc",
+      "next": null,
+      "num": 1326,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:完成",
+      "status": "OPEN",
+      "title": "BUG-1326: 下载缺少任务→文件绑定：成品文件与媒体库条目无法从任务追溯"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "2b82ad8",
+      "next": null,
+      "num": 1325,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:完成",
+      "status": "OPEN",
+      "title": "BUG-1325: 下载缺少重新下载按钮：已完成/损坏文件无法作废旧字节从头重下"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "db4f779",
+      "next": null,
+      "num": 1324,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:完成",
+      "status": "OPEN",
+      "title": "BUG-1324: TG 命中行展开后「在 TG 中查看」重复渲染 + 状态栏铃铛角标顶部被裁切"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "7ca365c",
+      "next": null,
+      "num": 1323,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:验证",
+      "status": "OPEN",
+      "title": "BUG-1323: 断点续传只按文件长度认进度：不同版本同文件名互相污染，下载完成但文件损坏"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "ff4dc45",
+      "next": null,
+      "num": 1322,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:分析",
+      "status": "OPEN",
+      "title": "BUG-1322: 内容根目录职责无序：中转/转码残留 + 判据夹具污染真实内容根"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "802b088",
+      "next": null,
+      "num": 1321,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:分析",
+      "status": "OPEN",
+      "title": "BUG-1321: OHC 目录新旧格式混存：16 个 schema=2 存量索引 54/61 集引用断链"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "3a152c5",
+      "next": null,
+      "num": 1320,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:验证",
+      "status": "OPEN",
+      "title": "BUG-1320: 下载新建弹窗三处逻辑倒置：保存目录取平台默认C盘、代理项只读占位、CDN块无视前置常显"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "5b2cea0",
+      "next": null,
+      "num": 1319,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:验证",
+      "status": "OPEN",
+      "title": "BUG-1319: TG range reads short and precheck cannot extract frames"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "0a8cae0",
+      "next": null,
+      "num": 1318,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:完成",
+      "status": "OPEN",
+      "title": "BUG-1318: 媒体库详情编辑雪碧图看不清且点帧无法确认起止：需与绿条按时间比率对齐"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "6a0d557",
+      "next": null,
+      "num": 1317,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:完成",
+      "status": "CLOSED",
+      "title": "BUG-1317: 摘除备用源 deleteLocal=1 被 axum 400 拒绝，本地内容删除不执行"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "7b94cc3",
+      "next": null,
+      "num": 1316,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:完成",
+      "status": "CLOSED",
+      "title": "BUG-1316: 入库预检 502（daemon 4s 超时误报 unreachable）且水印抽帧全 unknown"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "8c3f35d",
+      "next": null,
+      "num": 1315,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:完成",
+      "status": "CLOSED",
+      "title": "BUG-1315: 收集规则点击后默认全选应改为默认不选"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "3959654",
+      "next": null,
+      "num": 1314,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:完成",
+      "status": "CLOSED",
+      "title": "BUG-1314: 卡片展开后同一功能按钮重复且位置漂移"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "e60a8e9",
+      "next": null,
+      "num": 1313,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:完成",
+      "status": "CLOSED",
+      "title": "BUG-1313: 收藏链接内容展开后渲染双重卡片"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "1008d0a",
+      "next": null,
+      "num": 1312,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:完成",
+      "status": "CLOSED",
+      "title": "BUG-1312: 订阅频道搜索(scope标签与输入框)应缩减为一行"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "3893b1f",
+      "next": null,
+      "num": 1311,
+      "owner": null,
+      "related": "BUG-1310（L5 真栈验证时首次暴露，但不是其产品代码缺陷）",
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:验证",
+      "status": "OPEN",
+      "title": "BUG-1311: Release daemon cannot start orig-tg child on 19787"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "a45711e",
+      "next": null,
+      "num": 1310,
+      "owner": null,
+      "related": "BUG-981（入库不探可播性）、BUG-1302/1303（生成图清晰度）、BUG-1230（雪碧图时间轴水印候选）、BUG-756/758（码率体积）",
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:验证",
+      "status": "OPEN",
+      "title": "BUG-1310: 入库下载前看不到媒体真实信息（水印/清晰度/码流/格式）"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "5dfd3e1",
+      "next": null,
+      "num": 1309,
+      "owner": null,
+      "related": "BUG-1307（同组未匹配成员被当命中）、BUG-1194（筛选 chip 精确化）、BUG-925",
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:验证",
+      "status": "OPEN",
+      "title": "BUG-1309: TG 筛选匹配口径回退为「匹配文件名」"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "6686e4f",
+      "next": null,
+      "num": 1308,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:记录",
+      "status": "OPEN",
+      "title": "BUG-1308: 媒体库搜索 chip 与输入框重叠，收藏视图无输入框无法过滤"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "663cfe9",
+      "next": null,
+      "num": 1307,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:记录",
+      "status": "OPEN",
+      "title": "BUG-1307: TG 筛选命中把同组未匹配成员当作命中展示"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "3c7d3bd",
+      "next": null,
+      "num": 1306,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:验证",
+      "status": "OPEN",
+      "title": "BUG-1306: 剧集详情动作条与组缺口提示未正向设计，空间与逻辑链均需重判"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "e8eb72d",
+      "next": null,
+      "num": 1305,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:记录",
+      "status": "OPEN",
+      "title": "BUG-1305: 底栏状态与后台任务控制面未标准化，下载工具栏暂停/开始无闭环"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "4204219",
+      "next": null,
+      "num": 1304,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:记录",
+      "status": "OPEN",
+      "title": "BUG-1304: 配置端点归口缺失，媒体库预览设置挂在 media 域无权威映射"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "1bc4a10",
+      "next": null,
+      "num": 1303,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:完成",
+      "status": "OPEN",
+      "title": "BUG-1303: 媒体库同视频同参数生成图清晰度不一致"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "b254cc7",
+      "next": null,
+      "num": 1302,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:完成",
+      "status": "OPEN",
+      "title": "BUG-1302: 媒体库生图质量配置、播放区间雪碧图浏览与后台任务化"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "5100ecd",
+      "next": null,
+      "num": 1301,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:分析",
+      "status": "OPEN",
+      "title": "BUG-1301: 选帧浏览图被裁切且生成图清晰度不足（雪碧图单格映射与分辨率）"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "712bea7",
+      "next": null,
+      "num": 1300,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:完成",
+      "status": "OPEN",
+      "title": "BUG-1300: 基础逻辑回归：查询命中无入库入口、换图选中帧与落库帧不一致"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "bf92236",
+      "next": null,
+      "num": 1299,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:记录",
+      "status": "OPEN",
+      "title": "BUG-1299: 播放时间分母跨集残留：显示上一集时长"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "4d7619c",
+      "next": null,
+      "num": 1298,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:完成",
+      "status": "OPEN",
+      "title": "BUG-1298: 在 TG 中查看跳转焦点被自身 effect 的依赖churn取消"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "38c95be",
+      "next": null,
+      "num": 1297,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:完成",
+      "status": "OPEN",
+      "title": "BUG-1297: 下载行完成徽标与右侧三按钮高度不齐"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "5356e98",
+      "next": null,
+      "num": 1296,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:完成",
+      "status": "OPEN",
+      "title": "BUG-1296: 去媒体库查看只跳到剧集墙，剧集详情打不开"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "6c41571",
+      "next": null,
+      "num": 1295,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:完成",
+      "status": "OPEN",
+      "title": "BUG-1295: 切集瞬间活动槽仍指向旧集：视频切集后台残留播放"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "0b0bdfc",
+      "next": null,
+      "num": 1294,
+      "owner": null,
+      "related": "BUG-334 / BUG-254 / BUG-240 / BUG-250 / BUG-1035 / BUG-132（同一族「无字节条目混入浏览面」，全部 CLOSED ⇒ **本单是复发**）",
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:验证",
+      "status": "OPEN",
+      "title": "BUG-1294: 入库在字节未落盘时就登记剧集/分集：83 分集 / 44 剧集零可播字节混入浏览面"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "edc7f39",
+      "next": null,
+      "num": 1293,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:分析",
+      "status": "OPEN",
+      "title": "BUG-1293: 下载缺磁盘保护：逐 chunk 透传写盘无大缓冲，写放大待治理"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "b8cb09f",
+      "next": null,
+      "num": 1292,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:完成",
+      "status": "OPEN",
+      "title": "BUG-1292: 监控频道 +XXX 单调累计至 4 万余：需要可重置统计起点/时间窗"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "7524aec",
+      "next": null,
+      "num": 1291,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:记录",
+      "status": "OPEN",
+      "title": "BUG-1291: OHC 完成定义与判据写窄复发：局部绿但用户可见层错（BUG-1210 CLOSED 后同类复现）"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "074202f",
+      "next": null,
+      "num": 1290,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:记录",
+      "status": "OPEN",
+      "title": "BUG-1290: OHC 播放未走 schema=3 自身源：打包入口 A/B 与 schema=2 兼容读双重分叉"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "aff3b7e",
+      "next": null,
+      "num": 1289,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:完成",
+      "status": "OPEN",
+      "title": "BUG-1289: OHC 归属标显示长文案而非「OHC」固定标：状态位未登记且判据只查存在"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "13ab9ca",
+      "next": null,
+      "num": 1288,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:完成",
+      "status": "OPEN",
+      "title": "BUG-1288: 已裁定的自动计算第五模式从未实现，导致入库编号反复选错"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "9a6598b",
+      "next": null,
+      "num": 1287,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:完成",
+      "status": "OPEN",
+      "title": "BUG-1287: 只看XXX 筛选开关文案冗余，文案门禁缺少开关语义规则"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "524ed5e",
+      "next": null,
+      "num": 1286,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:完成",
+      "status": "OPEN",
+      "title": "BUG-1286: 收集规则列表缺进入时按新消息置顶排序，已读后顺序稳定语义未落实"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "8022039",
+      "next": null,
+      "num": 1285,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:完成",
+      "status": "OPEN",
+      "title": "BUG-1285: 收集规则节头与底栏线条随滚动移动，应固定"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "c9077f4",
+      "next": null,
+      "num": 1284,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:完成",
+      "status": "OPEN",
+      "title": "BUG-1284: TG 筛选命中卡双边框与新旧命中配色不统一"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "f320c28",
+      "next": null,
+      "num": 1283,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:分析",
+      "status": "OPEN",
+      "title": "BUG-1283: Omake/special episodes have no defined storage slot in series model"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "8deb612",
+      "next": null,
+      "num": 1282,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:分析",
+      "status": "OPEN",
+      "title": "BUG-1282: git-bug closure drift: CLOSED entities keep pre-close stage labels"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "77d706b",
+      "next": null,
+      "num": 1281,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:分析",
+      "status": "OPEN",
+      "title": "BUG-1281: Design docs: invalid statuses and stale index leave documents unmanaged"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "87d6ce6",
+      "next": null,
+      "num": 1280,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:验证",
+      "status": "OPEN",
+      "title": "BUG-1280: 收集规则命中列表缺少「已入库」过滤，修正归属需从几万条里猜"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "f798f3c",
+      "next": null,
+      "num": 1279,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:完成",
+      "status": "CLOSED",
+      "title": "BUG-1279: custom marks and verdict are mutually exclusive"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "050e665",
+      "next": null,
+      "num": 1278,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:验证",
+      "status": "OPEN",
+      "title": "BUG-1278: 切换视频后空闲槽继续播放，前一个视频仍在后台出声"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "bab52a6",
+      "next": null,
+      "num": 1277,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:验证",
+      "status": "OPEN",
+      "title": "BUG-1277: 播放调试开关点击卡顿约 5 秒：trace 热路径整环重写 localStorage"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "052a1ac",
+      "next": null,
+      "num": 1276,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:完成",
+      "status": "OPEN",
+      "title": "BUG-1276: 剧集详情把组清单未归位内容报成「缺 N 条」告警弹窗"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "4a06798",
+      "next": null,
+      "num": 1275,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:分析",
+      "status": "OPEN",
+      "title": "BUG-1275: 收集规则状态徽标无统一几何规范：有更新12px/已停止11px，视觉割裂"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "e5a652b",
+      "next": null,
+      "num": 1274,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:分析",
+      "status": "OPEN",
+      "title": "BUG-1274: 标记缺自定义项：浮层只有预设两态，无输入→列表→显示"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "3b37d5b",
+      "next": null,
+      "num": 1273,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:分析",
+      "status": "OPEN",
+      "title": "BUG-1273: 收集规则状态在活动行与历史行重复显示"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "dbee57b",
+      "next": null,
+      "num": 1272,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:分析",
+      "status": "OPEN",
+      "title": "BUG-1272: 功能标记与自定义标签混在同一浮层，保存语义混乱"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "d622fe3",
+      "next": null,
+      "num": 1271,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:完成",
+      "status": "OPEN",
+      "title": "BUG-1271: 功能标记按钮与同排动作高度不一致（36px vs 21px）"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "9230fbe",
+      "next": null,
+      "num": 1270,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:记录",
+      "status": "OPEN",
+      "title": "BUG-1270: 下载行「入库中」徽标与取消/删除动作不在同一基线"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "5f358e1",
+      "next": null,
+      "num": 1269,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:完成",
+      "status": "OPEN",
+      "title": "BUG-1269: TG 收藏里的 t.me 链接无法透传缓存（自动/手动路径待分清）"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "b86fe50",
+      "next": null,
+      "num": 1268,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:记录",
+      "status": "OPEN",
+      "title": "BUG-1268: 雪碧图派生浏览图隐式成为剧集封面，换图候选却不含该图"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "ac91679",
+      "next": null,
+      "num": 1267,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:完成",
+      "status": "OPEN",
+      "title": "BUG-1267: 修正归属未下沉到 TG 卡片共享模板：频道流/搜索命中面缺失，同一模板出现多种显示结果"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "430bcaa",
+      "next": null,
+      "num": 1266,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:完成",
+      "status": "OPEN",
+      "title": "BUG-1266: 功能标记浮层在常见窗口尺寸下溢出视口，下半截（标签/应用）不可见"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "1d824f0",
+      "next": null,
+      "num": 1265,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:完成",
+      "status": "OPEN",
+      "title": "BUG-1265: 批量修复引发根源性破坏，需冻结跨模块搬移"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "74f2efc",
+      "next": null,
+      "num": 1264,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:完成",
+      "status": "OPEN",
+      "title": "BUG-1264: 媒体来源域功能标记能力被整体破坏"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "49383bd",
+      "next": null,
+      "num": 1263,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:完成",
+      "status": "OPEN",
+      "title": "BUG-1263: 修正归属显示判据不唯一，同模板出现两种结果"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "569d77a",
+      "next": null,
+      "num": 1262,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:完成",
+      "status": "OPEN",
+      "title": "BUG-1262: 修正归属跨模块混入剧集详情来源行，与功能标记职责混乱"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "a0c3aa3",
+      "next": null,
+      "num": 1261,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:完成",
+      "status": "OPEN",
+      "title": "BUG-1261: 剧集详情组缺口与缓存缺失通知乱跳"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "1368185",
+      "next": null,
+      "num": 1260,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:完成",
+      "status": "OPEN",
+      "title": "BUG-1260: 启动加载缓慢仍在，骨架页停在等待下载引擎就绪"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "1dbe583",
+      "next": null,
+      "num": 1259,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:完成",
+      "status": "OPEN",
+      "title": "BUG-1259: 剧集详情来源区严重回退：文件大小缺失、主版本无内容动作、修正归属缺失且功能标记占位"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "ec7b0cf",
+      "next": null,
+      "num": 1258,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:完成",
+      "status": "OPEN",
+      "title": "BUG-1258: TG 链接卡缺少修正归属入口，已入库内容无法改归属"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "da54385",
+      "next": null,
+      "num": 1257,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:完成",
+      "status": "OPEN",
+      "title": "BUG-1257: TG 收集规则把状态当清除：newHits=0 全部移出列表导致功能断层"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "0485673",
+      "next": null,
+      "num": 1256,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:分析",
+      "status": "OPEN",
+      "title": "BUG-1256: TG 采集规则行「已读」徽标漏 hover 让位，动作层按钮压住文字"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "bf6a069",
+      "next": null,
+      "num": 1255,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:记录",
+      "status": "OPEN",
+      "title": "BUG-1255: 分集行缓存优先按钮嵌套在整行可点 button 内（HTML 非法嵌套）"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "0aed19d",
+      "next": null,
+      "num": 1254,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:记录",
+      "status": "OPEN",
+      "title": "BUG-1254: 来源行功能标记入口写死为标脏按钮，缺少多配置功能标记（WM4）"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "5130c42",
+      "next": null,
+      "num": 1253,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:记录",
+      "status": "OPEN",
+      "title": "BUG-1253: api/tg/monitor/filters 单次 8.7-19.8s，规则列表逐条前导通配 LIKE 全表 COUNT"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "01b6e2c",
+      "next": null,
+      "num": 1252,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:记录",
+      "status": "OPEN",
+      "title": "BUG-1252: api/config 混装运行状态，配置端点与状态端点职责未分离"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "ed40284",
+      "next": null,
+      "num": 1251,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:验证",
+      "status": "OPEN",
+      "title": "BUG-1251: TG 面板数据获取无读写分层：打开即并发拉五端点、15 次请求中 3 次悬挂"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "938cf6d",
+      "next": null,
+      "num": 1250,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:验证",
+      "status": "OPEN",
+      "title": "BUG-1250: 水印功能在媒体库日常路径不可达，2234 条 hasWatermark 全 false"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "16f9429",
+      "next": null,
+      "num": 1249,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:记录",
+      "status": "OPEN",
+      "title": "BUG-1249: 花絮/PT/omake 视频无法浏览：非正片被排除出常规浏览路径"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "d548ee4",
+      "next": null,
+      "num": 1248,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:记录",
+      "status": "OPEN",
+      "title": "BUG-1248: 媒体库异常视频：空标题 ref=0:0 实体与水印字段互相矛盾"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "e9afb95",
+      "next": null,
+      "num": 1247,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:记录",
+      "status": "OPEN",
+      "title": "BUG-1247: 媒体库视频重复：同一字节从不同 TG 消息重复入库，39 组多出 46 条"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "d95316f",
+      "next": null,
+      "num": 1246,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:分析",
+      "status": "OPEN",
+      "title": "BUG-1246: 插件注册表 running 与真实进程状态不一致，违反数据唯一性"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "d8f808f",
+      "next": null,
+      "num": 1245,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:方案评审",
+      "status": "OPEN",
+      "title": "BUG-1245: Telegram 插件化未达功能对等：35 端点 vs 8 端点，缺 mutate/queue/session 表达力"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "ed2739e",
+      "next": null,
+      "num": 1244,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:验证",
+      "status": "OPEN",
+      "title": "BUG-1244: dev 测试流程越权：规则把 dev 栈启动/编译/真栈验证写成用户职责"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "ac3d1a7",
+      "next": null,
+      "num": 1243,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:验证",
+      "status": "OPEN",
+      "title": "BUG-1243: 坏图无保底回退：加载失败直接裸露浏览器破图 ICON"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "4cf7da7",
+      "next": null,
+      "num": 1242,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:验证",
+      "status": "OPEN",
+      "title": "BUG-1242: 文案二次说明：状态词与原因词同义并列（「未生成 未生成浏览图」），项目大量存在"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "ddefb25",
+      "next": null,
+      "num": 1241,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:完成",
+      "status": "OPEN",
+      "title": "BUG-1241: 剧集详情仍有四行工具菜单超出二行上限（第三次提出，待锁定收口方式）"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "8d82ae1",
+      "next": null,
+      "num": 1240,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:完成",
+      "status": "OPEN",
+      "title": "BUG-1240: NG 重开：更换本集主图选视频后画面不变（只写 posterItemId 缺 posterFrameIndex）"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "f61b8fc",
+      "next": null,
+      "num": 1239,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:完成",
+      "status": "OPEN",
+      "title": "BUG-1239: 配置语言切换只有中英两项，「列表多语言切换」含义待澄清"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "bbccd02",
+      "next": null,
+      "num": 1238,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:完成",
+      "status": "OPEN",
+      "title": "BUG-1238: 浏览图生成面板说明中英混搭、内容重复、逻辑混乱，英文技术串裸渲染"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "a0e72d8",
+      "next": null,
+      "num": 1237,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:完成",
+      "status": "OPEN",
+      "title": "BUG-1237: 启动期复用 stale daemon 导致运行期失联并弹「下载引擎曾意外中断，已自动恢复」"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "0c93ae9",
+      "next": null,
+      "num": 1236,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:验证",
+      "status": "OPEN",
+      "title": "BUG-1236: 更换主图选图失效且验收静态假绿架构偏离"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "3e75cee",
+      "next": null,
+      "num": 1235,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:分析",
+      "status": "OPEN",
+      "title": "BUG-1235: 界面说明文案越权暴露实现规则字段与英文技术串"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "ed3b463",
+      "next": null,
+      "num": 1234,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:分析",
+      "status": "OPEN",
+      "title": "BUG-1234: 后端标题出口 clean_title 清洗与 EPnn 强制改写越权"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "44a3b9c",
+      "next": null,
+      "num": 1233,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:分析",
+      "status": "OPEN",
+      "title": "BUG-1233: 显示层标题节点被追加派生集号剧名技术串并清空原文"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "4bd8359",
+      "next": null,
+      "num": 1232,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:完成",
+      "status": "OPEN",
+      "title": "BUG-1232: 全域扫描显示字段越权改写用户内容原文的点并逐域建档"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "a0bade4",
+      "next": null,
+      "num": 1231,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:完成",
+      "status": "OPEN",
+      "title": "BUG-1231: TG 筛选单元标题被 M15 越权改写为清洗剧名+集号，破坏标题=TG内容标题不变量"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "2327de3",
+      "next": null,
+      "num": 1230,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:关闭",
+      "status": "CLOSED",
+      "title": "BUG-1230: 后端：基于雪碧图时间轴的水印候选检测与人工裁定落库"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "3ddb23b",
+      "next": null,
+      "num": 1229,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:关闭",
+      "status": "CLOSED",
+      "title": "BUG-1229: 下载行标题过长把「完成」徽标挤成竖排两行（rounded-full 撑成椭圆）"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "0706b9a",
+      "next": null,
+      "num": 1228,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:关闭",
+      "status": "CLOSED",
+      "title": "BUG-1228: 底部状态栏上方出现莫名绿线（BUG-004 聚合进度条 100% 满宽）"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "7e47040",
+      "next": null,
+      "num": 1227,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:关闭",
+      "status": "CLOSED",
+      "title": "BUG-1227: TG 只看缺失不可精确筛选：单元标题无集号，开关塞副条撑高布局"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "cc51956",
+      "next": null,
+      "num": 1226,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:关闭",
+      "status": "CLOSED",
+      "title": "BUG-1226: Telegram 面板点击后首屏空白卡死：health 门槛串行前置，538 频道分 3 页拉取"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "e69144c",
+      "next": null,
+      "num": 1225,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:关闭",
+      "status": "CLOSED",
+      "title": "BUG-1225: 媒体库次工具栏下拉 px 不统一（h-7 + 11px 不在 style.md 刻度内）"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "bce94eb",
+      "next": null,
+      "num": 1224,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:关闭",
+      "status": "CLOSED",
+      "title": "BUG-1224: 浏览图与雪碧图同排尺寸不一致（96px vs 40px，宽度随源比例漂移）"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "c62fc01",
+      "next": null,
+      "num": 1223,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:关闭",
+      "status": "CLOSED",
+      "title": "BUG-1223: 下载完成但媒体库详情仍显示未缓存"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "ce8bb54",
+      "next": null,
+      "num": 1222,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:关闭",
+      "status": "CLOSED",
+      "title": "BUG-1222: 下载状态乱跳与高频失败：活体时间假读数、进度不落库、解析超时判死"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "1232257",
+      "next": null,
+      "num": 1221,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:关闭",
+      "status": "CLOSED",
+      "title": "BUG-1221: 重试无效且绿标与错误徽标并存：探测阻断、状态双写与前端静默吞 502"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "0e29b09",
+      "next": null,
+      "num": 1220,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:关闭",
+      "status": "CLOSED",
+      "title": "BUG-1220: 三阶段排序夹带恢复已撤销的阶段标题行（截图「暂停 / 错误 16」）"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "32d0e34",
+      "next": null,
+      "num": 1219,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:关闭",
+      "status": "CLOSED",
+      "title": "BUG-1219: 缓存入库编号双真源：组预览 EP16 与弹窗「标题无集号/落位 EP18」互相矛盾"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "7572eef",
+      "next": null,
+      "num": 1218,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:关闭",
+      "status": "CLOSED",
+      "title": "BUG-1218: TG 参考插件能力降级：端口冲突刷屏 + 实现与声明矛盾 + 接口缺口"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "4a26029",
+      "next": null,
+      "num": 1217,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:关闭",
+      "status": "CLOSED",
+      "title": "BUG-1217: 启动变慢：daemon state built 从 306ms 涨到 8-15 秒且无分段日志"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "ec515bd",
+      "next": null,
+      "num": 1216,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:关闭",
+      "status": "CLOSED",
+      "title": "BUG-1216: 发布目录 bin 再生产物：thumb-cache 漂移 + download-engine.toml 位置与配置分层错误"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "1d4cea3",
+      "next": null,
+      "num": 1215,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:关闭",
+      "status": "CLOSED",
+      "title": "BUG-1215: 换图器取帧不可用：未生成集灰块无出路、雪碧图缩略图40px、每集仅中间帧不可挑"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "e2683ac",
+      "next": null,
+      "num": 1214,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:关闭",
+      "status": "CLOSED",
+      "title": "BUG-1214: 下载列表未排序：三阶段分区后桶内无时间倒序，排队与在传混为『下载中』"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "f3752f5",
+      "next": null,
+      "num": 1213,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:关闭",
+      "status": "CLOSED",
+      "title": "BUG-1213: 下载失败态用绿色进度条且无失败原因；新建下载弹窗设置项排版未按开关一行重排"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "6d8ca05",
+      "next": null,
+      "num": 1212,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:关闭",
+      "status": "CLOSED",
+      "title": "BUG-1212: 生成浏览图面板的浏览图 poster 点不开（图片1能看其他看不了）"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "8bfdb5c",
+      "next": null,
+      "num": 1211,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:关闭",
+      "status": "CLOSED",
+      "title": "BUG-1211: TG 面板两处排版回退：命中卡片「在 TG 中查看」脱离卡片、收集规则检索框被裁切且无清空键"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "02099e5",
+      "next": null,
+      "num": 1210,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:关闭",
+      "status": "CLOSED",
+      "title": "BUG-1210: OHC 单文件合集挂 stage:完成 但用户可见层零交付：完成定义失守致诉求被无视"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "10ad6c5",
+      "next": null,
+      "num": 1209,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:分析",
+      "status": "OPEN",
+      "title": "BUG-1209: OHC 打包设置零实现：格式/标准/清晰度/码流等设置第N次提出仍无任何处置"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "4cad48c",
+      "next": null,
+      "num": 1208,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:关闭",
+      "status": "CLOSED",
+      "title": "BUG-1208: OHC 视频详情页无归属标记：无法判断源条目是否已打包进单文件合集"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "f70b7b6",
+      "next": null,
+      "num": 1207,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:关闭",
+      "status": "CLOSED",
+      "title": "BUG-1207: 插件在线流播放第N次回退 + 播放器崩溃/APP卡死 + Out of Memory"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "aee54a9",
+      "next": null,
+      "num": 1206,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:关闭",
+      "status": "CLOSED",
+      "title": "BUG-1206: 浏览图面板产物事实与显示状态分裂"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "d7ecb4c",
+      "next": null,
+      "num": 1205,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:关闭",
+      "status": "CLOSED",
+      "title": "BUG-1205: 浏览图生成 JPEG 编码绕过 RGBA 转换出口"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "3445ec0",
+      "next": null,
+      "num": 1204,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:关闭",
+      "status": "CLOSED",
+      "title": "BUG-1204: 多选内容入库部分内容脱离选中剧集单独成剧"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "5d66ea7",
+      "next": null,
+      "num": 1203,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:关闭",
+      "status": "CLOSED",
+      "title": "BUG-1203: 标题栏置顶钉子分组与背景压住标题"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "2b5ad85",
+      "next": null,
+      "num": 1202,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:关闭",
+      "status": "CLOSED",
+      "title": "BUG-1202: 播放区间新增错误地插在前面而非追加到尾部"
+    },
+    {
+      "codes": [],
+      "exit": "M6 三项真栈几何与标题判据全 PASS（含 C5 真栈测量）+ 用户按编号确认",
+      "has_frame": true,
+      "id": "68b8dd6",
+      "next": "用户启动 dev 栈后重跑 verify_bug668_filter_row_space.cjs 让 C5 从 SKIP 转 PASS；release build 后交用户双击验收",
+      "num": 1201,
+      "owner": "AI",
+      "related": "BUG-900 / BUG-668 / BUG-1203",
+      "repeats": "2",
+      "schedule": "2026-11-30",
+      "stage": "stage:关闭",
+      "status": "CLOSED",
+      "title": "BUG-1201: 一键生成雪碧图/视频抽帧浏览图（显式入口需求）"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "6dcfb9a",
+      "next": null,
+      "num": 1200,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:关闭",
+      "status": "CLOSED",
+      "title": "BUG-1200: 缓存任务归属与重启恢复割裂：TG 管理队列但 running 重启降级为 interrupted 不自动续"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "2f7b074",
+      "next": null,
+      "num": 1199,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:关闭",
+      "status": "CLOSED",
+      "title": "BUG-1199: 缓存任务下载失败被统一报成 media not found：本地消息快照与实时 TG 可用性分叉"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "e1fd5aa",
+      "next": null,
+      "num": 1198,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:关闭",
+      "status": "CLOSED",
+      "title": "BUG-1198: 文件管理不该挂载水印判定筛选（应只属媒体库详情·来源）"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "cca0127",
+      "next": null,
+      "num": 1197,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:关闭",
+      "status": "CLOSED",
+      "title": "BUG-1197: TG 视频点开成静态图、灯箱点图不能关且 X 离图太远"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "df47b84",
+      "next": null,
+      "num": 1196,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:验证",
+      "status": "OPEN",
+      "title": "BUG-1196: OHC 单文件合集未实现：设计未冻结，字节参数与检索主线互斥待裁定"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "2fa2c6c",
+      "next": null,
+      "num": 1195,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:关闭",
+      "status": "CLOSED",
+      "title": "BUG-1195: 媒体库删除剧集缺少连源一起删除选项"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "80dac98",
+      "next": null,
+      "num": 1194,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:验证",
+      "status": "OPEN",
+      "title": "BUG-1194: TG 筛选命中上百条无法精确定位，全选不可用（需关键字/集/季过滤）"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "9d907e3",
+      "next": null,
+      "num": 1193,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:分析",
+      "status": "OPEN",
+      "title": "BUG-1193: TG 数据库直写与第三方插件安全边界缺口（评审挂起，本期不实施）"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "b733495",
+      "next": null,
+      "num": 1192,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:关闭",
+      "status": "CLOSED",
+      "title": "BUG-1192: 缓存入库集号识别规则需在配置中可编辑"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "07a5eb2",
+      "next": null,
+      "num": 1191,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:关闭",
+      "status": "CLOSED",
+      "title": "BUG-1191: 收集筛选默认全选与跨会话新增标识缺失"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "55c6eaa",
+      "next": null,
+      "num": 1190,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:关闭",
+      "status": "CLOSED",
+      "title": "BUG-1190: TG 面板默认落在频道内容而非全部订阅列表"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "2aba0af",
+      "next": null,
+      "num": 1189,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:关闭",
+      "status": "CLOSED",
+      "title": "BUG-1189: 顶部搜索输入框与同排按钮高度不一致"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "1eac3a6",
+      "next": null,
+      "num": 1188,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:完成",
+      "status": "CLOSED",
+      "title": "BUG-1188: 来源标题行展开与挂载按钮顺序违反归属邻接与主操作位"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "15fa4c0",
+      "next": null,
+      "num": 1187,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:完成",
+      "status": "CLOSED",
+      "title": "BUG-1187: 来源区标题与展开全部按钮插在主源副源卡片之间造成割裂"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "1681e91",
+      "next": null,
+      "num": 1186,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:分析",
+      "status": "OPEN",
+      "title": "BUG-1186: 下载统一设计不可执行：六项P0阻断、插件侧源码不在本仓、回调语义被替换"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "7e9814e",
+      "next": null,
+      "num": 1185,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:完成",
+      "status": "CLOSED",
+      "title": "BUG-1185: 侧栏插件父行与其余一级父行同功能两种样式（胶囊 vs 通栏长条）"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "a5c7a58",
+      "next": null,
+      "num": 1184,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:完成",
+      "status": "CLOSED",
+      "title": "BUG-1184: 剧集详情来源行缺少第三方脏水印就地标记按钮"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "2206427",
+      "next": null,
+      "num": 1183,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:完成",
+      "status": "CLOSED",
+      "title": "BUG-1183: 剧集详情来源区：点击第二个来源卡片本体不能展开，只有组头 15px 文字可点"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "246551d",
+      "next": null,
+      "num": 1182,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:验证",
+      "status": "CLOSED",
+      "title": "BUG-1182: 规则规范缺陷：验收框架无环境前置检查契约，产品判据与环境未就绪共用FAIL出口"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "308f5e4",
+      "next": null,
+      "num": 1181,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:关闭",
+      "status": "CLOSED",
+      "title": "BUG-1181: 验收框架规则缺陷：环境不可达当FAIL，缺统一前置检查规范致测试次次不达标"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "e7da42e",
+      "next": null,
+      "num": 1180,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:关闭",
+      "status": "CLOSED",
+      "title": "BUG-1180: 缓存入库：手改EP与追加/按标题/自动计算的冲突协调规则缺失，上下移致manual错位撞号"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "e4f3090",
+      "next": null,
+      "num": 1179,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:关闭",
+      "status": "CLOSED",
+      "title": "BUG-1179: 媒体详情「推荐切主」按钮永不出现：候选集漏掉主条目"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "8805981",
+      "next": null,
+      "num": 1178,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:关闭",
+      "status": "CLOSED",
+      "title": "BUG-1178: 媒体详情「不同内容」展开后收起内容不隐藏、同功能按钮重复渲染"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "4e3a575",
+      "next": null,
+      "num": 1177,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:分析",
+      "status": "OPEN",
+      "title": "BUG-1177: 缓存入库视频上/下移后弹窗崩溃（未复现，需精确控件与日志）"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "fe45928",
+      "next": null,
+      "num": 1176,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:关闭",
+      "status": "CLOSED",
+      "title": "BUG-1176: 缓存入库主按钮「新建」静默禁用，点击无请求无提示"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "c21837c",
+      "next": null,
+      "num": 1175,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:关闭",
+      "status": "CLOSED",
+      "title": "BUG-1175: 刷新按钮形同虚设且无设计契约"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "8044f90",
+      "next": null,
+      "num": 1174,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:关闭",
+      "status": "CLOSED",
+      "title": "BUG-1174: 媒体库详情移到/拆分视频到新集后内容不更新不显示"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "816a0d2",
+      "next": null,
+      "num": 1173,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:关闭",
+      "status": "CLOSED",
+      "title": "BUG-1173: Penpot 原型字框割裂——文字无对齐/容器无边框/无分组，需按 UI 规范重构"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "aa1812d",
+      "next": null,
+      "num": 1172,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:完成",
+      "status": "CLOSED",
+      "title": "BUG-1172: content_type=pt 预告片占正片槽主位，重归的 main 正片被压成备用来源导致 EP7 不显示"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "592ab18",
+      "next": null,
+      "num": 1171,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:完成",
+      "status": "CLOSED",
+      "title": "BUG-1171: 重归写成功后已打开的剧集详情不刷新，media-changed 订阅缺失"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "a515c79",
+      "next": null,
+      "num": 1170,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:完成",
+      "status": "CLOSED",
+      "title": "BUG-1170: 重归挂图时 episodes images 端点抛 SQLite 锁 500"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "43edbce",
+      "next": null,
+      "num": 1169,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:完成",
+      "status": "CLOSED",
+      "title": "BUG-1169: 重归落位 EP7 后媒体库分集列表仍不显示第7集"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "e66fabd",
+      "next": null,
+      "num": 1168,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:完成",
+      "status": "CLOSED",
+      "title": "BUG-1168: 重归选定目标后仍重复选择季集，首轮选择被丢弃"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "534a08e",
+      "next": null,
+      "num": 1167,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:关闭",
+      "status": "CLOSED",
+      "title": "BUG-1167: 重归弹窗填 2/7 实际发季1末尾追加——useCallback 依赖漏季/集 state，闭包陈旧"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "226c8d6",
+      "next": null,
+      "num": 1166,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:关闭",
+      "status": "CLOSED",
+      "title": "BUG-1166: 重归弹窗缺失目标季/集号选择，只能追加到末尾且季号写死第1季"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "3558a16",
+      "next": null,
+      "num": 1165,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:关闭",
+      "status": "CLOSED",
+      "title": "BUG-1165: 重归按 TG 消息 type 分流而落库是 photo：3147 送进 move-to-slot 报 422"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "0f21edb",
+      "next": null,
+      "num": 1165,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:作废",
+      "status": "CLOSED",
+      "title": "BUG-1165: 重归按 TG 消息 type 分流而落库是 photo：3147 送进 move-to-slot 报 422"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "32b8b15",
+      "next": null,
+      "num": 1164,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:关闭",
+      "status": "CLOSED",
+      "title": "BUG-1164: 【复报】大量无 hash 错误数据与重归 photo 条目撞 video-only 触发器 500（要求分支测试）"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "6fe99f6",
+      "next": null,
+      "num": 1163,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:关闭",
+      "status": "CLOSED",
+      "title": "BUG-1163: 【回归】沙箱遗留 orig-tg 占用 19787：主栈 TG 未启动，媒体库误报「来源服务未连接（TG）」"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "7a1a207",
+      "next": null,
+      "num": 1162,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:关闭",
+      "status": "CLOSED",
+      "title": "BUG-1162: 【复报】重归到新选剧集媒体库：弹窗透明、筛选与入库不一致、第二季7集入库后数据全部丢失（要求全部回退）"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "c73ea88",
+      "next": null,
+      "num": 1161,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:关闭",
+      "status": "CLOSED",
+      "title": "BUG-1161: 换图对话框本剧层只列单集：整剧抽帧与海报都不可选（剧封面3135看不到）"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "ae54814",
+      "next": null,
+      "num": 1160,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:验证",
+      "status": "CLOSED",
+      "title": "BUG-1160: local 入库字节未归仓 .blobs：第二条运行存储路径（stream-ingest/output 30条）"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "3bb4629",
+      "next": null,
+      "num": 1159,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:关闭",
+      "status": "CLOSED",
+      "title": "BUG-1159: 存量错挂来源：不同集被挂成同一集的来源（stream-ingest 5剧33条）"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "e38aac6",
+      "next": null,
+      "num": 1158,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:关闭",
+      "status": "CLOSED",
+      "title": "BUG-1158: 换图对话框集号口径与主界面不一致（第N集 vs S1E1-6区间）"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "b63ee59",
+      "next": null,
+      "num": 1157,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:关闭",
+      "status": "CLOSED",
+      "title": "BUG-1157: 媒体库更换主图：本剧·每集图层不显示视频抽帧帧，无挂图即空态/黑"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "ed538f9",
+      "next": null,
+      "num": 1156,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:关闭",
+      "status": "CLOSED",
+      "title": "BUG-1156: 在线流入库三重复缺陷：入库卡死、ep 分集成『不同内容』视频错误、源图源内容丢失"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "9e01724",
+      "next": null,
+      "num": 1155,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:关闭",
+      "status": "CLOSED",
+      "title": "BUG-1155: Penpot 原型文字已显示但样式割裂：positionData 颜色写死黑色、行高错位、无圆角层级"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "6dcb3fd",
+      "next": null,
+      "num": 1154,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:关闭",
+      "status": "CLOSED",
+      "title": "BUG-1154: UI 原型资产缺失，无法作为改界面前的前期依据"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "69a747a",
+      "next": null,
+      "num": 1153,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:完成",
+      "status": "CLOSED",
+      "title": "BUG-1153: 第三方插件开发文档无统一入口（DEV_GUIDE 缺失）"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "8e9821d",
+      "next": null,
+      "num": 1152,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:关闭",
+      "status": "CLOSED",
+      "title": "BUG-1152: 插件共通层未落地，前端页面各写一套"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "83991e0",
+      "next": null,
+      "num": 1151,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:关闭",
+      "status": "CLOSED",
+      "title": "BUG-1151: 在线流封面/图片未进入媒体库（数据与图片字节割裂）"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "7012faa",
+      "next": null,
+      "num": 1150,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:关闭",
+      "status": "CLOSED",
+      "title": "BUG-1150: 在线流入库列表不支持查询筛选（基础能力缺失）"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "7917f4a",
+      "next": null,
+      "num": 1149,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:关闭",
+      "status": "CLOSED",
+      "title": "BUG-1149: 在线流入库：入库同步阻塞卡住、空分集静默入第一集、重复入库数据错乱"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "98403a1",
+      "next": null,
+      "num": 1148,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:关闭",
+      "status": "CLOSED",
+      "title": "BUG-1148: TG 面板主次倒置：点图片跳转而非看图、入库按钮被藏、相册二级展开、服务消息未弱化"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "242943c",
+      "next": null,
+      "num": 1147,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:分析",
+      "status": "CLOSED",
+      "title": "BUG-1147: 入库先登记已实现，但剧集目录会话缓存未失效，后续视频无法归入同一剧集"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "a05f8dd",
+      "next": null,
+      "num": 1146,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:作废",
+      "status": "CLOSED",
+      "title": "BUG-1146: 入库中断后字节已在盘但媒体库条目缺失，无自愈对账"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "6054022",
+      "next": null,
+      "num": 1146,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:验证",
+      "status": "CLOSED",
+      "title": "BUG-1146: 入库后视频完全丢失、媒体库 0 条：标题绝对相等却检索不到内容"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "9d0ddae",
+      "next": null,
+      "num": 1145,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:完成",
+      "status": "CLOSED",
+      "title": "BUG-1145: TG 入库组内序错乱：区间终点被当续排锚点，3 条落成 1/4/5 或 1/10/11/12"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "c4f825d",
+      "next": null,
+      "num": 1144,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:验证",
+      "status": "CLOSED",
+      "title": "BUG-1144: release 重建后 /health.build 落后 HEAD——build script 缓存未重跑致引擎版本对账失真"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "35934e3",
+      "next": null,
+      "num": 1143,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:完成",
+      "status": "CLOSED",
+      "title": "BUG-1143: 在线流入库入库动作仅一行提示，入库流程不可用"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "6eb1bf7",
+      "next": null,
+      "num": 1142,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:完成",
+      "status": "CLOSED",
+      "title": "BUG-1142: TG 参考插件显示频道列表而非频道内容"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "e92f49b",
+      "next": null,
+      "num": 1141,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:执行",
+      "status": "CLOSED",
+      "title": "BUG-1141: 插件 card 网格行被压扁成细条 + 无限滚动哨兵落在错误滚动容器"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "b15e8d3",
+      "next": null,
+      "num": 1140,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:记录",
+      "status": "CLOSED",
+      "title": "BUG-1140: 在线流入库翻页非无限滚动"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "1df475c",
+      "next": null,
+      "num": 1139,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:记录",
+      "status": "CLOSED",
+      "title": "BUG-1139: 在线流播放黑屏卡死（video.halt 无限重挂风暴）"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "1ec076a",
+      "next": null,
+      "num": 1138,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:记录",
+      "status": "CLOSED",
+      "title": "BUG-1138: 在线流入库卡片封面不显示"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "199ab1c",
+      "next": null,
+      "num": 1137,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:记录",
+      "status": "CLOSED",
+      "title": "BUG-1137: 四个插件 TAB 实现方式不一致"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "ddd3053",
+      "next": null,
+      "num": 1136,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:记录",
+      "status": "CLOSED",
+      "title": "BUG-1136: tg-ref 用户端残留 workbench 模板致 422"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "9886f53",
+      "next": null,
+      "num": 1135,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:记录",
+      "status": "CLOSED",
+      "title": "BUG-1135: 插件页标题归位工具栏 + 标准/门禁堵住插件豁免"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "9bb5231",
+      "next": null,
+      "num": 1134,
+      "owner": null,
+      "related": "BUG-801, BUG-806, BUG-602, BUG-1133",
+      "repeats": null,
+      "schedule": "2026-11-23",
+      "stage": "stage:记录",
+      "status": "CLOSED",
+      "title": "BUG-1134: 插件功能介入与展示模式 S0-S2 实施（resolver 能力消费层）"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "afe6f13",
+      "next": null,
+      "num": 1133,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:执行",
+      "status": "CLOSED",
+      "title": "BUG-1133: TG 参考插件未 1:1 复刻工作台：做成只读频道卡片墙，缺全部交互能力（BUG-1132 验收漏判）"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "5468761",
+      "next": null,
+      "num": 1132,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:完成",
+      "status": "CLOSED",
+      "title": "BUG-1132: TG 参考插件并存对照：新增 tab 与内置并列可对比且零侵入"
+    },
+    {
+      "codes": [],
+      "exit": "card 布局下分页控件可见且真点下一页发出 page=2、list.json 保留 desc 全字段、三个验收脚本迁到 card testid 且牙齿必红、其他模块零影响。",
+      "has_frame": true,
+      "id": "c7e1ba2",
+      "next": "用户 UAT 主栈 WEB「在线流卡片墙 → 点下一页 → 翻到第 2 页且封面/标题/简介正常」，确认后 close；真栈 CDP 段待远端数据源可达补跑。",
+      "num": 1131,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": "2026-11-21",
+      "stage": "stage:完成",
+      "status": "CLOSED",
+      "title": "BUG-1131: 在线流 card 布局分页不可用且验收脚本仍依赖 table testid"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "cfd0f18",
+      "next": null,
+      "num": 1130,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:执行",
+      "status": "CLOSED",
+      "title": "BUG-1130: 在线流入库样式未生效：规格停留 table + 用户端仍装 v0.2.0 旧包（仓库已 v0.2.1 card）"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "6c794e4",
+      "next": null,
+      "num": 1129,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:执行",
+      "status": "CLOSED",
+      "title": "BUG-1129: 点击标签筛选后搜索框 placeholder 未消、状态误判为未输入"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "c214d0f",
+      "next": null,
+      "num": 1128,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:执行",
+      "status": "CLOSED",
+      "title": "BUG-1128: 日志格式/完善度/调查规则缺失：六点报障无法从日志回溯"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "973b880",
+      "next": null,
+      "num": 1127,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:执行",
+      "status": "CLOSED",
+      "title": "BUG-1127: 重归到剧集对孤儿条目报 500 item not in any episode（无日志）"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "af144ab",
+      "next": null,
+      "num": 1126,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:执行",
+      "status": "CLOSED",
+      "title": "BUG-1126: 入库任务与媒体库剧集无共同身份：入库显示多个而媒体库显示一个"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "d7233b2",
+      "next": null,
+      "num": 1125,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:记录",
+      "status": "CLOSED",
+      "title": "BUG-1125: 剧集详情来源组定义错误：同文件不同TG来源应按内容身份成组"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "0ddbb2e",
+      "next": null,
+      "num": 1124,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:记录",
+      "status": "CLOSED",
+      "title": "BUG-1124: 同名剧集存量未归并且标题变体绕过查重：五个姐姐X11、沉默的羔羊X4"
+    },
+    {
+      "codes": [
+        "INCONSISTENT"
+      ],
+      "exit": "写后失效单点化 + 反向证伪 + 真渲染通过；用户 UAT 后关闭",
+      "has_frame": true,
+      "id": "4cb9b8e",
+      "next": "AI 修复并验收",
+      "num": 1123,
+      "owner": "AI",
+      "related": "BUG-159, BUG-1077, BUG-425",
+      "repeats": null,
+      "schedule": "2026-11-20",
+      "stage": "stage:执行",
+      "status": "CLOSED",
+      "title": "BUG-1123: 剧集写后只回填列表缓存：详情缓存不失效，先开详情再改收藏/改名看到旧值"
+    },
+    {
+      "codes": [
+        "INCONSISTENT"
+      ],
+      "exit": "单一真源落地 + 反向证伪判红 + 真渲染通过；用户 UAT 后关闭",
+      "has_frame": true,
+      "id": "b6aca98",
+      "next": "AI 修复并验收",
+      "num": 1122,
+      "owner": "AI",
+      "related": "BUG-239, BUG-250, BUG-122",
+      "repeats": null,
+      "schedule": "2026-11-20",
+      "stage": "stage:执行",
+      "status": "CLOSED",
+      "title": "BUG-1122: 媒体库卡片与详情封面抽帧源/位置分裂：同一部剧两处画面不一致"
+    },
+    {
+      "codes": [
+        "LEGACY_NO_FRAME"
+      ],
+      "exit": null,
+      "has_frame": false,
+      "id": "55e56ef",
+      "next": null,
+      "num": 1121,
+      "owner": null,
+      "related": null,
+      "repeats": null,
+      "schedule": null,
+      "stage": "stage:验证",
+      "status": "CLOSED",
+      "title": "BUG-1121: 同名剧集跨频道重复入库导致同一内容出现多个剧集实体（沉默的羔羊 X4）"
+    },
+    {
+      "codes": [],
+      "exit": "设计文档定稿 + 合并/标题/集序/图片归属/冲突预览/事务回滚全部实现并有真栈证据",
+      "has_frame": true,
+      "id": "31d499f",
+      "next": "AI 补设计 → 实现 → 自动化验收；用户 UAT 后关闭",
+      "num": 1120,
+      "owner": "AI（设计 + 实现 + 自动化验收）/ 用户（UAT）",
+      "related": "BUG-1119, BUG-1114, BUG-1111",
+      "repeats": "0",
+      "schedule": "2026-11-20",
+      "stage": "stage:完成",
+      "status": "CLOSED",
+      "title": "BUG-1120: 媒体库整理功能：多剧集合并与标题集序图片归属管理"
+    },
+    {
+      "codes": [],
+      "exit": "在线流入库成功后，daemon 媒体库可按剧名搜索到全部条目；条目标题带剧名与真实集号；D18 便利剧合并为一部剧；分集槽位、虚拟合集集序与字节路径一致；item raw / ohc segment 均为 206 且真 MP4 字节；媒体库 UI 搜索真渲染，无脚本错误。",
+      "has_frame": true,
+      "id": "df5e480",
+      "next": "用户 UAT 主栈 WEB「在线流入库 → 剧集搜索 → 详情/播放」；通过后 close，随后进入 BUG-1120 媒体库整理设计。",
+      "num": 1119,
+      "owner": "AI",
+      "related": "BUG-1120",
+      "repeats": "0",
+      "schedule": "2026-11-20",
+      "stage": "stage:完成",
+      "status": "CLOSED",
+      "title": "BUG-1119: 媒体库入库与展示两端不一致：入库有数据但搜不到"
+    },
+    {
+      "codes": [],
+      "exit": "真栈详情多集且每集 `title === 第N集`，远端标题只落 `remoteTitle`，反向变异必红",
+      "has_frame": true,
+      "id": "955e339",
+      "next": "用户 UAT 播放页选集列表；签收后关闭",
+      "num": 1118,
+      "owner": "AI（实现与自动化验收）/ 用户（UAT）",
+      "related": "BUG-1116（同次真栈验收）",
+      "repeats": "0",
+      "schedule": "2026-11-20",
+      "stage": "stage:完成",
+      "status": "CLOSED",
+      "title": "BUG-1118: 在线流播放页标题集号口径不一致"
+    },
+    {
+      "codes": [],
+      "exit": "真 UI 点击后 prepare <8s、播放列表 <10s 出现，随后首集真解码，静态与反向变异全绿",
+      "has_frame": true,
+      "id": "73b2ece",
+      "next": "用户 UAT 在线流列表点击「播放」；签收后关闭",
+      "num": 1117,
+      "owner": "AI（实现与自动化验收）/ 用户（UAT）",
+      "related": "BUG-1115（整部列表）、BUG-1118（集号口径）",
+      "repeats": "0",
+      "schedule": "2026-11-20",
+      "stage": "stage:完成",
+      "status": "CLOSED",
+      "title": "BUG-1117: 在线流点击播放进入播放页时界面卡死"
+    },
+    {
+      "codes": [],
+      "exit": "真栈两页请求/响应/页码事实、全字段保留、两页图片真解码、静态与反向变异全绿",
+      "has_frame": true,
+      "id": "deb779a",
+      "next": "用户 UAT 在线流浏览页翻页、封面/标题/标签显示；签收后关闭",
+      "num": 1116,
+      "owner": "AI（实现与自动化验收）/ 用户（UAT）",
+      "related": "BUG-1118（同次真栈验收集号口径）",
+      "repeats": "0",
+      "schedule": "2026-11-20",
+      "stage": "stage:完成",
+      "status": "CLOSED",
+      "title": "BUG-1116: 在线流入库列表只展示第一页且缺远端全字段"
+    },
+    {
+      "codes": [],
+      "exit": "在线流点「播放」打开整部剧集列表，右栏按 detail.episodes 展示全部集；切换后续集按需准备、主播放槽真实解码且无误报无字节",
+      "has_frame": true,
+      "id": "ac309fb",
+      "next": "用户在 WEB/桌面壳 UAT 在线流整部播放列表与第 2 集切换；通过后 close",
+      "num": 1115,
+      "owner": "AI（开发 + 自动化验收）/ 用户（UAT）",
+      "related": "BUG-1106, BUG-1107",
+      "repeats": "0",
+      "schedule": "2026-11-19",
+      "stage": "stage:完成",
+      "status": "CLOSED",
+      "title": "BUG-1115: 在线流播放只打开一集，未按剧集列表展示"
+    },
+    {
+      "codes": [],
+      "exit": "15 个标题逐字恢复，自动写标题能力移除，真栈 UI 截图确认",
+      "has_frame": true,
+      "id": "4fac236",
+      "next": "等待用户 WEB UAT 签收",
+      "num": 1114,
+      "owner": "AI",
+      "related": "BUG-1108 / BUG-1109 / BUG-1110 / BUG-1111",
+      "repeats": "1",
+      "schedule": "2026-11-20",
+      "stage": "stage:完成",
+      "status": "CLOSED",
+      "title": "BUG-1114: 标题批量修复破坏已定稿剧集标题"
+    },
     {
       "codes": [],
       "exit": "真栈点击钉子后窗口置顶状态可读可切，自动化断言状态与 UI 一致，反向变异可证伪",
@@ -18,7 +4865,7 @@
       "repeats": null,
       "schedule": "2026-11-20",
       "stage": "stage:完成",
-      "status": "OPEN",
+      "status": "CLOSED",
       "title": "BUG-1113: 播放页面缺少窗口置顶钉子功能"
     },
     {
@@ -33,103 +4880,99 @@
       "repeats": null,
       "schedule": "2026-11-20",
       "stage": "stage:完成",
-      "status": "OPEN",
+      "status": "CLOSED",
       "title": "BUG-1112: 播放时点击调试触发整个界面挂起卡顿崩溃"
     },
     {
       "codes": [],
-      "exit": "同频道裂剧归零且标题规范化可复核；跨频道合并待裁定后另行闭环",
+      "exit": "本轮复报项已在真栈复验，静态/反向变异/截图证据齐全",
       "has_frame": true,
       "id": "53a88c0",
-      "next": "用户确认是否允许跨频道同名合并与归档键改造",
+      "next": "等待用户 WEB UAT 签收",
       "num": 1111,
       "owner": "AI",
-      "related": null,
-      "repeats": null,
+      "related": "本轮同批 BUG-1108 / BUG-1109 / BUG-1110 / BUG-1111",
+      "repeats": "2",
       "schedule": "2026-11-20",
-      "stage": "stage:验证",
-      "status": "OPEN",
+      "stage": "stage:完成",
+      "status": "CLOSED",
       "title": "BUG-1111: 数据脱离复报与剧集大量错误标题视频"
     },
     {
       "codes": [],
-      "exit": "真栈 CDP 证明来源只有一层展开、单一组级开关全开全关，反向变异被抓",
+      "exit": "本轮复报项已在真栈复验，静态/反向变异/截图证据齐全",
       "has_frame": true,
       "id": "f94dead",
-      "next": "用户按编号签收",
+      "next": "等待用户 WEB UAT 签收",
       "num": 1110,
       "owner": "AI",
-      "related": null,
-      "repeats": null,
+      "related": "本轮同批 BUG-1108 / BUG-1109 / BUG-1110 / BUG-1111",
+      "repeats": "2",
       "schedule": "2026-11-20",
       "stage": "stage:完成",
-      "status": "OPEN",
+      "status": "CLOSED",
       "title": "BUG-1110: 来源双重展开：同源拆两组、组内视频二次展开、缺组级操作"
     },
     {
-      "codes": [],
-      "exit": "真栈 CDP 证明已入库视频/图片按 ref 全量重归到新剧集，标题字段不写回，反向变异被抓",
+      "codes": [
+        "STALLED"
+      ],
+      "exit": "本轮复报项已在真栈复验，静态/反向变异/截图证据齐全",
       "has_frame": true,
       "id": "ac7303c",
-      "next": "用户按编号签收",
+      "next": "等待用户 WEB UAT 签收",
       "num": 1109,
       "owner": "AI",
-      "related": null,
-      "repeats": null,
+      "related": "本轮同批 BUG-1108 / BUG-1109 / BUG-1110 / BUG-1111",
+      "repeats": "2",
       "schedule": "2026-11-20",
       "stage": "stage:完成",
       "status": "OPEN",
       "title": "BUG-1109: 收集规则修正逻辑自相矛盾：已入库却报剧集不存在、修复对象错位"
     },
     {
-      "codes": [
-        "LEGACY_NO_FRAME"
-      ],
-      "exit": null,
-      "has_frame": false,
+      "codes": [],
+      "exit": "本轮复报项已在真栈复验，静态/反向变异/截图证据齐全",
+      "has_frame": true,
       "id": "8fb9256",
-      "next": null,
+      "next": "等待用户 WEB UAT 签收",
       "num": 1108,
-      "owner": null,
-      "related": null,
-      "repeats": null,
-      "schedule": null,
-      "stage": "stage:分析",
-      "status": "OPEN",
+      "owner": "AI",
+      "related": "本轮同批 BUG-1108 / BUG-1109 / BUG-1110 / BUG-1111",
+      "repeats": "2",
+      "schedule": "2026-11-20",
+      "stage": "stage:完成",
+      "status": "CLOSED",
       "title": "BUG-1108: 媒体库统计与详情数据不一致：视频/图片数量对不上"
     },
     {
-      "codes": [
-        "LEGACY_NO_FRAME"
-      ],
-      "exit": null,
-      "has_frame": false,
+      "codes": [],
+      "exit": "真栈点击入库发出 POST 200、界面显示「已入库：1 集」、播放与入库互不禁锁、截图与证据落盘",
+      "has_frame": true,
       "id": "4556f28",
-      "next": null,
+      "next": "用户打开新 bin 做 UAT 签收；通过后 close",
       "num": 1107,
-      "owner": null,
-      "related": null,
-      "repeats": null,
-      "schedule": null,
-      "stage": "stage:验证",
-      "status": "OPEN",
+      "owner": "AI（实现/验收），用户（UAT 签收）",
+      "related": "BUG-1106 / c41d4036 / ef6d0ae",
+      "repeats": "1",
+      "schedule": "2026-11-20",
+      "stage": "stage:完成",
+      "status": "CLOSED",
       "title": "BUG-1107: 在线流播放与入库切换无动作且状态互斥"
     },
     {
-      "codes": [
-        "LEGACY_NO_FRAME"
-      ],
-      "exit": null,
-      "has_frame": false,
+      "codes": [],
+      "exit": "真栈点击播放发出 POST 200、播放器 readyState>=2 且 videoWidth>0、行级忙态不扩散、截图与证据落盘",
+      "has_frame": true,
       "id": "cd9fe9d",
-      "next": null,
+      "next": "用户打开新 bin 做 UAT 签收；通过后 close",
       "num": 1106,
-      "owner": null,
-      "related": null,
-      "repeats": null,
-      "schedule": null,
-      "stage": "stage:验证",
-      "status": "OPEN",
+      "owner": "AI（实现/验收），用户（UAT 签收）",
+      "related": "BUG-1107 / c41d4036 / ef6d0ae",
+      "repeats": "1",
+      "schedule": "2026-11-20",
+      "stage": "stage:完成",
+      "status": "CLOSED",
       "title": "BUG-1106: 在线流播放按钮点击无响应"
     },
     {
@@ -146,7 +4989,7 @@
       "repeats": null,
       "schedule": null,
       "stage": "stage:完成",
-      "status": "OPEN",
+      "status": "CLOSED",
       "title": "BUG-1105: 倍速播放选择 2X 后实际仍 1X"
     },
     {
@@ -163,7 +5006,7 @@
       "repeats": null,
       "schedule": null,
       "stage": "stage:完成",
-      "status": "OPEN",
+      "status": "CLOSED",
       "title": "BUG-1104: 在线流 prepare 被插件 5 秒统一超时截断为 504"
     },
     {
@@ -180,7 +5023,7 @@
       "repeats": null,
       "schedule": null,
       "stage": "stage:完成",
-      "status": "OPEN",
+      "status": "CLOSED",
       "title": "BUG-1103: 在线流插件只支持 HTTP 代理，SOCKS5 注入导致进程崩溃"
     },
     {
@@ -197,7 +5040,7 @@
       "repeats": null,
       "schedule": null,
       "stage": "stage:完成",
-      "status": "OPEN",
+      "status": "CLOSED",
       "title": "BUG-1102: 在线流播放 prepare 返回 500 content-type undefined"
     },
     {
@@ -214,7 +5057,7 @@
       "repeats": null,
       "schedule": null,
       "stage": "stage:完成",
-      "status": "OPEN",
+      "status": "CLOSED",
       "title": "BUG-1101: 代理设置保存后报运行进程回读不一致的笼统警告"
     },
     {
@@ -231,7 +5074,7 @@
       "repeats": null,
       "schedule": null,
       "stage": "stage:完成",
-      "status": "OPEN",
+      "status": "CLOSED",
       "title": "BUG-1100: CDN 插件删除后状态不刷新且下载弹窗入口仍在"
     },
     {
@@ -248,7 +5091,7 @@
       "repeats": null,
       "schedule": null,
       "stage": "stage:完成",
-      "status": "OPEN",
+      "status": "CLOSED",
       "title": "BUG-1099: 在线流入库 422 只显示通用重试文案，缺去配置引导"
     },
     {
@@ -265,7 +5108,7 @@
       "repeats": null,
       "schedule": null,
       "stage": "stage:完成",
-      "status": "OPEN",
+      "status": "CLOSED",
       "title": "BUG-1098: 插件未配置主页地址时 422 缺配置引导"
     },
     {
@@ -282,7 +5125,7 @@
       "repeats": null,
       "schedule": null,
       "stage": "stage:完成",
-      "status": "OPEN",
+      "status": "CLOSED",
       "title": "BUG-1097: 可安装目录下载插件继承环境代理导致 502"
     },
     {
@@ -299,7 +5142,7 @@
       "repeats": null,
       "schedule": "2026-11-20",
       "stage": "stage:完成",
-      "status": "OPEN",
+      "status": "CLOSED",
       "title": "BUG-1096: 启动闸门被非关键 TG 会话请求阻塞：卡在加载资料库与配置"
     },
     {
@@ -315,8 +5158,8 @@
       "related": null,
       "repeats": null,
       "schedule": null,
-      "stage": "stage:方案评审",
-      "status": "OPEN",
+      "stage": "stage:关闭",
+      "status": "CLOSED",
       "title": "BUG-1095: Telegram 插件缺少运行时 APP_ID/APP_HASH 配置入口与内部版覆盖策略"
     },
     {
@@ -333,7 +5176,7 @@
       "repeats": null,
       "schedule": null,
       "stage": "stage:完成",
-      "status": "OPEN",
+      "status": "CLOSED",
       "title": "BUG-1094: 缓存管理弹窗右上角 2 个 X + 1 个刷新按钮语义不明（重复关闭入口、刷新无 testid）"
     },
     {
@@ -350,7 +5193,7 @@
       "repeats": null,
       "schedule": null,
       "stage": "stage:完成",
-      "status": "OPEN",
+      "status": "CLOSED",
       "title": "BUG-1093: 缓存管理批量删除确认后确认框不消失、无「清理完成」提示"
     },
     {
@@ -367,7 +5210,7 @@
       "repeats": null,
       "schedule": null,
       "stage": "stage:完成",
-      "status": "OPEN",
+      "status": "CLOSED",
       "title": "BUG-1092: 清除缓存文件弹窗批量操作条边框异常（双层 ring + 多行 rounded-full）"
     },
     {
@@ -383,8 +5226,8 @@
       "related": null,
       "repeats": null,
       "schedule": null,
-      "stage": "stage:讨论",
-      "status": "OPEN",
+      "stage": "stage:关闭",
+      "status": "CLOSED",
       "title": "BUG-1091: 插件管理需统一安装格式 + 列表管理（A 方标准、B 方按标准开发安装）"
     },
     {
@@ -401,7 +5244,7 @@
       "repeats": null,
       "schedule": null,
       "stage": "stage:完成",
-      "status": "OPEN",
+      "status": "CLOSED",
       "title": "BUG-1090: 设置→插件管理：第三方插件无删除按钮（列表为空时入口不可见）"
     },
     {
@@ -418,7 +5261,7 @@
       "repeats": null,
       "schedule": null,
       "stage": "stage:验证",
-      "status": "OPEN",
+      "status": "CLOSED",
       "title": "BUG-1089: 播放兼容性检测机制：首次进入媒体库/设置提示检测并按机器给出可播结论"
     },
     {
@@ -435,7 +5278,7 @@
       "repeats": null,
       "schedule": null,
       "stage": "stage:完成",
-      "status": "OPEN",
+      "status": "CLOSED",
       "title": "BUG-1088: 首次问题分析必须记录种属（前端/后端/模块/共通/交互/页面/位置/布局/坐标）"
     },
     {
@@ -452,7 +5295,7 @@
       "repeats": null,
       "schedule": null,
       "stage": "stage:完成",
-      "status": "OPEN",
+      "status": "CLOSED",
       "title": "BUG-1087: 媒体详情「摘除」来源无确认/取消、无本地删除勾选项且点击卡住"
     },
     {
@@ -469,7 +5312,7 @@
       "repeats": null,
       "schedule": null,
       "stage": "stage:完成",
-      "status": "OPEN",
+      "status": "CLOSED",
       "title": "BUG-1086: 右下角通知「清除全部」后应关闭面板，不留空弹窗"
     },
     {
@@ -485,8 +5328,8 @@
       "related": null,
       "repeats": null,
       "schedule": null,
-      "stage": "stage:讨论",
-      "status": "OPEN",
+      "stage": "stage:关闭",
+      "status": "CLOSED",
       "title": "BUG-1085: 脏水印（第三方二次水印）检测：只保留原厂水印内容"
     },
     {
@@ -503,7 +5346,7 @@
       "repeats": null,
       "schedule": null,
       "stage": "stage:完成",
-      "status": "OPEN",
+      "status": "CLOSED",
       "title": "BUG-1084: TG 插件收集规则「已完成」从活动记录隐藏（历史已有占位重复）"
     },
     {
@@ -520,7 +5363,7 @@
       "repeats": null,
       "schedule": null,
       "stage": "stage:验证",
-      "status": "OPEN",
+      "status": "CLOSED",
       "title": "BUG-1083: 一个视频指向多个来源时界面像两个不同视频，需分组或改布局"
     },
     {
@@ -537,7 +5380,7 @@
       "repeats": null,
       "schedule": null,
       "stage": "stage:验证",
-      "status": "OPEN",
+      "status": "CLOSED",
       "title": "BUG-1082: 多来源视频的主版本应能自动推断（码率/分辨率/清晰度优先）"
     },
     {
@@ -554,7 +5397,7 @@
       "repeats": null,
       "schedule": null,
       "stage": "stage:完成",
-      "status": "OPEN",
+      "status": "CLOSED",
       "title": "BUG-1081: 来源面板「重复内容已并入来源」为无条件假提示，同 hash 双路径并存未收敛"
     },
     {
@@ -571,7 +5414,7 @@
       "repeats": null,
       "schedule": null,
       "stage": "stage:完成",
-      "status": "OPEN",
+      "status": "CLOSED",
       "title": "BUG-1080: 入库选定PT花絮片段仍落main且详情无修改入口"
     },
     {
@@ -588,7 +5431,7 @@
       "repeats": null,
       "schedule": null,
       "stage": "stage:完成",
-      "status": "OPEN",
+      "status": "CLOSED",
       "title": "BUG-1079: 已入库条目无法重新选中入库且现有重入库路径不能修正错误元数据"
     },
     {
@@ -605,7 +5448,7 @@
       "repeats": null,
       "schedule": null,
       "stage": "stage:完成",
-      "status": "OPEN",
+      "status": "CLOSED",
       "title": "BUG-1078: HEVC 直投被 headless 误测判据错误禁用（前能播、更新后不能）"
     },
     {
@@ -622,7 +5465,7 @@
       "repeats": null,
       "schedule": null,
       "stage": "stage:完成",
-      "status": "OPEN",
+      "status": "CLOSED",
       "title": "BUG-1077: 生成兼容副本完成后视频详情源未更新"
     },
     {
@@ -639,7 +5482,7 @@
       "repeats": null,
       "schedule": null,
       "stage": "stage:完成",
-      "status": "OPEN",
+      "status": "CLOSED",
       "title": "BUG-1076: 缓存入库后下载记录与缓存关联丢失"
     },
     {
@@ -656,7 +5499,7 @@
       "repeats": null,
       "schedule": null,
       "stage": "stage:完成",
-      "status": "OPEN",
+      "status": "CLOSED",
       "title": "BUG-1075: 点击无法播放需转码副本播放窗口卡死崩溃"
     },
     {
@@ -673,7 +5516,7 @@
       "repeats": null,
       "schedule": null,
       "stage": "stage:完成",
-      "status": "OPEN",
+      "status": "CLOSED",
       "title": "BUG-1074: 右下角弹出无主动关闭按钮"
     },
     {
@@ -690,7 +5533,7 @@
       "repeats": null,
       "schedule": null,
       "stage": "stage:完成",
-      "status": "OPEN",
+      "status": "CLOSED",
       "title": "BUG-1073: HEVC 支持口径反复需核心准确方案"
     },
     {
@@ -707,7 +5550,7 @@
       "repeats": null,
       "schedule": null,
       "stage": "stage:完成",
-      "status": "OPEN",
+      "status": "CLOSED",
       "title": "BUG-1072: 媒体库详情大量功能回退共同根因"
     },
     {
@@ -724,7 +5567,7 @@
       "repeats": null,
       "schedule": null,
       "stage": "stage:完成",
-      "status": "OPEN",
+      "status": "CLOSED",
       "title": "BUG-1071: 部分视频无HASH但有来源"
     },
     {
@@ -741,7 +5584,7 @@
       "repeats": null,
       "schedule": null,
       "stage": "stage:完成",
-      "status": "OPEN",
+      "status": "CLOSED",
       "title": "BUG-1070: 部分视频无时长仍可播放"
     },
     {
@@ -758,7 +5601,7 @@
       "repeats": null,
       "schedule": null,
       "stage": "stage:完成",
-      "status": "OPEN",
+      "status": "CLOSED",
       "title": "BUG-1069: 媒体库详情预览浏览播放按钮语义与单条规则违规"
     },
     {
@@ -775,7 +5618,7 @@
       "repeats": null,
       "schedule": null,
       "stage": "stage:完成",
-      "status": "OPEN",
+      "status": "CLOSED",
       "title": "BUG-1068: 媒体库详情移到后当前来源未清理"
     },
     {
@@ -792,7 +5635,7 @@
       "repeats": null,
       "schedule": null,
       "stage": "stage:完成",
-      "status": "OPEN",
+      "status": "CLOSED",
       "title": "BUG-1067: 媒体库详情切为主版本功能失效"
     },
     {
@@ -809,7 +5652,7 @@
       "repeats": null,
       "schedule": null,
       "stage": "stage:完成",
-      "status": "OPEN",
+      "status": "CLOSED",
       "title": "BUG-1066: 缓存入库追加档位与标题集号语义冲突"
     },
     {
@@ -826,7 +5669,7 @@
       "repeats": null,
       "schedule": null,
       "stage": "stage:完成",
-      "status": "OPEN",
+      "status": "CLOSED",
       "title": "BUG-1065: WEB 访问源需要可动态增删白名单地址"
     },
     {
@@ -843,7 +5686,7 @@
       "repeats": null,
       "schedule": null,
       "stage": "stage:完成",
-      "status": "OPEN",
+      "status": "CLOSED",
       "title": "BUG-1064: 图片归属脱离视频落位，应与视频归属完全一致"
     },
     {
@@ -860,7 +5703,7 @@
       "repeats": null,
       "schedule": null,
       "stage": "stage:完成",
-      "status": "OPEN",
+      "status": "CLOSED",
       "title": "BUG-1063: 缓存入库区间标题仍落 EP14/EP14，底部读数也错"
     },
     {
@@ -877,7 +5720,7 @@
       "repeats": null,
       "schedule": null,
       "stage": "stage:完成",
-      "status": "OPEN",
+      "status": "CLOSED",
       "title": "BUG-1062: WEB 方式 /api/config 请求风暴，与设计（稳态零请求）冲突"
     },
     {
@@ -894,7 +5737,7 @@
       "repeats": null,
       "schedule": null,
       "stage": "stage:完成",
-      "status": "OPEN",
+      "status": "CLOSED",
       "title": "BUG-1061: 媒体库收藏按钮点击无任何反应（前端点击→状态呈现链路失效）"
     },
     {
@@ -911,7 +5754,7 @@
       "repeats": null,
       "schedule": null,
       "stage": "stage:完成",
-      "status": "OPEN",
+      "status": "CLOSED",
       "title": "BUG-1060: 全项目排查一次性加载全部列表并改滚动自动加载"
     },
     {
@@ -928,7 +5771,7 @@
       "repeats": null,
       "schedule": null,
       "stage": "stage:完成",
-      "status": "OPEN",
+      "status": "CLOSED",
       "title": "BUG-1059: 换图器图片改滚动自动加载：一次性渲染全部候选造成图片请求洪峰"
     },
     {
@@ -962,7 +5805,7 @@
       "repeats": null,
       "schedule": null,
       "stage": "stage:完成",
-      "status": "OPEN",
+      "status": "CLOSED",
       "title": "BUG-1057: 换图器候选全部禁用、无法更换主图（缩略图请求无限循环拖死 daemon）"
     },
     {
@@ -979,7 +5822,7 @@
       "repeats": null,
       "schedule": null,
       "stage": "stage:验证",
-      "status": "OPEN",
+      "status": "CLOSED",
       "title": "BUG-1056: 媒体库详情缓存口径提示与新直接播放架构矛盾（已缓存·可存放）"
     },
     {
@@ -996,7 +5839,7 @@
       "repeats": null,
       "schedule": null,
       "stage": "stage:分析",
-      "status": "OPEN",
+      "status": "CLOSED",
       "title": "BUG-1055: 小铃铛通知列表面板无关闭按钮且不会自动隐藏"
     },
     {
@@ -1013,7 +5856,7 @@
       "repeats": null,
       "schedule": null,
       "stage": "stage:确定",
-      "status": "OPEN",
+      "status": "CLOSED",
       "title": "BUG-1054: 通知中心通知无消失时间设定一直存在，存活策略需澄清"
     },
     {
@@ -1030,7 +5873,7 @@
       "repeats": null,
       "schedule": null,
       "stage": "stage:确定",
-      "status": "OPEN",
+      "status": "CLOSED",
       "title": "BUG-1053: 通知中心关闭操作命名混用：单条应叫删除、铃铛面板批量才叫清除，且显示异常"
     },
     {
@@ -1046,8 +5889,8 @@
       "related": null,
       "repeats": null,
       "schedule": null,
-      "stage": "stage:确定",
-      "status": "OPEN",
+      "stage": "stage:关闭",
+      "status": "CLOSED",
       "title": "BUG-1052: 缓存入库批量编排 EP 计算口径黑洞：卡片显示 EP 与追加落位 EP 矛盾，最终入库编号不可确认"
     },
     {
@@ -1064,7 +5907,7 @@
       "repeats": null,
       "schedule": null,
       "stage": "stage:验证",
-      "status": "OPEN",
+      "status": "CLOSED",
       "title": "BUG-1051: 批量入库顺序编排回归：13-14 显示 14/14、图片混入编排、无法单独编辑、撞号视频不见"
     },
     {
@@ -1081,7 +5924,7 @@
       "repeats": null,
       "schedule": null,
       "stage": "stage:完成",
-      "status": "OPEN",
+      "status": "CLOSED",
       "title": "BUG-1050: 错误提示梳理统合：3 种收敛为右下角标准（上下布局 / 点击不清理 / 点清除再删）"
     },
     {
@@ -1098,7 +5941,7 @@
       "repeats": null,
       "schedule": null,
       "stage": "stage:完成",
-      "status": "OPEN",
+      "status": "CLOSED",
       "title": "BUG-1049: 可播放项仍触发格式转换队列"
     },
     {
@@ -1115,7 +5958,7 @@
       "repeats": null,
       "schedule": null,
       "stage": "stage:完成",
-      "status": "OPEN",
+      "status": "CLOSED",
       "title": "BUG-1048: 连续播放与正常切段出现读取进度圈，切段不流畅"
     },
     {
@@ -1132,7 +5975,7 @@
       "repeats": null,
       "schedule": null,
       "stage": "stage:完成",
-      "status": "OPEN",
+      "status": "CLOSED",
       "title": "BUG-1047: 状态语义混乱：可直放却显示已缓存/仍在转码，四套状态词同屏"
     },
     {
@@ -1965,7 +6808,7 @@
       "repeats": null,
       "schedule": null,
       "stage": "stage:完成",
-      "status": "OPEN",
+      "status": "CLOSED",
       "title": "BUG-997: 多次切换视频后同一视频播放严重卡顿（后台 ffmpeg 占用）"
     },
     {
@@ -5670,7 +10513,8 @@
     },
     {
       "codes": [
-        "LEGACY_NO_FRAME"
+        "LEGACY_NO_FRAME",
+        "LEGACY_STALLED"
       ],
       "exit": null,
       "has_frame": false,
@@ -5681,8 +10525,8 @@
       "related": null,
       "repeats": null,
       "schedule": "2026-11-04",
-      "stage": "stage:关闭",
-      "status": "CLOSED",
+      "stage": "stage:分析",
+      "status": "OPEN",
       "title": "BUG-765 · 收集规则行 +N 徽标与 hover 动作层重叠"
     },
     {
@@ -11275,7 +16119,7 @@
       "repeats": null,
       "schedule": null,
       "stage": "stage:验证",
-      "status": "OPEN",
+      "status": "CLOSED",
       "title": "BUG-436 筛选入库后整组只剩一条有标题，其余落成「未命名视频」"
     },
     {
@@ -18793,7 +23637,7 @@
       "title": "BUG-795 视频多次切换（含待优化）后所有视频无法播放"
     }
   ],
-  "open": 68,
-  "p0": 1,
-  "total": 1108
+  "open": 168,
+  "p0": 7,
+  "total": 1394
 }
