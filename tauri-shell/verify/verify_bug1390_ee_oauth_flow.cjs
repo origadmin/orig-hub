@@ -98,7 +98,7 @@ async function main() {
       const r = el.getBoundingClientRect()
       return { visible: r.width > 0 && r.height > 0, text: (el.innerText || '').trim() }
     })
-    check('R1 设置页存在 EE 授权分区 tab', !!tab && tab.visible, tab ? `text="${tab.text}"` : 'tab missing')
+    check('R1 设置页存在内容站授权分区 tab', !!tab && tab.visible && tab.text.includes('内容站授权'), tab ? `text="${tab.text}"` : 'tab missing')
     if (tab) {
       await page.evaluate(() => document.querySelector('[data-testid="settings-tab-eeConnection"]')?.click())
       for (let i = 0; i < 30; i++) {
@@ -125,8 +125,8 @@ async function main() {
       body: JSON.stringify({ baseUrl: stub.base, exportDir: tmpDir }),
     })
     const beforeBody = await before.text()
-    check('R3 未连接时上传返回 401 且提示去 EE 授权',
-      before.status === 401 && beforeBody.includes('EE not connected'), `status=${before.status} body=${beforeBody.slice(0, 120)}`)
+    check('R3 未连接时上传返回 401 且提示去内容站授权',
+      before.status === 401 && beforeBody.includes('Content site not connected'), `status=${before.status} body=${beforeBody.slice(0, 120)}`)
 
     // 填 stub 地址并点连接。
     await page.evaluate((base) => {
@@ -144,7 +144,7 @@ async function main() {
       opened = await page.evaluate(() => window.__eeOpen)
       if (typeof opened === 'string' && opened.includes('/oauth/authorize')) break
     }
-    check('R2 点「连接 EE」打开 stub 授权页 URL', typeof opened === 'string' && opened.startsWith(`${stub.base}/oauth/authorize?`), `opened="${opened}"`)
+    check('R2 点「连接内容站」打开 stub 授权页 URL', typeof opened === 'string' && opened.startsWith(`${stub.base}/oauth/authorize?`), `opened="${opened}"`)
 
     const authUrl = new URL(opened || 'http://invalid/')
     const redirectUri = authUrl.searchParams.get('redirect_uri') || ''

@@ -328,7 +328,7 @@ pub async fn studio_upload(
         None => {
             return Err(crate::routes::ApiError::new(
                 axum::http::StatusCode::UNAUTHORIZED,
-                "EE not connected: open Settings → EE connection to authorize first",
+                "Content site not connected: open Settings → Content site connection to authorize first",
             ))
         }
     };
@@ -510,7 +510,7 @@ pub async fn run_upload(
             series_id: 0,
             episode_id: 0,
             local_path: base,
-            reason: "EE token missing: connect EE in Settings first".to_string(),
+            reason: "Access token missing: connect a content site in Settings first".to_string(),
         });
         return result
     }

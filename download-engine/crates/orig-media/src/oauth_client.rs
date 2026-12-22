@@ -448,16 +448,16 @@ pub async fn ee_connect(
                             Ok(_) => (
                                 "200 OK",
                                 html_page(
-                                    "EE 授权成功",
-                                    "已连接 EE，可关闭此页面并回到 Orig Hub。",
+                                    "授权成功",
+                                    "已连接内容站，可关闭此页面并回到 Orig Hub。",
                                 ),
                             ),
-                            Err(e) => ("400 Bad Request", html_page("EE 授权失败", &e)),
+                            Err(e) => ("400 Bad Request", html_page("授权失败", &e)),
                         }
                     }
                     None => (
                         "400 Bad Request",
-                        html_page("EE 授权失败", "无效的回调请求"),
+                        html_page("授权失败", "无效的回调请求"),
                     ),
                 };
                 let resp = format!(
@@ -584,11 +584,11 @@ pub async fn complete_callback(query: &str) -> Result<EEStatus, String> {
         CallbackResult::Code(c) => c,
         CallbackResult::Denied => {
             return Err(set_last_error(
-                "access_denied: user rejected EE authorization".to_string(),
+                "access_denied: user rejected authorization".to_string(),
             ))
         }
         CallbackResult::InvalidRedirect => {
-            return Err(set_last_error("redirect_uri not allowed by EE".to_string()))
+            return Err(set_last_error("redirect_uri not allowed by the site".to_string()))
         }
         CallbackResult::Expired => {
             return Err(set_last_error("authorization code expired".to_string()))
@@ -617,29 +617,29 @@ pub async fn complete_callback(query: &str) -> Result<EEStatus, String> {
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(15))
         .build()
-        .map_err(|e| set_last_error(format!("EE token client init failed: {e}")))?;
+        .map_err(|e| set_last_error(format!("token client init failed: {e}")))?;
     let resp = client
         .post(&token_url)
         .header("content-type", "application/json")
         .body(serde_json::to_string(&body).unwrap_or_default())
         .send()
         .await
-        .map_err(|e| set_last_error(format!("EE token exchange failed: {e}")))?;
+        .map_err(|e| set_last_error(format!("token exchange failed: {e}")))?;
     if !resp.status().is_success() {
         return Err(set_last_error(format!(
-            "EE token exchange returned {}",
+            "token exchange returned {}",
             resp.status()
         )));
     }
     let resp_text = resp
         .text()
         .await
-        .map_err(|e| set_last_error(format!("EE token response unreadable: {e}")))?;
+        .map_err(|e| set_last_error(format!("token response unreadable: {e}")))?;
     let token: EEToken = serde_json::from_str(&resp_text)
-        .map_err(|e| set_last_error(format!("EE token response invalid: {e}")))?;
+        .map_err(|e| set_last_error(format!("token response invalid: {e}")))?;
     if token.access_token.trim().is_empty() {
         return Err(set_last_error(
-            "EE token response has empty access_token".to_string(),
+            "token response has empty access_token".to_string(),
         ));
     }
     let user = token
@@ -877,7 +877,7 @@ mod tests {
             .expect("callback reachable");
         assert_eq!(cb.status().as_u16(), 200);
         let cb_body = cb.text().await.unwrap_or_default();
-        assert!(cb_body.contains("EE 授权成功"), "callback body={cb_body}");
+        assert!(cb_body.contains("授权成功"), "callback body={cb_body}");
 
         let token_req = tokio::time::timeout(Duration::from_secs(5), rx)
             .await

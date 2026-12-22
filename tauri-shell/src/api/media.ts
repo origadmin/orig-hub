@@ -1910,7 +1910,7 @@ export interface EEConnectionState {
   connected: boolean
   user?: string
   baseUrl?: string
-  /** 上次授权失败原因（如 access_denied / redirect_uri not allowed by EE）。 */
+  /** 上次授权失败原因（如 access_denied / redirect_uri not allowed by the site）。 */
   error?: string
 }
 

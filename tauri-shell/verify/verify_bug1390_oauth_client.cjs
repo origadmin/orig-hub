@@ -43,7 +43,7 @@ async function main() {
       const r = el.getBoundingClientRect()
       return { visible: r.width > 0 && r.height > 0, text: (el.innerText || '').trim() }
     })
-    check('G1 设置页存在 EE 授权分区 tab', !!tab && tab.visible, tab ? `text="${tab.text}"` : 'tab missing')
+    check('G1 设置页存在内容站授权分区 tab', !!tab && tab.visible && tab.text.includes('内容站授权'), tab ? `text="${tab.text}"` : 'tab missing')
 
     if (tab) {
       await page.evaluate(() => document.querySelector('[data-testid="settings-tab-eeConnection"]')?.click())

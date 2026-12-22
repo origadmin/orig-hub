@@ -11,6 +11,13 @@ supersedes: docs/design/decisions/studio-upload-orchestration-2026-12-16.md（�
 
 # Hub → EE 第三方授权方案（协议形态 v1，2026-12-21）
 
+## 术语与脱敏（2026-12-22，BUG-1398）
+
+- **对外术语统一「内容站 / Content site」**：界面文案、占位符、回调页与错误提示一律使用该术语。
+- `EE` / `orig-cms-ee` 仅为内部参考实现代号，不出现在用户可见文案与公开协议字段中。
+- **脱敏红线**：任何真实部署域名、内网地址不得进入代码、占位符、文档示例；示例地址统一使用 RFC 2606 保留域 `https://example.com`。
+- 内部标识（`/api/ee/*` 路由、`eeConnection` 分区 id、`OrigHub/EE-OAuth` 凭据目标、data-testid）保留兼容，不对外可见。
+
 ## 0. 需求真源（用户原话）
 
 > 设计有问题，采用第三方授权方案登录，EE 后台设置，要求可以跳转 EE 设置。整套流程连入口都没有。
