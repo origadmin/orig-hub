@@ -9,6 +9,21 @@
   "frames": [
     {
       "codes": [],
+      "exit": "用户按 BUG-1398 验收 OK 后关闭；NG 则退回 open 追加复报",
+      "has_frame": true,
+      "id": "b12635c",
+      "next": "等待用户对 BUG-1398 与 BUG-1390 按编号签收 OK/NG",
+      "num": 1398,
+      "owner": "AI",
+      "related": "BUG-1390",
+      "repeats": "0",
+      "schedule": "2026-12-22",
+      "stage": "stage:完成",
+      "status": "OPEN",
+      "title": "BUG-1398: UI 与公开协议文案泄露真实站点域名并使用内部代号 EE（脱敏与命名违规）"
+    },
+    {
+      "codes": [],
       "exit": "根因与方案确认后推进 stage:执行",
       "has_frame": true,
       "id": "d31e2c8",
@@ -23027,7 +23042,7 @@
       "title": "BUG-795 视频多次切换（含待优化）后所有视频无法播放"
     }
   ],
-  "open": 168,
+  "open": 169,
   "p0": 4,
-  "total": 1394
+  "total": 1395
 }

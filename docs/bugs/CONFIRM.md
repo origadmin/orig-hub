@@ -1577,3 +1577,15 @@ sha256：`bin/orig-hub.exe` = `3e4eae0cea0f3aba355794b5aa93595ae1cf20fd9e5670dec
 **出 bin（2026-12-22 16:57，引擎+前端全量重建）**：`bin-update.py probe` occupied=true（release sidecar orig-daemon pid 5016）→ `hub.py release stop` → `bash scripts/deliver.sh --engine` → `check-delivery: PASS` → probe 复核 occupied=false。sha256：`bin/orig-hub.exe` = `41983814a12512a9830124e010c783b82033c4d1e95b2b0497002c1bf3919cfb`（旧 `3b5b3f8e...`）；`bin/orig-daemon.exe` = `03af11d12649a11de562d6e780810acbdbb963899fd6750fefd31bacc418efea`（旧 `fa8e8f53...`，含引擎修复）；`bin/orig-tg.exe` = `d62fbdae5e10d6c5bad153fe47b122c2520ac84ed999815b6f8189e6d38a70a6`（旧 `7e0c060d...`）。提交 `f27e9b91`。
 
 **回填与待确认**：BUG-1390（`8a5d95b`）已追加修复评论，状态 / 标签未动（fixed ≠ closed）。请用户双击 `bin/orig-hub.exe` 验收「设置 → EE 授权 填 EE 地址 → 前往 EE 后台设置跳到 `/admin/settings/oauth` → 连接 EE 打开系统浏览器授权 → 回到设置显示已连接（用户）→ 导出后上传到 Studio 可用；断开后上传恢复 401 提示」，并按编号确认 OK / NG。注意：EE 侧需已在后台注册 `orighub-desktop` 客户端（redirect_uri 白名单含 `http://127.0.0.1:` 前缀）且 EE 后端 `/api/v1/oauth/*` 可用。
+
+## 八十九、2026-12-22 BUG-1398：UI 与公开协议文案泄露真实站点域名并使用内部代号 EE（脱敏与命名违规）
+
+用户截图指出设置页「EE 站点地址」输入框占位符显示真实部署域名并质问「这是什么勾八网站? 为什么在项目里?」「这是一个公开化的同步协议,为什么会有域名,而且这也违反了脱敏协议,问题非常严重. EE是什么? 谁知道EE是什么玩意?」。
+
+**根因**：EE 集成稿里的真实部署域名被直接抄进两处用户可见 `placeholder`（设置页连接面板、导出预览弹窗）；仓库内部代号 `EE` 被当成用户术语写入 i18n 文案与引擎回调页/错误串。
+
+**处置**：两处占位符改为 RFC 2606 示例域 `https://example.com`；中英文 20 条用户可见文案改为「内容站 / Content site」（键名不变，键集 2302=2302）；`oauth_client.rs` 回调页/错误串与 `studio_upload.rs` 提示中性化；内部标识（`/api/ee/*`、`eeConnection`、`OrigHub/EE-OAuth`）保留兼容；设计档/规则新增「术语与脱敏」判据，新增 `scripts/verify_bug1398_privacy_naming.py`（N1–N5 + 反向证伪 T1–T4）。提交 `03030b6d`。
+
+**验证**：`verify_bug1398_privacy_naming.py` 5/5 + self-test；`verify_bug1390_ee_upload_closure.py` 6/6 + self-test 旧红新绿；`verify_bug1390_oauth_client.py` 6/6；`cargo test -p orig-media --lib oauth_client::` 11 passed、`studio_upload::` 8 passed；`tsc --noEmit` rc=0；`check-docs` OK；`check-delivery: PASS`。新 bin sha256：`bin/orig-hub.exe` = `efc265f547e74db8ca7031c25e631c14dbeffd93e2ded9aca0eab41a0d70024f`；`bin/orig-daemon.exe` = `ac38ae1a506f2f326424fb031b80d0470c0c8c4173fc2e85a7726db632ee9ee7`；`bin/orig-tg.exe` = `de524fdd27cd77c9c3a3cf449fe39f11791fc459e559bacfd8d6079467eb983b`。
+
+**回填与待确认**：BUG-1398（`b12635c`）已追加修复评论并挂 `WAIT:USER` + `stage:完成`（未关闭）。请用户双击 `bin/orig-hub.exe` 验收「设置 → 内容站授权 占位符为 `https://example.com`、导出预览『上传到内容站』占位符同、界面文案无 EE、OAuth 回调页中文显示『已连接内容站…』」，并按编号确认 OK / NG。
