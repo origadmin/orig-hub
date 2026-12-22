@@ -138,6 +138,8 @@ enforced-by: `scripts/bug_flow_stack.py` + `scripts/hooks/pre-push` + CI `regist
 `FLOW_STACK.md` 的 P0 排序并在 `--check` 里逐条打印下一动作，但**不拦提交** ——
 否则「修这个超期 BUG 的提交」会被超期码自己挡住，门禁必然被绕过，整条链失效。
 `LEGACY_NO_FRAME` 只显式计数，不 FAIL（存量按 §4 分批补帧）。
+历史编号漂移（提交引用了从未建档的编号，如 `83c6fd03` 引用的 BUG-1019）登记在
+`KNOWN_DRIFT_REFS`，只打印 `GATE LEGACY` 提示，不追溯判红，也不伪造实体。
 
 ## 8. 与既有规则的关系
 

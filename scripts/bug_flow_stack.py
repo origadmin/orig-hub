@@ -78,6 +78,9 @@ CLOSED_STAGES = {"stage:关闭", "stage:作废"}
 # 状态栈立规后新建的第一个实体编号。此后的实体**必须带栈帧**；
 # 之前的存量实体按规格 §4 只计数（LEGACY_NO_FRAME），不因历史提交信息被追溯判红。
 STACK_BASELINE = 912
+# 历史编号漂移：提交 83c6fd03 引用了从未建档的 BUG-1019（与 check-bug-create.py
+# 的 RULE_BASELINE 注释同源）。既不能追溯判红，也不伪造实体，只显式提示。
+KNOWN_DRIFT_REFS = {1019}
 
 
 def gql(url: str, query: str, variables: dict) -> dict:
@@ -347,6 +350,9 @@ def gate(stack: dict, numbers: list[int]) -> int:
     for n in numbers:
         f = by_num.get(n)
         if not f:
+            if n in KNOWN_DRIFT_REFS:
+                print("GATE LEGACY BUG-%03d (known historical drift reference; no git-bug entity)" % n)
+                continue
             if n < STACK_BASELINE:
                 print("GATE LEGACY BUG-%03d (cited in history, no git-bug entity)" % n)
                 continue
@@ -536,6 +542,8 @@ def self_test() -> int:
        gate({"frames": []}, [930]) == 1)
     ck("T34 历史提交引用了从未建档的旧编号只提示、不追溯判红",
        gate({"frames": []}, [817]) == 0)
+    ck("T35 已知历史编号漂移（BUG-1019 从未建档）只提示、不判红",
+       gate({"frames": []}, [1019]) == 0)
 
     repeat = dict(base, body={"nodes": [{"message": frame + "\n复报：用户再次提出"}]})
     ck("T13 复报未回写 ⇒ DUPLICATE_REPORT",
