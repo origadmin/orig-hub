@@ -1628,3 +1628,31 @@ sha256：`bin/orig-hub.exe` = `3e4eae0cea0f3aba355794b5aa93595ae1cf20fd9e5670dec
 - **BUG-1400**（`9ebb189`）：现象——决策档 §2/§3 与 `oauth.openSettings` 中英文案仍把「后台注册客户端」写成 hub 授权前置，与 REV-B 零配置契约冲突。处置——同步决策档与按钮文案为「内置受保护客户端 / OAuth 授权设置」，保持 `OAUTH_CLIENT_ID`、跳转路径与 `data-testid` 不变，补判据断言。
 
 **待确认**：请按编号确认 BUG-1399、BUG-1400 的修复方案（或给出调整意见），确认后再进入确定与执行阶段；当前未改任何 hub 源码或文案。
+
+## 九十三、2026-12-23 BUG-1399 / BUG-1400：用户对两条方案回「两条都通过，按方案通过」→ 实施闭环
+
+用户 2026-12-23 按编号批准 REV-B 跨仓对接后续两条方案，进入确定与执行阶段。
+
+### BUG-1399：OAuth access_token 过期自动续期（`ae6f702`）
+
+**根因**：`oauth_client.rs` 已持久化 `refresh_token`，但 `current_token()` 原样返回 access_token，无过期判断与 refresh 消费路径；对端 `access_token_ttl=3600s`，授权满 1 小时上传必 401。
+
+**处置**：
+- `StoredSession` 增 `expires_at_secs`/`obtained_at_secs`（`#[serde(default)]` 兼容老凭据库），`REFRESH_MARGIN_SECS=60`、`should_refresh()` 纯判据；
+- 新增 `pub async fn ensure_valid_token(force: bool)`：临近过期或 `force` 时用 `refresh_token` 调 `/api/v1/oauth/token`（`grant_type=refresh_token`、`client_id=OAUTH_CLIENT_ID`）轮换，回写内存会话与系统凭据库；
+- `clear_session_error()`：续期失败清理会话与凭据库、写 `status().error` 明确原因引导重连，不静默、不回落账号密码；
+- `refresh_lock()` = `tokio::sync::Mutex<()>` 单飞，分段持锁保证 future 为 Send，并发仅发一次 refresh；
+- `studio_upload.rs`：`studio_upload()` 先 `ensure_valid_token(false)`，新增 `post_upload_json()` 在批次中途 401 时 `ensure_valid_token(true)` 强制续期重试；恢复中性错误串 `"Content site not connected or authorization expired: …"`。
+- 判据先行：`scripts/verify_bug1399_token_refresh.py`（C1–C6 + self-test T1–T5 旧红新绿、改坏单点必 FAIL）；Rust 新增 5 个行为单测（真 stub 覆盖过期轮换/凭据回写/401 失败清理/并发单飞/提前量）。
+
+**验证**：`verify_bug1399_token_refresh.py` 6/6 + self-test ALL PASS；`cargo test -p orig-media --lib` 604 passed（oauth_client 15 passed，含 5 个新增续期用例）；`cargo check -p orig-daemon` PASS。
+
+### BUG-1400：零 Client 配置契约文案同步（`9ebb189`）
+
+**根因**：决策档 §2/§3 与 `oauth.openSettings` 仍以「管理员后台注册客户端」为 hub 授权前置，与 REV-B §11.2 B1/B4「内置受保护公共客户端、零配置闭环」冲突。
+
+**处置**：决策档 §2/§3 改为内置受保护公共客户端 `orighub-desktop` + 零配置闭环，说明「前往 OAuth 授权设置」按钮仅查看连接/授权状态与撤销、不注册客户端；`oauth.openSettings` 改「前往 OAuth 授权设置 / Open OAuth connection settings」；`OAUTH_CLIENT_ID`、`OAUTH_SCOPE`、`/admin/settings/oauth`、data-testid 全部不变。判据：`scripts/verify_bug1400_zero_config_copy.py`（C1–C3 + self-test T1–T4）＋ `verify_bug1398_privacy_naming.py` 新增 N7/T6；两条新判据接入 `pre-push` 与 `ci.yml` registry job。
+
+**验证**：`verify_bug1400_zero_config_copy.py` 3/3 + self-test ALL PASS；`verify_bug1398_privacy_naming.py` ALL PASS（含 N7）+ self-test ALL PASS；`verify_bug1390_oauth_client.py` 6/6、`verify_bug1390_ee_upload_closure.py` 6/6；`check-privacy` PASS；`npx tsc --noEmit` rc=0；`check-docs` OK；i18n 欠账仍 1122（2302 键集一致，未增长）。
+
+**提交**：`57ee318d`（实现 + 判据 + 门禁）。bin 与 git-bug 回填见下段。

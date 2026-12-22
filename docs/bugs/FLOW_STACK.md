@@ -3,17 +3,18 @@
 > 数据源：git-bug GraphQL 全量实体；规格 [`docs/rules/bug-flow-stack.md`](../rules/bug-flow-stack.md)；
 > 生成：`python scripts/bug_flow_stack.py --sync`。本文件与 `FLOW_SNAPSHOT.json` 入库、禁止手改。
 
-生成日期：2026-12-22　实体 1395 / OPEN 169 / CLOSED 1226　**P0 4**
+生成日期：2026-12-23　实体 1397 / OPEN 171 / CLOSED 1226　**P0 5**
 
 ## 本轮变化（实体一有更新即检出）
 
-- 新增 1 / 状态或巡检码变化 0 / 从 P0 消解 0 / 新进 P0 0
-- 巡检码计数：{"LEGACY_NO_FRAME": 1050, "STALLED": 4, "LEGACY_STALLED": 1}
+- 新增 0 / 状态或巡检码变化 2 / 从 P0 消解 0 / 新进 P0 0
+- 巡检码计数：{"STALLED": 5, "LEGACY_NO_FRAME": 1050, "LEGACY_STALLED": 1}
 
 ## P0 待办栈（按复报优先、编号次之）
 
 | BUG | 实体 | 状态 | 巡检码 | 排期 | 下一动作 |
 |---|---|---|---|---|---|
+| BUG-1398 | `b12635c` | OPEN / stage:完成 | STALLED | 2026-12-22 | 等待用户对 BUG-1398 / BUG-1390 按编号签收 OK/NG |
 | BUG-1375 | `89f3c39` | OPEN / stage:完成 | STALLED | 2026-12-15 | 等待用户按编号确认，OK 后关闭 |
 | BUG-1374 | `afa7684` | OPEN / stage:完成 | STALLED | 2026-12-15 | 等待用户按编号确认，OK 后关闭 |
 | BUG-1373 | `49ec1dd` | OPEN / stage:完成 | STALLED | 2026-12-15 | 等待用户按编号确认，OK 后关闭 |
@@ -28,7 +29,9 @@
 
 | BUG | 状态 | 排期 | 出口条件 | 码 |
 |---|---|---|---|---|
-| BUG-1398 | OPEN / stage:完成 | 2026-12-22 | 用户按 BUG-1398 验收 OK 后关闭；NG 则退回 open 追加复报 | OK |
+| BUG-1400 | OPEN / stage:完成 | 2026-12-23 | 决策档 §2/§3 与 oauth.openSettings 改为内置受保护客户端 + 零配置闭环，跨仓契约常量/跳转路 | OK |
+| BUG-1399 | OPEN / stage:完成 | 2026-12-23 | ensure_valid_token 临近过期/401 用 refresh_token 轮换、凭据轮换回写、失败清理会话 | OK |
+| BUG-1398 | OPEN / stage:完成 | 2026-12-22 | 用户按 BUG-1398 验收 OK 后关闭；NG 则退回 open 追加复报 | STALLED |
 | BUG-1397 | OPEN / stage:分析 | 2026-12-29 | 根因与方案确认后推进 stage:执行 | OK |
 | BUG-1396 | OPEN / stage:分析 | 2026-12-29 | 根因与方案确认后推进 stage:执行 | OK |
 | BUG-1395 | OPEN / stage:分析 | 2026-12-29 | 根因与方案确认后推进 stage:执行 | OK |

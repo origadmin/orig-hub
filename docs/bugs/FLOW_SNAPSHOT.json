@@ -3,16 +3,48 @@
   "counts": {
     "LEGACY_NO_FRAME": 1050,
     "LEGACY_STALLED": 1,
-    "STALLED": 4
+    "STALLED": 5
   },
-  "date": "2026-12-22",
+  "date": "2026-12-23",
   "frames": [
     {
       "codes": [],
+      "exit": "决策档 §2/§3 与 oauth.openSettings 改为内置受保护客户端 + 零配置闭环，跨仓契约常量/跳转路径/data-testid 不变；判据 3/3 + N7 + 三项 OAuth 判据全绿",
+      "has_frame": true,
+      "id": "9ebb189",
+      "next": "用户按 BUG-1400 编号验收 OK/NG",
+      "num": 1400,
+      "owner": "AI",
+      "related": "BUG-1390 / BUG-1398 / BUG-1399",
+      "repeats": "0",
+      "schedule": "2026-12-23",
+      "stage": "stage:完成",
+      "status": "OPEN",
+      "title": "BUG-1400: hub OAuth decision doc and settings label still require manual client registration"
+    },
+    {
+      "codes": [],
+      "exit": "ensure_valid_token 临近过期/401 用 refresh_token 轮换、凭据轮换回写、失败清理会话给明确原因、并发单飞；判据 6/6 + Rust 单测通过",
+      "has_frame": true,
+      "id": "ae6f702",
+      "next": "用户按 BUG-1399 编号验收 OK/NG",
+      "num": 1399,
+      "owner": "AI",
+      "related": "BUG-1390 / BUG-1398 / BUG-1400",
+      "repeats": "0",
+      "schedule": "2026-12-23",
+      "stage": "stage:完成",
+      "status": "OPEN",
+      "title": "BUG-1399: hub OAuth access token expires after 1 hour without refresh_token renewal"
+    },
+    {
+      "codes": [
+        "STALLED"
+      ],
       "exit": "用户按 BUG-1398 验收 OK 后关闭；NG 则退回 open 追加复报",
       "has_frame": true,
       "id": "b12635c",
-      "next": "等待用户对 BUG-1398 与 BUG-1390 按编号签收 OK/NG",
+      "next": "等待用户对 BUG-1398 / BUG-1390 按编号签收 OK/NG",
       "num": 1398,
       "owner": "AI",
       "related": "BUG-1390",
@@ -23042,7 +23074,7 @@
       "title": "BUG-795 视频多次切换（含待优化）后所有视频无法播放"
     }
   ],
-  "open": 169,
-  "p0": 4,
-  "total": 1395
+  "open": 171,
+  "p0": 5,
+  "total": 1397
 }
