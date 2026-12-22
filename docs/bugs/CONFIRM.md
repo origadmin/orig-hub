@@ -710,7 +710,7 @@ BUG-1360 R1=OK R2=OK
 
 **处置**：不把三行统一加高，保持视觉紧凑；在标题栏返回/两个开关、剧集聚合条集号按钮与清除、列表工具行探测/水印开关上统一加 `.tg-compact-hit`。样式表用透明 `::after`（`inset: -10px -3px`）把可点区外扩到 ≥36px，视觉边框与布局行高不变。标准登记例外：`docs/standards/toolbar-content-standard.md` §3 L6、`docs/standards/style.md` §3；设计锚点 `tg-clean-source-preference-design-2026-12-11.md` §6.1；规格台账 `feature-tg.md` §9.13 / M39。筛选/探测/水印语义与行内元素归属不变。
 
-**验收证据**：`verify_bug1360_toolbar_density.cjs` 旧实现静态 **5 passed / 4 failed + exit 1**（G1 已绿证明视觉行高未动；G2–G5 红在命中区缺口）→ 实现后 **9 passed / 0 failed**；`--self-test` **5/5**；`--teeth` **18/18**（G1–G5 五组牙齿）；`--live` **14/14**，真栈量到 header 53px / tools 33px / episode 未渲染时跳过，且每颗控件在中心上下 ±18px 都命中自身。S5 反向突变：突变前 `sha256sum tauri-shell/src/styles.css = 563d7c422a212ebeca913c82ce0d1a35f66aec915ac1d8d32fc0f006836ad42f`，把 `inset: -10px -3px` 改为 `0` 后同一判据 **8/1 + exit 1**（仅 G5 红），原子还原后指纹逐字节一致并复绿 9/0。`npm --prefix tauri-shell run build` PASS；`check-docs.py` fail=0；`check-decisions.py` OK；`check_eol.py --all` OK；`check-pollution.sh` OK。提交 `2607f5fd`。
+**验收证据**：`verify_bug1360_toolbar_density.cjs` 旧实现静态 **5 passed / 4 failed + exit 1**（G1 已绿证明视觉行高未动；G2–G5 红在命中区缺口）→ 实现后 **9 passed / 0 failed**；`--self-test` **5/5**；`--teeth` **18/18**（G1–G5 五组牙齿）；`--live` **14/14**，真栈量到 header 53px / tools 33px / episode 未渲染时跳过，且每颗控件在中心上下 ±18px 都命中自身。S5 反向突变：突变前 `sha256sum tauri-shell/src/styles.css = 563d7c422a212ebeca913c82ce0d1a35f66aec915ac1d8d32fc0f006836ad42f`，把 `inset: -10px -3px` 改为 `0` 后同一判据 **8/1 + exit 1**（仅 G5 红），原子还原后指纹逐字节一致并复绿 9/0。`npm --prefix tauri-shell run build` PASS；`check-docs.py` fail=0；`check-decisions.py` OK；`check_eol.py --all` OK；`check-pollution.sh` OK。提交 `51d192ee`。
 
 | 填写位 | 你核对的用户可见结果 | AI 侧判据（不用你填） | 请填 |
 |---|---|---|---|
@@ -849,7 +849,7 @@ BUG-1364 V4=OK V5=OK
 
 **处置**：保留 M37 的位置与语义，只改视觉权重。`TgPanel.tsx` 把收藏从手写 `<button>` + `px-1.5 py-0.5 text-[12px]` 改为共享 `Button`：`size="sm"`（h-8）+ `TONE_VARIANT.subtle`（有底有框）+ `Bookmark` 前缀图标，保留可见文字、无计数、`data-testid="tg-saved-shortcut"` 与 `channel:<savedChatId>` 点击路径。决策档 `tg-saved-shortcut-layout-reassessment-2026-12-16.md` §8、台账 M38、`ui-entries.md` 与 `feature-tg.md` §9.14 同步。
 
-**验收证据**：`verify_bug1364_subscription_groups.cjs` 旧实现静态 **14 passed / 1 failed + exit 1**（红在 `M38/S10`）→ 实现后 **15 passed / 0 failed**；`--self-test` **5/5**（去图标 / 去边框 / 缩 xs / 退回裸按钮各自必红）；`--teeth` **29/29**（含 4 组 M38 牙齿）；`--live` **RESULT pass=20 fail=0**，M38/L5 真栈量到 `BUTTON` + 高度 32px + 边框 ≥1px + 1 个 `aria-hidden` 图标。S5 反向突变：突变前指纹 `e8435672ada9976512319fa09e4db11b9292557638d40dc39a658bc9c6af4242`，删 `Bookmark` 后同一判据 **14/1 + exit 1**，原子还原后指纹逐字节一致并复绿 15/0。`npm --prefix tauri-shell run build` PASS；`verify_bug1175_refresh_contract.cjs` 13/13；`check-docs.py` fail=0、`check-decisions.py` OK、`check_eol.py --all` OK、`check-pollution.sh` OK。`check_ui_entries.py` 仍报存量 187 条未登记（本轮未新增 testid），`check_toolbar_content.py` 仍报存量 `transcode` T2；两项与本轮 diff 无关。提交 `ca3433ab`。
+**验收证据**：`verify_bug1364_subscription_groups.cjs` 旧实现静态 **14 passed / 1 failed + exit 1**（红在 `M38/S10`）→ 实现后 **15 passed / 0 failed**；`--self-test` **5/5**（去图标 / 去边框 / 缩 xs / 退回裸按钮各自必红）；`--teeth` **29/29**（含 4 组 M38 牙齿）；`--live` **RESULT pass=20 fail=0**，M38/L5 真栈量到 `BUTTON` + 高度 32px + 边框 ≥1px + 1 个 `aria-hidden` 图标。S5 反向突变：突变前指纹 `e8435672ada9976512319fa09e4db11b9292557638d40dc39a658bc9c6af4242`，删 `Bookmark` 后同一判据 **14/1 + exit 1**，原子还原后指纹逐字节一致并复绿 15/0。`npm --prefix tauri-shell run build` PASS；`verify_bug1175_refresh_contract.cjs` 13/13；`check-docs.py` fail=0、`check-decisions.py` OK、`check_eol.py --all` OK、`check-pollution.sh` OK。`check_ui_entries.py` 仍报存量 187 条未登记（本轮未新增 testid），`check_toolbar_content.py` 仍报存量 `transcode` T2；两项与本轮 diff 无关。提交 `43d1ec69`。
 
 | 填写位 | 你核对的用户可见结果 | AI 侧判据（不用你填） | 请填 |
 |---|---|---|---|
@@ -1178,7 +1178,7 @@ BUG-1379 U1=OK U2=OK U3=OK
 
 **处置**：新增 `domains/tg/ingestEpisodeHint.ts::episodeHintSourceOfUnit()` 与 `withUnitEpisodeHints()`，统一「自身 caption/fileName > 同单元 caption 供体 > 自身原文」；多供体同号合并、异号回落自身原文交 `resolveAutoRule()` 判歧义，photo 只作供体不占 `LandingSeed` 行。五个 TgPanel 入口与批量/重归共用同一 `episodeHintSource`，不改 `parseEpisodeRange()` 和 `buildLandingRows()` 算法，不改展示标题语义。
 
-**验收证据**：`verify_bug1382_album_ep_hint.cjs` 常态 18/18、`--teeth` 13/13、`--self-test` 6/6；入口扩展前先跑出 13/18、失败项 U1–U5 的红灯。回归：BUG-1219 8/8、BUG-1288 21/21、BUG-1332 17/17 + 13/13；`tsc --noEmit` PASS；`check-docs.py` fail=0（4 存量 warn）、`check-pollution.sh` OK、`check-fcs.py` 21/0、`check-eol.py --all` OK、`verify_jsx_text.cjs` OK。提交 `cc5884dc`、`222201eb`。git-bug `/_/issues/025526e` 保持 OPEN / `stage:完成`，首评已回填 C13–C17 与 TDD 证据。
+**验收证据**：`verify_bug1382_album_ep_hint.cjs` 常态 18/18、`--teeth` 13/13、`--self-test` 6/6；入口扩展前先跑出 13/18、失败项 U1–U5 的红灯。回归：BUG-1219 8/8、BUG-1288 21/21、BUG-1332 17/17 + 13/13；`tsc --noEmit` PASS；`check-docs.py` fail=0（4 存量 warn）、`check-pollution.sh` OK、`check-fcs.py` 21/0、`check-eol.py --all` OK、`verify_jsx_text.cjs` OK。提交 `00f4befe`、`486ba703`。git-bug `/_/issues/025526e` 保持 OPEN / `stage:完成`，首评已回填 C13–C17 与 TDD 证据。
 
 **bin 交付**（2026-12-16，用户确认「同意出 bin」）：`hub.py release stop` 停掉占用壳后，`bin-update.py probe` 显示 sidecar occupied=false / pending=null；`deliver.sh` 仅重建前端壳（引擎跳过，`sync-sidecars` OK），`check-delivery.py PASS`。`bin/orig-hub.exe` sha256 `abca974b1f21257082beab11e4d17e02eb1bd22c5f1b5dce3994ccb3365d5084`；`bin/orig-daemon.exe` sha256 `cea53ef5d3b3665e8993a1d330c6d9d8929f9fc655666e4fba259e73629e734f`（未变）；`bin/orig-tg.exe` sha256 `cfd24211ed9fa8215bbeb532506898a0150b1cf0f94b657e60bebff0de9d5e2a`（未变）；NSIS 安装包 `6aba47cd85fbe2feab1d1ca51e4fbd87c696fc21e1f4d61ea7cee788c7917915`、MSI `8a30a41489a5cb73d51516aac060969596be30c944124f48718bb918c562453e`。交付后 probe 仍 occupied=false、无 pending；release 保持 DOWN，双击 `bin/orig-hub.exe` 按 E1–E5 验收。
 
@@ -1251,14 +1251,14 @@ BUG-1386 A1= A2= A3=
 
 ## 六十一、2026-12-18 TG 三处布局回归修复后出 bin（BUG-1387）
 
-用户三张截图首报：①订阅分组节头分隔线上下挤压；②筛选命中工作台第一行高于第二、三行且剧集条出现上下箭头；③「监控频道 / 收集规则历史」两枚可变按钮占标题栏右槽，1000+ 历史计数会继续膨胀。已按 BUG-1387 修复并提交 `37236e9e`：节头上下各留 4px；筛选三行统一 `h-10` 且剧集条无纵向滚动；两枚按钮下沉 `TgDomainActions`（`tg-actions-row`），计数封顶 `999+`（精确值保留 `data-exact` / `title`）。
+用户三张截图首报：①订阅分组节头分隔线上下挤压；②筛选命中工作台第一行高于第二、三行且剧集条出现上下箭头；③「监控频道 / 收集规则历史」两枚可变按钮占标题栏右槽，1000+ 历史计数会继续膨胀。已按 BUG-1387 修复并提交 `00349649`：节头上下各留 4px；筛选三行统一 `h-10` 且剧集条无纵向滚动；两枚按钮下沉 `TgDomainActions`（`tg-actions-row`），计数封顶 `999+`（精确值保留 `data-exact` / `title`）。
 
 2026-12-18 20:37 出 bin：先停 dev 栈避免共数据根占用，`hub.py release stop` → `bash scripts/deliver.sh`（`check-delivery PASS`）→ 从新 bin 正规拉起 release。新 `bin/orig-hub.exe` sha256 `f4e60e231c2acd90af7ff66b0ec4c02e58a5eac714e625eabe5b03a905da8b61`；sidecar `orig-daemon.exe` = `d6a539353e1ade61409f7fcaef69f8070be268697de479f91dc39acd9fc6340f`、`orig-tg.exe` = `cfd24211ed9fa8215bbeb532506898a0150b1cf0f94b657e60bebff0de9d5e2a`（源码未变、哈希与交付前一致）。首次拉起后 TG `exit 5`（stderr `<empty>`）；受控复现证明同一 DB/会话/端口可被 orig-tg 打开并监听，随后经 daemon 唯一入口 `POST /api/tg/restart` 恢复。最终 `19786/api/config = 200`、`19787/health = 200`，`hub.py release status` 显示 daemon 与 app 均 UP。git-bug `f1f7242` 评论并回读，阶段 `stage:验证`。
 
 
 ## 六十二、2026-12-18 BUG-1387 返工：按钮留在标题栏，只修面板容量（用户 NG 上一版方向）
 
-用户对 `37236e9e` NG 原话：「错误修复. 我说的是按钮功能, 结果布局完全被破坏了.」——第 3 条本意是「监控频道 / 收集规则历史」**点开面板在 1000+ 下卡顿/加载不全**，上一版却把按钮从标题栏下沉到 `TgDomainActions`、多出一整行次级工具栏并改了三行高度，属于改错对象。已用 `5b7cd3e2` 整体 revert 恢复布局，再按确认范围重做。
+用户对 `00349649` NG 原话：「错误修复. 我说的是按钮功能, 结果布局完全被破坏了.」——第 3 条本意是「监控频道 / 收集规则历史」**点开面板在 1000+ 下卡顿/加载不全**，上一版却把按钮从标题栏下沉到 `TgDomainActions`、多出一整行次级工具栏并改了三行高度，属于改错对象。已用 `66b2eb2a` 整体 revert 恢复布局，再按确认范围重做。
 
 本轮修复严格限定：① 按钮仍在 `ContextBar` 标题栏右槽（真栈断言 `context-bar-header` 子树含两枚按钮、TgPanel 无下沉组件）；② 监控面板列表容器加 `min-h-0 flex-1 overflow-y-auto`（旧实现只有 `p-1.5`，外层 `overflow-hidden` 把超出行直接裁掉）；③ 监控/历史列表都用 `windowRows(rows, visible)` 截断 + 「显示更多」按页追加（纯函数 `panelCapacity.ts`，首屏/步长 100），徽标 `formatTgHistoryCount` 封顶 `999+` 且 `data-exact` 保留精确值；④ 第 1/2 条行内修复保留：订阅节 `pb-1`/`pt-1`、筛选三行 `h-10`、剧集条 `overflow-y-hidden` 与作用域命中区 `-8px`。
 
@@ -1267,7 +1267,7 @@ BUG-1386 A1= A2= A3=
 
 ## 六十三、2026-12-18 按钮位置破坏返工出 bin（BUG-1387）
 
-用户对上一版 bin（`f4e60e231...`）连续 NG「仍然NG,破坏没被修复.」，并确认「破坏」指**按钮位置**——那一版把「监控频道 / 收集规则历史」从标题栏下沉到了内容区新行。根因不是代码：`6ee6d723` 的 rework 代码里按钮已回到 `ContextBar` 标题栏（dev 真栈 `headerMonitor/headerHistory=true`、`actionsRow=false`），但 rework 后未出 bin，用户双击的仍是旧包。
+用户对上一版 bin（`f4e60e231...`）连续 NG「仍然NG,破坏没被修复.」，并确认「破坏」指**按钮位置**——那一版把「监控频道 / 收集规则历史」从标题栏下沉到了内容区新行。根因不是代码：`ce786bd2` 的 rework 代码里按钮已回到 `ContextBar` 标题栏（dev 真栈 `headerMonitor/headerHistory=true`、`actionsRow=false`），但 rework 后未出 bin，用户双击的仍是旧包。
 
 2026-12-18 23:09 出 bin：停 dev + release → `bash scripts/deliver.sh`（`check-delivery PASS`）→ 新 `bin/orig-hub.exe` sha256 `e6dabb29186a7e8d8092b4c41e23132f52319442898eded8793ece5ca8624251`（旧包 `f4e60e231...`）；sidecar 未变（daemon `d6a53935...`、tg `cfd24211...`）。新前端产物 `main-CgyOedQI.js`。首次拉起 TG 再遇 `exit 5`（stderr `<empty>`，`/api/tg/restart` 返回 500），完整 `release stop` + `release run` 后恢复：config 200 / tg health 200，`hub.py release status` daemon 61652 + app 52104 均 UP。
 
@@ -1286,16 +1286,16 @@ BUG-1386 A1= A2= A3=
 
 ## 六十六、2026-12-19 BUG-1388 判 NG 退回 + 多人评估（EE 新规 FCL）
 
-用户对 bin `8b9b972f` 判 NG：`e9cecf25` 的 nowrap 修复引入新破坏——截图见 `239 MB` 压成上下两行、`12/17 08:56` 拆成两行。用户裁定为整体布局设计问题，要求学 EE 新规（FCL）并多人评估。按三视角独立评审（布局/FCL/判据），结论落 `docs/design/decisions/tg-card-meta-layout-assessment-2026-12-19.md`：① 布局根因＝nowrap 只禁 item 跨行、不禁 item 内文字断行，事实字段缺 shrink-0/whitespace-nowrap；② FCL 缺口＝display[] 无 order/slot/wrap/narrow，无机器布局契约（违反 R1），建议既有 tg 契约补四字段 + check_layout；③ 判据假绿（核心）＝`verify_bug1388_status_slot.cjs` harness 手工给每个字段加了 shrink-0，测的是不可能坏的替身，全绿却漏真破坏，须重写用真实字段 class + per-field 单行/nowrap/块高断言 + DOM 等价守卫。BUG-1388 已 NG 退回 OPEN / stage:分析 + WAIT:USER，待用户从决策档 §6 三选项（A 全套推荐 / B 仅布局+判据 / C 仅当前截图）拍板后重做。本轮未改代码、未再出 bin。
+用户对 bin `8b9b972f` 判 NG：`9eb2abb7` 的 nowrap 修复引入新破坏——截图见 `239 MB` 压成上下两行、`12/17 08:56` 拆成两行。用户裁定为整体布局设计问题，要求学 EE 新规（FCL）并多人评估。按三视角独立评审（布局/FCL/判据），结论落 `docs/design/decisions/tg-card-meta-layout-assessment-2026-12-19.md`：① 布局根因＝nowrap 只禁 item 跨行、不禁 item 内文字断行，事实字段缺 shrink-0/whitespace-nowrap；② FCL 缺口＝display[] 无 order/slot/wrap/narrow，无机器布局契约（违反 R1），建议既有 tg 契约补四字段 + check_layout；③ 判据假绿（核心）＝`verify_bug1388_status_slot.cjs` harness 手工给每个字段加了 shrink-0，测的是不可能坏的替身，全绿却漏真破坏，须重写用真实字段 class + per-field 单行/nowrap/块高断言 + DOM 等价守卫。BUG-1388 已 NG 退回 OPEN / stage:分析 + WAIT:USER，待用户从决策档 §6 三选项（A 全套推荐 / B 仅布局+判据 / C 仅当前截图）拍板后重做。本轮未改代码、未再出 bin。
 
 
 ## 六十七、2026-12-19 BUG-1388 用户选 A：布局根治 + 判据重写落地
 
-用户原话：「多人Review规则也一样使用. A」。已将多人独立评审制度化（`docs/standards/multi-review.md` + `scripts/check-multi-review.py`，self 5/5、真实档 9/9），FCL display 增 `layout` 四字段与 `check_layout()` 守卫（self PASS、真实 21 contracts PASS），两件先行提交 `3daf901f`。
+用户原话：「多人Review规则也一样使用. A」。已将多人独立评审制度化（`docs/standards/multi-review.md` + `scripts/check-multi-review.py`，self 5/5、真实档 9/9），FCL display 增 `layout` 四字段与 `check_layout()` 守卫（self PASS、真实 21 contracts PASS），两件先行提交 `7024aafe`。
 
-判据先行：`scripts/verify_bug1388_status_slot.py` 重写为 23 项静态判据，旧实现 `6/23` 红；`tauri-shell/verify/verify_bug1388_status_slot.cjs` 改为 dev Vite 页动态 import 真实 `TgCard.tsx`/`TgMediaCard.tsx`，React 渲染真实 `TgMetaLine` + `cardMetaFields`，不再手工给替身字段补类。判据提交 `1e265689`。
+判据先行：`scripts/verify_bug1388_status_slot.py` 重写为 23 项静态判据，旧实现 `6/23` 红；`tauri-shell/verify/verify_bug1388_status_slot.cjs` 改为 dev Vite 页动态 import 真实 `TgCard.tsx`/`TgMediaCard.tsx`，React 渲染真实 `TgMetaLine` + `cardMetaFields`，不再手工给替身字段补类。判据提交 `1e84fcf1`。
 
-根治实现 `d7ae42fe`：`TG_META_LINE_CLASS = flex w-fit flex-nowrap`（不写 `max-w-full`，否则 status 被钳到块外）、`TG_META_ATOM_CLASS = shrink-0 whitespace-nowrap` 包住所有非 channel 事实字段、`TG_META_CHANNEL_CLASS = inline-block min-w-0 max-w-[180px] truncate` 作为唯一收缩点（固定 px，不用百分比，避免与 `w-fit` 循环依赖留下 32px 尾隙）；`TgCardDetail` 改用同一 `TgMetaLine(cardMetaFields(... includeMessageId))`，不再手写第二套 meta p。
+根治实现 `0c457c2e`：`TG_META_LINE_CLASS = flex w-fit flex-nowrap`（不写 `max-w-full`，否则 status 被钳到块外）、`TG_META_ATOM_CLASS = shrink-0 whitespace-nowrap` 包住所有非 channel 事实字段、`TG_META_CHANNEL_CLASS = inline-block min-w-0 max-w-[180px] truncate` 作为唯一收缩点（固定 px，不用百分比，避免与 `w-fit` 循环依赖留下 32px 尾隙）；`TgCardDetail` 改用同一 `TgMetaLine(cardMetaFields(... includeMessageId))`，不再手写第二套 meta p。
 
 验收实数：静态 `23/23`、self `8/8`、teeth `7/7`；真 DOM `self 7/7`、`teeth 4/4`、`live 77/77`（900/375/320/190 四宽度逐字段单行、top 一致、块高 18px、status 末位贴块尾、channel 窄容器真截断）；卡片标准三面零差异、契约 21/21、BUG-1387 静态 18/18 + 纯函数 10/10、`tsc --noEmit` 通过；`cargo test -p orig-media --lib -- --test-threads=2` 为 576 passed / 0 failed。规则文档 `docs/rules/tg-card-standard.md`、决策档与 `tauri-shell/verify/MANIFEST.md` 已同步。尚未出 bin，下一步按交付链更新 `bin/orig-hub.exe` 后交用户双击验收。
 
@@ -1320,7 +1320,7 @@ release 自动拉起未完成健康验证：壳进程 UP，但 `/api/config` 与
 
 用户「出 bin」。本轮代码提交 `b9a59792 fix(startup): close one-time album_group migration gate`（正文 `Refs: BUG-1217`）：新增 `mig.album_group_backfill_v1`，`album_group` 回填改为待填 id/ref → 一次扫流水建映射 → 按 id 只填空；六个迁移子 stage 带 200ms 预算与 `[store][boot][SLOW]` 留痕。全量 `cargo test -p orig-media --lib -- --test-threads=4` = 578 passed / 0 failed / 1 ignored。
 
-交付链：`bin-update.py probe` 先显示 release 占用两个目标 exe；`python scripts/hub.py release stop` 释放后 `bash scripts/deliver.sh --engine`（`check-delivery PASS`）。首次拉起发现壳内 daemon `/health.build=9ebd1adf1a7b`、`buildMatch=false`：sidecar 文件哈希虽新，但 Cargo 复用了 daemon build script 的旧提交号。用该脚本自声明的 `ORIG_BUILD_COMMIT` 触发重跑，强制重编 daemon 得到内嵌 `b9a59792`，再 `bash scripts/sync-sidecars.sh` + 不重启引擎的 `bash scripts/deliver.sh` 重打壳，`check-delivery PASS`；`bin-update.py probe` 无占用、无残留 pending。
+交付链：`bin-update.py probe` 先显示 release 占用两个目标 exe；`python scripts/hub.py release stop` 释放后 `bash scripts/deliver.sh --engine`（`check-delivery PASS`）。首次拉起发现壳内 daemon `/health.build=9ebd1adf1a7b`、`buildMatch=false`：sidecar 文件哈希虽新，但 Cargo 复用了 daemon build script 的旧提交号。用该脚本自声明的 `ORIG_BUILD_COMMIT` 触发重跑，强制重编 daemon 得到内嵌 `c200f638`，再 `bash scripts/sync-sidecars.sh` + 不重启引擎的 `bash scripts/deliver.sh` 重打壳，`check-delivery PASS`；`bin-update.py probe` 无占用、无残留 pending。
 
 最终 sha256：`bin/orig-hub.exe` = `39fa204cdd283efabd414f261ef01f68fbc2d3460863e0c858d6e24425591e08`；`bin/orig-daemon.exe` = `11211b176c843db6f67d82378e95e74774b6a68dc09f163d36643b31016d153b`；`bin/orig-tg.exe` = `7650dbe340396c1903ff033147b74f9ad5fbcfac898d0381653050bc2b3f839c`。三份与 cargo / 壳 target sidecar 逐字节一致。
 
@@ -1333,9 +1333,9 @@ release 自动拉起未完成健康验证：壳进程 UP，但 `/api/config` 与
 
 根因归一：① daemon `files.rs::walk()` 只排除 `.` 开头、根层 `library/.orighub` 与 `stream-ingest/output`，未排除根层 `transcode/`、`stream-ingest/` 与续传身份票 `*.orighub-resume`；② `delete_file()` 只校验根边界，根内引擎内部路径仍可删；③ 前端 `catAllRows` 把媒体库水印判定/路径对齐带进文件域、来源列硬编码「下载」、非媒体成品类型落成「文档」、文件域复用媒体库批量动作条与水印徽标；④ 验收脚本把下载夹具写进受管下载根，异常退出即永久残留。真栈 `/api/files` 原 80 条中根层 22（21 条残留 + `WinRust.exe`）、`legacy-downloads/` 37（33 真实 + 4 夹具）、`transcode/` 21。
 
-实现（提交 `57256dfc`）：daemon 增 `ENGINE_OWNED_SUBDIRS`（`library/.orighub/transcode/stream-ingest`，仅根层）、`TEMP_EXTS` 增 `orighub-resume`、`FileFact.origin`（`managed`/`legacy`）、删除守卫 `check_delete_target()`（根外/根内首段 `.` 或引擎目录/任一段 `.` 开头/`*.orighub-resume` 一律 403；`legacy-downloads/` 放行），删除成品时联动清 `<target>.orighub-resume`；前端 `FileFact` 增 `origin`、新增 `fileKindIcon()`，列表与详情按 `fileFact.kind/origin` 渲染图标/类型/来源，移除文件行水印徽标与媒体库 verdict 映射，文件域选择条只保留 `items-files-delete`（媒体库选择条原样保留），12 个 locale 同步 3 个新 key；`files-managed-outputs.contract.json`、`ui-entries.md` 同步。测试夹具改为 `os.tmpdir()` + `output_path` 并在 finally 清理，新增 `scripts/check-files-fixture-isolation.py`（750 个 verify 脚本零违规）；受管根 24 个测试残留迁入 `.workbuddy-ai/quarantine/2026-12-21/` 并留 manifest（sha256 校验，原件已删；`WinRust.exe`、33 个真实旧下载与 `transcode/` 21 个保留，后者靠枚举排除）。
+实现（提交 `d79e73e1`）：daemon 增 `ENGINE_OWNED_SUBDIRS`（`library/.orighub/transcode/stream-ingest`，仅根层）、`TEMP_EXTS` 增 `orighub-resume`、`FileFact.origin`（`managed`/`legacy`）、删除守卫 `check_delete_target()`（根外/根内首段 `.` 或引擎目录/任一段 `.` 开头/`*.orighub-resume` 一律 403；`legacy-downloads/` 放行），删除成品时联动清 `<target>.orighub-resume`；前端 `FileFact` 增 `origin`、新增 `fileKindIcon()`，列表与详情按 `fileFact.kind/origin` 渲染图标/类型/来源，移除文件行水印徽标与媒体库 verdict 映射，文件域选择条只保留 `items-files-delete`（媒体库选择条原样保留），12 个 locale 同步 3 个新 key；`files-managed-outputs.contract.json`、`ui-entries.md` 同步。测试夹具改为 `os.tmpdir()` + `output_path` 并在 finally 清理，新增 `scripts/check-files-fixture-isolation.py`（750 个 verify 脚本零违规）；受管根 24 个测试残留迁入 `.workbuddy-ai/quarantine/2026-12-21/` 并留 manifest（sha256 校验，原件已删；`WinRust.exe`、33 个真实旧下载与 `transcode/` 21 个保留，后者靠枚举排除）。
 
-验收实数：`cargo test -p orig-daemon files::` 8 passed；`verify_bug1389 --static-only --teeth` 18/18（含 6 个反向牙齿）；dev 真栈 `VERIFY_DAEMON_BASE=http://127.0.0.1:29786` 跑 `verify_bug1389` 23/23（L0–L2g：API 34 条零内部物、origin 合法、页面行集与 API 一致、行内类型/来源与 locale 一致、零水印徽标、文件域选择条仅删除、详情图标/origin 正确、无页面错误）；`verify_bug334` 11/11（含新增「续传身份票不得当成品显示」与注入反证）、`verify_bug400` PASS、`verify_bug859` 15/15、`verify_bug1367` 7/7、`verify_bug399` PASS；`verify_bug1085 --static-only --teeth` 25/25 + 1 SKIP；`check-docs` OK、`check-fcs` 21 contracts 0 violations、`check-multi-review` 36/36、`check-files-fixture-isolation` self-test 3/3 + 扫描 750 脚本 PASS、`npm run build` 通过。判据修正提交 `a336d4a3`（`verify_bug1389` 按点击行 title 回查 API、`verify_bug334` 对齐现行单源结构并使用配置 daemon 基址、`verify_bug400` 先展开文件树再点视频分类）。已知既有陈旧判据（非本轮引入，git diff 证明未触碰其逻辑）：`verify_bug299` ⑦/⑨ 与 `verify_bug403` 仍按域分离前「cat:video=媒体网格 / 文件域含媒体行」断言，`verify_bug1085` 真机 C 段仍点 `nav-child-cat-video` 找媒体网格水印筛选（域分离后该分类已是文件列表）；本轮未改动这些既有判据，未出 bin。
+验收实数：`cargo test -p orig-daemon files::` 8 passed；`verify_bug1389 --static-only --teeth` 18/18（含 6 个反向牙齿）；dev 真栈 `VERIFY_DAEMON_BASE=http://127.0.0.1:29786` 跑 `verify_bug1389` 23/23（L0–L2g：API 34 条零内部物、origin 合法、页面行集与 API 一致、行内类型/来源与 locale 一致、零水印徽标、文件域选择条仅删除、详情图标/origin 正确、无页面错误）；`verify_bug334` 11/11（含新增「续传身份票不得当成品显示」与注入反证）、`verify_bug400` PASS、`verify_bug859` 15/15、`verify_bug1367` 7/7、`verify_bug399` PASS；`verify_bug1085 --static-only --teeth` 25/25 + 1 SKIP；`check-docs` OK、`check-fcs` 21 contracts 0 violations、`check-multi-review` 36/36、`check-files-fixture-isolation` self-test 3/3 + 扫描 750 脚本 PASS、`npm run build` 通过。判据修正提交 `04ce4208`（`verify_bug1389` 按点击行 title 回查 API、`verify_bug334` 对齐现行单源结构并使用配置 daemon 基址、`verify_bug400` 先展开文件树再点视频分类）。已知既有陈旧判据（非本轮引入，git diff 证明未触碰其逻辑）：`verify_bug299` ⑦/⑨ 与 `verify_bug403` 仍按域分离前「cat:video=媒体网格 / 文件域含媒体行」断言，`verify_bug1085` 真机 C 段仍点 `nav-child-cat-video` 找媒体网格水印筛选（域分离后该分类已是文件列表）；本轮未改动这些既有判据，未出 bin。
 
 
 ## 七十二、2026-12-21 BUG-1389 二次 NG：按规则自主发现并重写设计/实现/判据
@@ -1346,7 +1346,7 @@ release 自动拉起未完成健康验证：壳进程 UP，但 `/api/config` 与
 
 **规则自身缺陷**（不只是实现错）：`buttons.md` 的 `sm/xs` 视觉高度与「命中区 ≥36×36」无统一实现；`dialog.md` D3 的 ✕ 例外与 `buttons.md` §3 冲突；P6/P8 与 BUG-299/305/403 旧判据冲突；字号档位分散在四份文档；选择生命周期无规则；`check_ui_entries.py` 存量 238 未登记长期 FAIL、`audit_surfaces.py --check` 324 不在台账、`verify_dialog_dismiss.py` 仅 WARN 且对 `DialogShell` 误报，且无 emoji/11px/手写 button/命中区/入口唯一性门禁。已在 `buttons.md`/`dialog.md`/`page-structure-standard.md`/`style.md`/`status-presentation.md`/`gates.md`/`gate-scope.md` 补订规则，新增 `scripts/check_ui_rules.py`（self-test 四类反向证伪 PASS）并在门禁清单登记。
 
-**实现重写**（`3311b1be` 评审档 → `eb0f85e1` 规则与共享组件 → `17b1dc76` 实现 → `feb3ed68` 判据 → 本轮陈旧判据对齐）：列表行零常驻动作按钮，改共享 `RowCheckbox` + lucide 16px 类型图标 + 12px 文本 + 36px 行高 + 7 列统一模板 + STATUS_BADGE_BASE 缺字节徽标；详情成为单条动作唯一承载者（打开/打开目录/删除），只用共享 `Button`、单一 `DialogShell ✕`、D7 三段式、0 字节禁开并给原因，删除死入口 TG/编辑；选择条只放删除所选（danger、无尺寸覆盖、计数=将删集），补全选/全不选与切分类清选择；确认删除改 `DialogShell`（Esc/✕/role=dialog/destructive/批量列文件名/部分失败刷新）；文件域零 `/api/media/*` 请求、页脚零媒体库读数、来源用 `origin` 真源。
+**实现重写**（`fe05e1a4` 评审档 → `05fe8203` 规则与共享组件 → `68a47a92` 实现 → `958b3131` 判据 → 本轮陈旧判据对齐）：列表行零常驻动作按钮，改共享 `RowCheckbox` + lucide 16px 类型图标 + 12px 文本 + 36px 行高 + 7 列统一模板 + STATUS_BADGE_BASE 缺字节徽标；详情成为单条动作唯一承载者（打开/打开目录/删除），只用共享 `Button`、单一 `DialogShell ✕`、D7 三段式、0 字节禁开并给原因，删除死入口 TG/编辑；选择条只放删除所选（danger、无尺寸覆盖、计数=将删集），补全选/全不选与切分类清选择；确认删除改 `DialogShell`（Esc/✕/role=dialog/destructive/批量列文件名/部分失败刷新）；文件域零 `/api/media/*` 请求、页脚零媒体库读数、来源用 `origin` 真源。
 
 **验收实数**：重写后的 `verify_bug1389` 静态 21/21 + 17 个反向牙齿、真栈（1200×780）26/26，共 `RESULT pass=47 fail=0`（几何、字号、lucide、零媒体请求、选择生命周期、D7/Esc、0 字节、取消不误删逐项实测）；`verify_bug299` / `verify_bug334` / `verify_bug400` / `verify_bug403` 按域界限更新后均 ALL PASS；`verify_bug399`、BUG-859、BUG-1367 回归通过；`check_ui_rules --self-test`、`check-files-fixture-isolation` self-test、`check-docs`、`check-fcs` 21 contracts 0 violations、`check-multi-review` 45/45、`cargo test -p orig-daemon files::` 8/8、`tauri-shell npm run build` 通过。期间 dev 与 release 同开导致 media store 只读、媒体路由未注册（`/api/media/stats` 404），按 `hub.py` 停 release 后 dev 路由恢复，验证结束需恢复 release。
 
@@ -1446,7 +1446,7 @@ release 自动拉起未完成健康验证：壳进程 UP，但 `/api/config` 与
 
 **出 bin（2026-12-21 22:49，用户「出 bin」授权）**：`bin-update.py probe` 无占用、无 pending 后，`hub.py release stop` → `bash scripts/deliver.sh`（本轮只改前端，无引擎改动，走前端交付模式）→ `check-delivery: PASS` → 恢复 release。sha256：`bin/orig-hub.exe` = `24d4e4ab7adfe7e4863c8a840349ec49bb3b1f49dc093e9ebccf4ef832ddc1df`（旧 `77cadc8b...`）；`bin/orig-daemon.exe` = `c25363d3193571255df6b57e630f4b213f39c2c078fd19a705d727820e67ea73`（与 cargo 产物一致，未改）；`bin/orig-tg.exe` = `07425ed9a57e40d552afaabfef3be7dea94e24f04220b8d79545f6ce5cbc4ea0`（与 cargo 产物一致，未改）。probe 复核无 pending 残留。
 
-**release 拉起说明（agent 环境 exit 5，非 bin 缺陷）**：`hub.py release run` 后壳 watchdog 报引擎 exit 5（spawn 后 ~930ms 退出），`daemon.console.log` 无新段——这是评审档 `startup-flow-assessment-2026-12-19.md` 已定性的 agent job 无法拉起 detached 子进程问题；同一哈希 daemon 经 dev 栈 29786 健康监听（`/health` 200，build=`d54feaa4f34e`，引擎未改符合预期）。已停掉该不健康壳释放 19786，供用户双击 `bin/orig-hub.exe` 在真实桌面拉起。
+**release 拉起说明（agent 环境 exit 5，非 bin 缺陷）**：`hub.py release run` 后壳 watchdog 报引擎 exit 5（spawn 后 ~930ms 退出），`daemon.console.log` 无新段——这是评审档 `startup-flow-assessment-2026-12-19.md` 已定性的 agent job 无法拉起 detached 子进程问题；同一哈希 daemon 经 dev 栈 29786 健康监听（`/health` 200，build=`b2feee177e53`，引擎未改符合预期）。已停掉该不健康壳释放 19786，供用户双击 `bin/orig-hub.exe` 在真实桌面拉起。
 
 **待确认**：BUG-1391 修复已出 bin，待用户双击 `bin/orig-hub.exe` 做桌面态验收并按编号确认 OK / NG。存量判据欠账（非本轮引入，HEAD 版本对比取证）：`verify_tg_filter_only_missing.cjs` 的 ingestSameRule 文本窗口、`verify_bug1194_filter_input_placement.cjs` 的 R5/R12 与 BUG-1350 定稿剧集条冲突，在 HEAD 版本同样失败，未扩大范围清理。
 
@@ -1464,7 +1464,7 @@ release 自动拉起未完成健康验证：壳进程 UP，但 `/api/config` 与
 
 ## 八十一、2026-12-21 23:34 出 bin：剧集槽排序修复（BUG-1387 / BUG-1391）
 
-用户报「过滤规则10以后仍然有问题」并附截图（槽序 `S1E1 S1E10 … S1E18` 字典序，仍为旧 bin）。上一轮排序修复 `e56dbeaa` 只在源码层、未出 bin，故桌面看不到。本轮出 bin 让修复生效。
+用户报「过滤规则10以后仍然有问题」并附截图（槽序 `S1E1 S1E10 … S1E18` 字典序，仍为旧 bin）。上一轮排序修复 `630d4df8` 只在源码层、未出 bin，故桌面看不到。本轮出 bin 让修复生效。
 
 `bin-update.py probe` 初探 occupied=true（用户桌面实例 orig-hub pid 44764 + sidecar daemon 61460/tg 23020），经 `hub.py release stop` 停壳后 sidecar 一并退出、占用释放 → `bash scripts/deliver.sh`（前端交付模式，本轮无引擎改动）→ `check-delivery: PASS` → probe 复核无 pending。
 
@@ -1496,11 +1496,11 @@ sha256：`bin/orig-hub.exe` = `3e4eae0cea0f3aba355794b5aa93595ae1cf20fd9e5670dec
 
 用户截图 717×42 剧集条：内容仅 `剧集 S1E1(12) S1E2(11) S1E3(8) S1E4(1) 取消按集` 占左侧一小段，下方灰段 y=33..38 x≈23..332（thumb 宽约 310px，仅占整行 43%），右侧大片空白。命中 T1（宽度问题第四次报障）+ T3（判据假绿），三视角评审档 `tg-episode-bar-ghost-scrollbar-assessment-2026-12-22.md`，主理人自行定案 R5-A。
 
-**根因归一（两层叠加）**：桌面 `bin/orig-hub.exe` 仍是旧包 `3e4eae0c...`——上一轮 `f42a653b` 的 `flex-1 min-w-0` 撑满修复**未出 bin**（违反 AGENTS.md §2 交付定义），内层仍处 `flex-grow:0` 收缩态；收缩态下 `.tg-compact-hit::after` 水平 `-3px` 命中区参与 `scrollWidth`，真 DOM 实测 `innerW=211 scrollW=213 overflowPx=2`——内容宽 211px < 可用 936px 本不该滚动，却凭空造出横向滚动条。源码层 `f42a653b` 已根治（撑满态 `innerW=936 scrollW=936 overflowPx=0`），缺的是判据牙齿与出 bin 闭环。
+**根因归一（两层叠加）**：桌面 `bin/orig-hub.exe` 仍是旧包 `3e4eae0c...`——上一轮 `5777902a` 的 `flex-1 min-w-0` 撑满修复**未出 bin**（违反 AGENTS.md §2 交付定义），内层仍处 `flex-grow:0` 收缩态；收缩态下 `.tg-compact-hit::after` 水平 `-3px` 命中区参与 `scrollWidth`，真 DOM 实测 `innerW=211 scrollW=213 overflowPx=2`——内容宽 211px < 可用 936px 本不该滚动，却凭空造出横向滚动条。源码层 `5777902a` 已根治（撑满态 `innerW=936 scrollW=936 overflowPx=0`），缺的是判据牙齿与出 bin 闭环。
 
 **实现与验证**：产品代码不动（保留 `flex-1 min-w-0`，命中区尺寸不动）；`verify_bug1387_tg_panel_capacity.cjs` L3 加 `noGhostScrollbar` 真 DOM 断言 + teeth 反向（旧收缩态几何必红、撑满态必绿），规格 §9.13、契约 D5 `episodeBarNoGhostScrollbar` 同步。判据 `--teeth` 10/10、`--live` 21/21；`verify_bug1392 --live` 9/9、`verify_tg_filter_count_source` PASS + teeth 5/5；`npm run build` 通过；`check-docs` OK、`check-fcs` 22 契约 0 违规、`check-multi-review` 126/126、`git diff --check` 干净。提交 `059314c5 test(shell): guard tg episode bar against ghost scrollbar`。
 
-**出 bin（2026-12-22 00:55，本轮桌面可见问题闭环）**：`bin-update.py probe` 初 occupied=true（release sidecar orig-tg pid 19636 / orig-daemon pid 47652），`hub.py release stop` 停壳后释放 → `bash scripts/deliver.sh`（前端交付模式，无引擎改动）→ `check-delivery: PASS` → probe 复核无 pending。sha256：`bin/orig-hub.exe` = `20a0cc3475ddec49dec68ad15fe404d36e26a79a1a0c76e926f91d8566aefd93`（旧 `3e4eae0c...`）；`bin/orig-daemon.exe` = `c25363d3193571255df6b57e630f4b213f39c2c078fd19a705d727820e67ea73`（未改）；`bin/orig-tg.exe` = `07425ed9a57e40d552afaabfef3be7dea94e24f04220b8d79545f6ce5cbc4ea0`（未改）。此 bin 同时含 `f42a653b`（宽度撑满）、`6b6d648e`（标签返回）、`059314c5`（虚假滚动条判据）三处前端修复。
+**出 bin（2026-12-22 00:55，本轮桌面可见问题闭环）**：`bin-update.py probe` 初 occupied=true（release sidecar orig-tg pid 19636 / orig-daemon pid 47652），`hub.py release stop` 停壳后释放 → `bash scripts/deliver.sh`（前端交付模式，无引擎改动）→ `check-delivery: PASS` → probe 复核无 pending。sha256：`bin/orig-hub.exe` = `20a0cc3475ddec49dec68ad15fe404d36e26a79a1a0c76e926f91d8566aefd93`（旧 `3e4eae0c...`）；`bin/orig-daemon.exe` = `c25363d3193571255df6b57e630f4b213f39c2c078fd19a705d727820e67ea73`（未改）；`bin/orig-tg.exe` = `07425ed9a57e40d552afaabfef3be7dea94e24f04220b8d79545f6ce5cbc4ea0`（未改）。此 bin 同时含 `5777902a`（宽度撑满）、`de9bec6c`（标签返回）、`eb45917a`（虚假滚动条判据）三处前端修复。
 
 **回填与待确认**：BUG-1387（`f1f7242`）、BUG-1391（`68365a2`）已追加修复评论，状态 / 标签未动（fixed ≠ closed）；BUG-1392（`394e961`）同批出 bin。请用户双击 `bin/orig-hub.exe` 验收：剧集条内容撑满整行、内容未撑满时无虚假滚动条，「点标签→进详情→返回」标签仍在且可一键清除回全量，并按编号确认 OK / NG。release 未由 agent 拉起（agent 环境 exit 5 已定性环境问题），已停壳释放端口。
 
@@ -1514,7 +1514,7 @@ sha256：`bin/orig-hub.exe` = `3e4eae0cea0f3aba355794b5aa93595ae1cf20fd9e5670dec
 
 **实现（最小 diff，单一真源）**：`media.rs::CleanSourceCandidate` 增 `is_extra = (content_type != 'main')`；`clean_source_key` 以 `is_extra` 为首键、`clean_source_strictly_better` 正片严格压过附带内容，其次 verdict 档位/height 降序；`auto_pick_primary_on` SQL 派生 `is_extra`。`append_episodes_ranged` 撞号并入后立即调 `auto_pick_primary`；显式编号路径本就调用，纳入 is_extra 后自动生效。BUG-1172 手动重归分流、BUG-1350 verdict/height/lock 语义均保留同口径。
 
-**验证**：`verify_bug1393_ingest_promote.cjs` A 静态 8/8 + T 反向 3/3（装回旧键/去撞号选主/去 SQL content_type 派生必红）+ B 真 SQLite 单测 4/4（bug1393 两条 + bug1172 两条 + BUG-1350 两条 + 全量 585 passed / 0 failed）；`check-docs` OK、`check-fcs` 22 契约 0 违规、`check-multi-review` 126/126、`check-eol` LF-only。规格 `feature-tg.md §9.10.4`、判据 MANIFEST 同步。提交 `1accb73c`。
+**验证**：`verify_bug1393_ingest_promote.cjs` A 静态 8/8 + T 反向 3/3（装回旧键/去撞号选主/去 SQL content_type 派生必红）+ B 真 SQLite 单测 4/4（bug1393 两条 + bug1172 两条 + BUG-1350 两条 + 全量 585 passed / 0 failed）；`check-docs` OK、`check-fcs` 22 契约 0 违规、`check-multi-review` 126/126、`check-eol` LF-only。规格 `feature-tg.md §9.10.4`、判据 MANIFEST 同步。提交 `d2baf06f`。
 
 **出 bin（2026-12-22 01:54，引擎改动全量重建）**：`bin-update.py probe` 初 occupied=true（release sidecar orig-tg pid 58816 / orig-daemon pid 19364），`hub.py release stop` 停壳后释放 → `bash scripts/deliver.sh --engine` → `check-delivery: PASS` → probe 复核无占用。sha256：`bin/orig-hub.exe` = `71c908548d8e5874cbda69c82319a930d2d069ab7a9f019b4f6ba14a9bc9e5ae`（旧 `20a0cc34...`）；`bin/orig-daemon.exe` = `f6adc68db429d662e4d17293948c1af69afc8aef60fda50d403752b5852f5dcf`（旧 `c25363d3...`，含引擎修复）；`bin/orig-tg.exe` = `c4abd824398c96cae0fb2694ad5e64e854bab6a68e5ff0261cc0e965e2ac54ab`（旧 `07425ed9...`）。`bin/*.pending` 为 dev/bin 副本待替换产物，不阻断交付。
 
@@ -1537,7 +1537,7 @@ sha256：`bin/orig-hub.exe` = `3e4eae0cea0f3aba355794b5aa93595ae1cf20fd9e5670dec
 
 **验证**：`verify_episode_slot_logic_chain.cjs` 19 pass / 0 fail（L1 7 + L2 4 + L3 静态 2 + B3 真 SQLite 单测 1 + T 反向 5）；`verify_bug1356_main_only_playlist.cjs` 5/5；`cargo test -p orig-media --lib -- --test-threads=2` 586 passed / 0 failed；`npm run build` 通过；`check-docs` OK、`check-fcs` 23 契约 0 违规、`check-multi-review` 135/135、`check-pollution` 干净、`git diff --check` 干净。
 
-**出 bin（2026-12-22 02:37，引擎改动全量重建）**：`bin-update.py probe` occupied=false → `bash scripts/deliver.sh --engine` → `check-delivery: PASS` → probe 无占用。sha256：`bin/orig-hub.exe` = `22fb0841f217312955055e97a8902f0879cef1d2c38ffc63610c61f2e186e3f5`（旧 `71c90854...`）；`bin/orig-daemon.exe` = `eab843b890ed08ad7e35d28f29f928fc84d41034ffdc32a36ab15f51fc0a0151`（旧 `f6adc68d...`，含引擎删除链修复）；`bin/orig-tg.exe` = `102f2f29e39edd4c2194d94bb5c5b9c157de4193a1552026e8ad9843bc5ef047`（旧 `c4abd824...`）。提交 `1a1d463d`。
+**出 bin（2026-12-22 02:37，引擎改动全量重建）**：`bin-update.py probe` occupied=false → `bash scripts/deliver.sh --engine` → `check-delivery: PASS` → probe 无占用。sha256：`bin/orig-hub.exe` = `22fb0841f217312955055e97a8902f0879cef1d2c38ffc63610c61f2e186e3f5`（旧 `71c90854...`）；`bin/orig-daemon.exe` = `eab843b890ed08ad7e35d28f29f928fc84d41034ffdc32a36ab15f51fc0a0151`（旧 `f6adc68d...`，含引擎删除链修复）；`bin/orig-tg.exe` = `102f2f29e39edd4c2194d94bb5c5b9c157de4193a1552026e8ad9843bc5ef047`（旧 `c4abd824...`）。提交 `70c73f57`。
 
 **回填与待确认**：BUG-1394（`c55dea3`）已追加修复评论，状态 / 标签未动（fixed ≠ closed）。请用户双击 `bin/orig-hub.exe` 验收「错误集可整槽删除、不再出现 E3X2 播放、误点剧级删除时确认框回显作用域与剧名」，并按编号确认 OK / NG。release 未由 agent 拉起（agent 环境 exit 5 已定性环境问题），已停壳释放端口。
 
@@ -1553,7 +1553,7 @@ sha256：`bin/orig-hub.exe` = `3e4eae0cea0f3aba355794b5aa93595ae1cf20fd9e5670dec
 
 **验证**：`verify_episode_source_preview_direct.cjs` S1–S6/W1/T 全绿 + `--live` 真 DOM 12/12（D0 找到多来源集、D1 点主版本预览无 picker、D2 直接打开查看器）；`verify_bug1069_1071_media_detail.cjs` 13/13；`verify_bug1259_source_regression.cjs` 34/0；`npm run build` 通过；`check-docs` OK、`check-multi-review` 144/144、`check-fcs` 23 契约 0 违规、`check-pollution` 干净、`git diff --check` 干净。
 
-**出 bin（2026-12-22 02:51，前端改动）**：`bin-update.py probe` occupied=false（dev sidecar 持有但文件未锁）→ `bash scripts/deliver.sh` → `check-delivery: PASS`。sha256：`bin/orig-hub.exe` = `f0fad1d4ae77fdddeb3feee4711ee7377d6b9fab2e2ba4b9044f8a861e6bc498`（旧 `22fb0841...`）；`bin/orig-daemon.exe` = `eab843b890ed08ad7e35d28f29f928fc84d41034ffdc32a36ab15f51fc0a0151`（未改）；`bin/orig-tg.exe` = `102f2f29e39edd4c2194d94bb5c5b9c157de4193a1552026e8ad9843bc5ef047`（未改）。提交 `46b6354c`。
+**出 bin（2026-12-22 02:51，前端改动）**：`bin-update.py probe` occupied=false（dev sidecar 持有但文件未锁）→ `bash scripts/deliver.sh` → `check-delivery: PASS`。sha256：`bin/orig-hub.exe` = `f0fad1d4ae77fdddeb3feee4711ee7377d6b9fab2e2ba4b9044f8a861e6bc498`（旧 `22fb0841...`）；`bin/orig-daemon.exe` = `eab843b890ed08ad7e35d28f29f928fc84d41034ffdc32a36ab15f51fc0a0151`（未改）；`bin/orig-tg.exe` = `102f2f29e39edd4c2194d94bb5c5b9c157de4193a1552026e8ad9843bc5ef047`（未改）。提交 `849b59e5`。
 
 **回填与待确认**：BUG-1395（`5fc78dc`）已追加修复评论，状态 / 标签未动（fixed ≠ closed）。请用户双击 `bin/orig-hub.exe` 验收「各自源 → 预览 → 直接播放，主版本预览不再弹『选择缓存来源』确认框，重缓存的多来源选择仍保留」，并按编号确认 OK / NG。
 
@@ -1574,7 +1574,7 @@ sha256：`bin/orig-hub.exe` = `3e4eae0cea0f3aba355794b5aa93595ae1cf20fd9e5670dec
 - 真栈 CDP `tauri-shell/verify/verify_bug1390_ee_oauth_flow.cjs`（dev 栈 + 本地 stub EE）**13/13**：连接按钮打开带真实端口的 stub 授权页、PKCE 校验一致、回调 200、面板轮询显示「已连接 EE（alice）」、未连接上传 401 → 已连接 200 → 断开回 401；旧 CDP `verify_bug1390_oauth_client.cjs` **4/4**。另实测 dev daemon 重启后 `/api/ee/status` 仍返回 `connected:true`（凭据库回读），`POST /api/ee/disconnect` 清除后回到 `{"connected":false}`。
 - BUG-1379 回归：`verify_bug1379_studio_upload_plan.py` 17/17、`verify_bug1379_studio_upload_orchestration.py` 6/6；`check-docs` OK、`check-delivery: PASS`、`check-pollution` 干净。
 
-**出 bin（2026-12-22 16:57，引擎+前端全量重建）**：`bin-update.py probe` occupied=true（release sidecar orig-daemon pid 5016）→ `hub.py release stop` → `bash scripts/deliver.sh --engine` → `check-delivery: PASS` → probe 复核 occupied=false。sha256：`bin/orig-hub.exe` = `41983814a12512a9830124e010c783b82033c4d1e95b2b0497002c1bf3919cfb`（旧 `3b5b3f8e...`）；`bin/orig-daemon.exe` = `03af11d12649a11de562d6e780810acbdbb963899fd6750fefd31bacc418efea`（旧 `fa8e8f53...`，含引擎修复）；`bin/orig-tg.exe` = `d62fbdae5e10d6c5bad153fe47b122c2520ac84ed999815b6f8189e6d38a70a6`（旧 `7e0c060d...`）。提交 `f27e9b91`。
+**出 bin（2026-12-22 16:57，引擎+前端全量重建）**：`bin-update.py probe` occupied=true（release sidecar orig-daemon pid 5016）→ `hub.py release stop` → `bash scripts/deliver.sh --engine` → `check-delivery: PASS` → probe 复核 occupied=false。sha256：`bin/orig-hub.exe` = `41983814a12512a9830124e010c783b82033c4d1e95b2b0497002c1bf3919cfb`（旧 `3b5b3f8e...`）；`bin/orig-daemon.exe` = `03af11d12649a11de562d6e780810acbdbb963899fd6750fefd31bacc418efea`（旧 `fa8e8f53...`，含引擎修复）；`bin/orig-tg.exe` = `d62fbdae5e10d6c5bad153fe47b122c2520ac84ed999815b6f8189e6d38a70a6`（旧 `7e0c060d...`）。提交 `1bd141f2`。
 
 **回填与待确认**：BUG-1390（`8a5d95b`）已追加修复评论，状态 / 标签未动（fixed ≠ closed）。请用户双击 `bin/orig-hub.exe` 验收「设置 → EE 授权 填 EE 地址 → 前往 EE 后台设置跳到 `/admin/settings/oauth` → 连接 EE 打开系统浏览器授权 → 回到设置显示已连接（用户）→ 导出后上传到 Studio 可用；断开后上传恢复 401 提示」，并按编号确认 OK / NG。注意：EE 侧需已在后台注册 `orighub-desktop` 客户端（redirect_uri 白名单含 `http://127.0.0.1:` 前缀）且 EE 后端 `/api/v1/oauth/*` 可用。
 
@@ -1584,7 +1584,7 @@ sha256：`bin/orig-hub.exe` = `3e4eae0cea0f3aba355794b5aa93595ae1cf20fd9e5670dec
 
 **根因**：EE 集成稿里的真实部署域名被直接抄进两处用户可见 `placeholder`（设置页连接面板、导出预览弹窗）；仓库内部代号 `EE` 被当成用户术语写入 i18n 文案与引擎回调页/错误串。
 
-**处置**：两处占位符改为 RFC 2606 示例域 `https://example.com`；中英文 20 条用户可见文案改为「内容站 / Content site」（键名不变，键集 2302=2302）；`oauth_client.rs` 回调页/错误串与 `studio_upload.rs` 提示中性化；内部标识（`/api/ee/*`、`eeConnection`、`OrigHub/EE-OAuth`）保留兼容；设计档/规则新增「术语与脱敏」判据，新增 `scripts/verify_bug1398_privacy_naming.py`（N1–N5 + 反向证伪 T1–T4）。提交 `03030b6d`。
+**处置**：两处占位符改为 RFC 2606 示例域 `https://example.com`；中英文 20 条用户可见文案改为「内容站 / Content site」（键名不变，键集 2302=2302）；`oauth_client.rs` 回调页/错误串与 `studio_upload.rs` 提示中性化；内部标识（`/api/ee/*`、`eeConnection`、`OrigHub/EE-OAuth`）保留兼容；设计档/规则新增「术语与脱敏」判据，新增 `scripts/verify_bug1398_privacy_naming.py`（N1–N5 + 反向证伪 T1–T4）。提交 `13fec3ec`。
 
 **验证**：`verify_bug1398_privacy_naming.py` 5/5 + self-test；`verify_bug1390_ee_upload_closure.py` 6/6 + self-test 旧红新绿；`verify_bug1390_oauth_client.py` 6/6；`cargo test -p orig-media --lib oauth_client::` 11 passed、`studio_upload::` 8 passed；`tsc --noEmit` rc=0；`check-docs` OK；`check-delivery: PASS`。新 bin sha256：`bin/orig-hub.exe` = `efc265f547e74db8ca7031c25e631c14dbeffd93e2ded9aca0eab41a0d70024f`；`bin/orig-daemon.exe` = `ac38ae1a506f2f326424fb031b80d0470c0c8c4173fc2e85a7726db632ee9ee7`；`bin/orig-tg.exe` = `de524fdd27cd77c9c3a3cf449fe39f11791fc459e559bacfd8d6079467eb983b`。
 

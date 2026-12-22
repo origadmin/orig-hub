@@ -42,7 +42,7 @@ CR_RULE_BASELINE = "3e856816dd98188aa23bc0c0fa840ba7a42ebe0c"
 # `fix` 必须引用 BUG 的生效点：首次全量推送暴露 2 条历史提交（a2e4c65d、18d4d57a，
 # 2026-12-10/11 以大写 `Fix` 绕过当时区分大小写的 commit-msg 钩子）未引用编号。
 # 不能为此重写已推送历史，故按 CR 同一口径：生效点及祖先只告警，其后代零容忍。
-FIX_RULE_BASELINE = "14e161bcd3078a41184cd94e57dfea1227a7e7cf"
+FIX_RULE_BASELINE = "1382be11f2dd81bda71e2b12f1249765c2ff684f"
 
 # 报错必须可行动：说清「为什么不行」+「怎么改」，而不是只打一个错误码。
 CR_HINT = (

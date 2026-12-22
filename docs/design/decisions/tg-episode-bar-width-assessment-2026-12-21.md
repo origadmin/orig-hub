@@ -94,5 +94,5 @@ created: 2026-12-21
 
 - 截图像素：717×85，滚动条灰段 y=33..38 x≈27..611，右侧留白约 106px。
 - `_diag_episode_bar_width.cjs` 真 DOM：viewport 1440 → `bar.available=936, inner.w=147 (flexGrow:0)`；viewport 900 → `396 / 147`；viewport 717 → `213 / 147`。
-- 根因行：`TgFilterPanel.tsx:1765`（`git blame` 来自 `6ee6d7232` BUG-1387 返工提交）。
+- 根因行：`TgFilterPanel.tsx:1765`（`git blame` 来自 `ce786bd2c` BUG-1387 返工提交）。
 - 判据基线（修复前）：`verify_bug1387_tg_panel_capacity.cjs` 10/10 全绿却漏检内层宽度（判据假绿）。

@@ -19,7 +19,7 @@ created: 2026-12-22
 >
 > 截图事实：717×42 剧集条，内容仅 `剧集 S1E1(12) S1E2(11) S1E3(8) S1E4(1) 取消按集` 占左侧一小段；下方灰段 y=33..38 x≈23..332（滚动条 thumb 宽约 310px，仅占整行 43%），右侧大片空白。
 >
-> 本轮命中 `multi-review.md` T1（宽度问题第四次报障，上一轮 `f42a653b` 修复后用户再次判 NG）+ T3（判据假绿：上一轮判据只断言「内层宽度=可用宽度」，未断言「内容不溢出时不得出滚动条」，漏掉收缩态伪元素虚假溢出）。三视角独立评审。**判据先行证红后才动产品代码。**
+> 本轮命中 `multi-review.md` T1（宽度问题第四次报障，上一轮 `5777902a` 修复后用户再次判 NG）+ T3（判据假绿：上一轮判据只断言「内层宽度=可用宽度」，未断言「内容不溢出时不得出滚动条」，漏掉收缩态伪元素虚假溢出）。三视角独立评审。**判据先行证红后才动产品代码。**
 
 ---
 
@@ -42,12 +42,12 @@ created: 2026-12-22
 
 - `.tg-compact-hit::after`（`styles.css:27-30`）为把透明命中区扩到 ≥36px 用 `inset: -8px -3px`，其中水平 `-3px` 让每颗按钮的伪元素向右超出 3px。
 - 旧 bin 收缩态（内层无 `flex-1 min-w-0`，`flex-grow:0` shrink-to-fit）：`_diag_scroll_compare.cjs` 真 DOM 实测 `innerW=211, scrollW=213, overflowPx=2`。内容宽 211px < 可用 936px，本不该滚动，但伪元素多出 2px 使 `scrollWidth > clientWidth`，于是 `overflow-x-auto` 渲染出横向滚动条；thumb 宽约等于内容宽（截图 310px），而非整行宽——用户所见「内容没撑满，滚动条倒是出来了」逐字吻合。
-- 上一轮 `f42a653b` 已把内层改为 `flex-1 min-w-0`：真 DOM 实测 `innerW=936, scrollW=936, overflowPx=0`，多行余量吸收了伪元素的 3px，**无滚动条**。源码已根治，但桌面 `bin/orig-hub.exe` 仍是 `3e4eae0c...`（未含 `f42a653b`），故用户复现旧行为。
+- 上一轮 `5777902a` 已把内层改为 `flex-1 min-w-0`：真 DOM 实测 `innerW=936, scrollW=936, overflowPx=0`，多行余量吸收了伪元素的 3px，**无滚动条**。源码已根治，但桌面 `bin/orig-hub.exe` 仍是 `3e4eae0c...`（未含 `5777902a`），故用户复现旧行为。
 
 ### 2.2 V2 规则 / 契约视角（原则应是「内容不溢出即无滚动条」，判据只守了宽度）
 
 - `feature-tg.md` §9.13 与契约 D5 `episodeBarWidth` 只钉死「内层 clientWidth = 父容器可用宽度」，未钉死「内容宽度 < 容器时 scrollWidth == clientWidth、不得出现滚动条」。
-- 上一轮判据同理：只断言 `innerW ≈ epAvailable`，对收缩态 `innerW=211` 必红，但**没有「虚假滚动条」断言**；且 `f42a653b` 未出 bin，交付定义（AGENTS.md §2「以 bin/ 产物更新为准」）未满足，于是「判据绿 + 源码修 + 桌面仍坏」再次发生。
+- 上一轮判据同理：只断言 `innerW ≈ epAvailable`，对收缩态 `innerW=211` 必红，但**没有「虚假滚动条」断言**；且 `5777902a` 未出 bin，交付定义（AGENTS.md §2「以 bin/ 产物更新为准」）未满足，于是「判据绿 + 源码修 + 桌面仍坏」再次发生。
 
 ### 2.3 V3 验收判据视角（补「不溢出即无滚动条」断言与牙齿）
 
@@ -58,7 +58,7 @@ created: 2026-12-22
 
 ## 3. 根因归一
 
-三视角共识的唯一根因：**桌面 `bin/orig-hub.exe` 仍是旧包 `3e4eae0c...`（上一轮 `f42a653b` 的 `flex-1 min-w-0` 未出 bin），内层处于 `flex-grow:0` 收缩态；`.tg-compact-hit::after` 的水平 `-3px` 透明命中区使 `scrollWidth = clientWidth + 2`，凭空造出横向滚动条，thumb 只覆盖内容宽度、右侧大片留白。** 源码层 `f42a653b` 已根治，缺的是「内容不溢出即无滚动条」的判据牙齿与出 bin 闭环。三行 `h-10`、剧集槽数值序、统计同源、命中区尺寸均未回退。
+三视角共识的唯一根因：**桌面 `bin/orig-hub.exe` 仍是旧包 `3e4eae0c...`（上一轮 `5777902a` 的 `flex-1 min-w-0` 未出 bin），内层处于 `flex-grow:0` 收缩态；`.tg-compact-hit::after` 的水平 `-3px` 透明命中区使 `scrollWidth = clientWidth + 2`，凭空造出横向滚动条，thumb 只覆盖内容宽度、右侧大片留白。** 源码层 `5777902a` 已根治，缺的是「内容不溢出即无滚动条」的判据牙齿与出 bin 闭环。三行 `h-10`、剧集槽数值序、统计同源、命中区尺寸均未回退。
 
 ---
 
@@ -66,10 +66,10 @@ created: 2026-12-22
 
 | 层 | 方案 |
 |---|---|
-| 源码 | `f42a653b` 已加 `flex-1 min-w-0` 撑满，不动命中区尺寸（BUG-1360 M39 定稿）；本轮无新增产品代码改动 |
+| 源码 | `5777902a` 已加 `flex-1 min-w-0` 撑满，不动命中区尺寸（BUG-1360 M39 定稿）；本轮无新增产品代码改动 |
 | 契约 | `feature-tg.md` §9.13 补「内容不溢出即无滚动条」原则；D5 `episodeBarWidth` 同口径 |
 | 判据 | `verify_bug1387_tg_panel_capacity.cjs` L3 加真 DOM 虚假滚动条断言 + teeth 反向必红；先证红再确认 |
-| 交付 | 出 bin 让 `f42a653b`（宽度撑满）+ `6b6d648e`（标签返回）生效，`check-delivery PASS` |
+| 交付 | 出 bin 让 `5777902a`（宽度撑满）+ `de9bec6c`（标签返回）生效，`check-delivery PASS` |
 | 验证 | 跑 1387/1392/统计判据 + 构建 + 门禁；提交并回填 BUG-1387 / BUG-1391 / CONFIRM |
 
 ---
@@ -91,4 +91,4 @@ created: 2026-12-22
 - 截图：717×42，灰段 y=33..38 x≈23..332（thumb 宽 ~310px，43%），内容 `S1E1(12) S1E2(11) S1E3(8) S1E4(1) 取消按集`。
 - `_diag_scroll_compare.cjs` 真 DOM：旧收缩态 `innerW=211 scrollW=213 overflowPx=2`；当前 `flex-1 min-w-0` `innerW=936 scrollW=936 overflowPx=0`；`w-full min-w-0` 同 `overflowPx=0`。
 - `::after` `inset: -8px -3px`（`styles.css:27-30`），按钮 `getComputedStyle(::after).width` 比自身宽约 3px。
-- bin 现状：`bin/orig-hub.exe` = `3e4eae0c...`（`f42a653b` 之后未出 bin）。
+- bin 现状：`bin/orig-hub.exe` = `3e4eae0c...`（`5777902a` 之后未出 bin）。

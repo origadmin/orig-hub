@@ -16,7 +16,7 @@ created: 2026-12-19
 
 ## 1. 触发与现状
 
-用户连续报「内容位置的不确定性，『已缓存』位置两个不一致」。`e9cecf25` 把 `TG_META_LINE_CLASS` 从 `flex flex-wrap` 改为 `flex flex-nowrap` 并给 status 加 `shrink-0 whitespace-nowrap`，判据全绿、已出 bin（`8b9b972f`）。用户新截图判 NG：**`239 MB` 被压成上下两行、`12/17 08:56` 被拆成两行，整块高度与对齐被破坏**——修复引入了新的布局破坏。用户裁定：这是**整体布局的设计问题**，要求学 EE 新规（FCL）并多人评估。
+用户连续报「内容位置的不确定性，『已缓存』位置两个不一致」。`9eb2abb7` 把 `TG_META_LINE_CLASS` 从 `flex flex-wrap` 改为 `flex flex-nowrap` 并给 status 加 `shrink-0 whitespace-nowrap`，判据全绿、已出 bin（`8b9b972f`）。用户新截图判 NG：**`239 MB` 被压成上下两行、`12/17 08:56` 被拆成两行，整块高度与对齐被破坏**——修复引入了新的布局破坏。用户裁定：这是**整体布局的设计问题**，要求学 EE 新规（FCL）并多人评估。
 
 按用户要求组织了**三个独立视角**（布局设计 / FCL 契约 / 验收判据），三者结论一致且互相印证。
 
@@ -77,7 +77,7 @@ created: 2026-12-19
 
 ## 7. 关联
 
-- BUG-1388 (`d7af241`)：`e9cecf25` 判 NG 退回；本档为其重做依据。
+- BUG-1388 (`d7af241`)：`9eb2abb7` 判 NG 退回；本档为其重做依据。
 - EE 新规 FCL：`docs/standards/feature-contract/00-STANDARD.md` R1/R2/R3；本档 §2.2/§4 按其落地。
 - `docs/rules/tg-card-standard.md`：meta 行标准，实施时按 §4 新口径同步。
 - 用户裁定 2026-12-18/19：内容固定位置为基础，整体排他不视为破坏；判据不得假绿。

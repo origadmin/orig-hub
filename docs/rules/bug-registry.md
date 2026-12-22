@@ -157,7 +157,7 @@ bash scripts/install-hooks.sh    # 安装 pre-commit 与 commit-msg（钩子不�
   改了 `docs/bugs/**` 的交付必须跑；站点链接类验收另走
   `node scripts/verify_bug_links.cjs`（git-bug GraphQL 回读 + 真实渲染）。
 - `fix` 类提交必须引用 `BUG-<编号>`，否则 `commit-msg` 拒绝 —— 让「绕过登记直接修」不可表达。
-  历史欠账（生效点 `FIX_RULE_BASELINE` = `14e161bc` 及其祖先，含 2 条大写 `Fix` 绕过旧区分大小写钩子的提交）在 `check-commit-msgs.py` 中只告警不阻断；其后代零容忍，本地 `commit-msg` 钩子已改为大小写不敏感。
+  历史欠账（生效点 `FIX_RULE_BASELINE` = `1382be11` 及其祖先，含 2 条大写 `Fix` 绕过旧区分大小写钩子的提交）在 `check-commit-msgs.py` 中只告警不阻断；其后代零容忍，本地 `commit-msg` 钩子已改为大小写不敏感。
   编号仍写（git-bug 标题前缀／提交引用）；存量编号同时对应一份必须维护的 md 档。
 
 ## 三·五、排期与延期（2026-10-27 新增，治「单向棘轮」）
