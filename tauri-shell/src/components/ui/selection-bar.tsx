@@ -13,7 +13,10 @@
  *     定位锚点由调用方提供（下载域 = `PageTemplate` 根，剧集墙/items =
  *     `MediaLibraryPanel` 主区），不是整个视口 —— BUG-1367 用户裁定「是右栏正下方，
  *     不是 APP 正下方」。`fixed` 视口居中会横跨左导航、压住状态栏，正是被推翻的形态。
- *   - 容器：`rounded-full border border-accent/40 bg-surface/95 shadow-lg backdrop-blur-md`；
+ *   - 容器：`rounded-3xl border border-accent/40 bg-surface/95 shadow-lg backdrop-blur-md`；
+ *     BUG-1402：用有界圆角 24px（而非无界胶囊圆角）——按钮换行成两行时，无界圆角会被
+ *     CSS 钳到容器高度一半（82px→41px），拉伸成椭圆端帽挤压边角按钮；24px 单行仍近胶囊、
+ *     两行仍为方正圆角矩形。
  *   - 计数：`countLabel` 语义文案（`text-[11px] font-medium text-fg-strong`）；
  *   - 按钮：`size="sm"`，`h-7 px-2 text-[11px]`（次要动作 `variant="ghost"`）。
  *
@@ -61,7 +64,8 @@ export function SelectionBar({
          但那正是用户推翻的形态 —— 横跨左导航、压住状态栏。现在两域各有自己的
          内容区锚点（PageTemplate 根 / MediaLibraryPanel 主区），absolute 相对各自
          锚点才是「右栏正下方」；几何一致性由 verify_bug1367 的实测判据保证。 */
-      className="absolute bottom-4 left-1/2 z-40 flex -translate-x-1/2 flex-wrap items-center gap-2 rounded-full border border-accent/40 bg-surface/95 px-3 py-2 shadow-lg backdrop-blur-md"
+      /* BUG-1402：有界圆角 rounded-3xl（24px），避免 flex-wrap 折成两行时无界圆角随高度膨胀成椭圆 */
+      className="absolute bottom-4 left-1/2 z-40 flex -translate-x-1/2 flex-wrap items-center gap-2 rounded-3xl border border-accent/40 bg-surface/95 px-3 py-2 shadow-lg backdrop-blur-md"
     >
       {count !== undefined && countLabel ? (
         <span data-testid={countTestId} className="text-[11px] font-medium text-fg-strong">

@@ -3,7 +3,7 @@
 > 数据源：git-bug GraphQL 全量实体；规格 [`docs/rules/bug-flow-stack.md`](../rules/bug-flow-stack.md)；
 > 生成：`python scripts/bug_flow_stack.py --sync`。本文件与 `FLOW_SNAPSHOT.json` 入库、禁止手改。
 
-生成日期：2026-12-23　实体 1398 / OPEN 172 / CLOSED 1226　**P0 5**
+生成日期：2026-12-23　实体 1399 / OPEN 173 / CLOSED 1226　**P0 5**
 
 ## 本轮变化（实体一有更新即检出）
 
@@ -29,6 +29,7 @@
 
 | BUG | 状态 | 排期 | 出口条件 | 码 |
 |---|---|---|---|---|
+| BUG-1402 | OPEN / stage:完成 | 2026-12-23 | 选择条折成两行时圆角恒定有界 20–24px、不随高度膨胀成椭圆，单行仍近胶囊；判据与牙齿全绿、标准同步、出 bin P | OK |
 | BUG-1401 | OPEN / stage:完成 | 2026-12-23 | 上传按剧/分集直连媒体库原始字节、与导出彻底解耦；导出退为独立「导出到本地」；上传独立入口与请求契约；判据全绿、出 bi | OK |
 | BUG-1400 | OPEN / stage:完成 | 2026-12-23 | 决策档 §2/§3 与 oauth.openSettings 改为内置受保护客户端 + 零配置闭环，跨仓契约常量/跳转路 | OK |
 | BUG-1399 | OPEN / stage:完成 | 2026-12-23 | ensure_valid_token 临近过期/401 用 refresh_token 轮换、凭据轮换回写、失败清理会话 | OK |

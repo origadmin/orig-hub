@@ -9,6 +9,21 @@
   "frames": [
     {
       "codes": [],
+      "exit": "选择条折成两行时圆角恒定有界 20–24px、不随高度膨胀成椭圆，单行仍近胶囊；判据与牙齿全绿、标准同步、出 bin PASS",
+      "has_frame": true,
+      "id": "678e22a",
+      "next": "用户按编号确认 OK/NG（WAIT:USER）",
+      "num": 1402,
+      "owner": "AI",
+      "related": "BUG-393 / BUG-406 / BUG-1367",
+      "repeats": "1",
+      "schedule": "2026-12-23",
+      "stage": "stage:完成",
+      "status": "OPEN",
+      "title": "BUG-1402: SelectionBar wraps into two rows and rounded-full border deforms"
+    },
+    {
+      "codes": [],
       "exit": "上传按剧/分集直连媒体库原始字节、与导出彻底解耦；导出退为独立「导出到本地」；上传独立入口与请求契约；判据全绿、出 bin",
       "has_frame": true,
       "id": "039c1f7",
@@ -23089,7 +23104,7 @@
       "title": "BUG-795 视频多次切换（含待优化）后所有视频无法播放"
     }
   ],
-  "open": 172,
+  "open": 173,
   "p0": 5,
-  "total": 1398
+  "total": 1399
 }

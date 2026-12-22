@@ -36,7 +36,7 @@ enforced-by: 共享组件（`components/ui/*`）+ 验收探针几何断言
   定位锚点由调用方提供 `relative` 内容区：下载域 = `PageTemplate` 根容器，
   剧集墙/items = `MediaLibraryPanel` 主区（`relative flex min-w-0 flex-1 flex-col`）。
   ⚠️ 禁用 `fixed`：视口居中的浮条横跨左侧导航、压住底部状态栏，正是被推翻的形态。
-- 容器：`rounded-full border border-accent/40 bg-surface/95 px-3 py-2 shadow-lg backdrop-blur-md`。
+- 容器：`rounded-3xl border border-accent/40 bg-surface/95 px-3 py-2 shadow-lg backdrop-blur-md`（**有界圆角 24px**，BUG-1402）。按钮较多折成两行时，无界胶囊圆角会被 CSS 钳到高度一半（82px→41px），拉伸成椭圆端帽挤压边角按钮；24px 单行仍近胶囊、两行仍为方正圆角矩形，不变形。
 - 计数（`count` 可选）：传了才渲染 `text-[11px] font-medium text-fg-strong` 的语义文案；
   `count=0` 不渲染整条。**动作条不传 `count`**（下载域，BUG-1367）——
   裸数字与「可重试/可取消」统计不是操作，不进动作条。
@@ -63,7 +63,7 @@ enforced-by: 共享组件（`components/ui/*`）+ 验收探针几何断言
 | 字号档位（**唯一真源**，2026-12-21） | 正文 13px（`text-[13px]`）｜次级/说明/列头/单元格/来源列/按钮下限 12px（`text-[12px] text-muted`）｜状态徽标 11px（**仅限** `status-presentation.md` §1 唯一基类，不可覆盖）｜微标签 10px（**仅限**非交互静态元信息，不得用于按钮/可点击文本/状态） |
 | 命中区 | 交互元素 ≥36×36（BUG-327）；共享 `Button` 由 `.btn-hit` 伪元素统一扩展（视觉高度按 token，见 `buttons.md` §4）；自绘控件自行满足或由行级热区承载。TG 筛选工作台紧凑行例外（BUG-1360 / M39）：视觉行高不变，用 `.tg-compact-hit` 伪元素把可点区扩到 ≥36px，见 `toolbar-content-standard.md` §3 L6 |
 | 行选择框 | `h-4 w-4 accent-accent`（**不用** `h-3.5`） |
-| 圆角 | 卡片 `rounded-2xl`；行/块 `rounded-lg`；浮层/胶囊 `rounded-full` |
+| 圆角 | 卡片 `rounded-2xl`；行/块 `rounded-lg`；浮层/胶囊 `rounded-3xl`（有界 24px，多行换行不变形，BUG-1402） |
 
 ## 4. 状态可见性
 

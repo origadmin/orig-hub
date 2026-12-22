@@ -1696,3 +1696,19 @@ sha256：`bin/orig-hub.exe` = `3e4eae0cea0f3aba355794b5aa93595ae1cf20fd9e5670dec
 - `cargo test -p orig-media --lib -- --test-threads=2`：**607 passed / 0 failed / 1 ignored**；`cargo check -p orig-daemon` PASS；`npx tsc --noEmit` rc=0。
 - 回归：`verify_bug1398_privacy_naming.py` ALL PASS（N3/P2 两处 placeholder 锚点随入口迁至 `StudioUploadDialog.tsx`）+ self-test ALL PASS；`check-privacy.py` PASS（P1 全历史无真实域名、P2 示例域）；`verify_bug1399_token_refresh.py` 6/6、`verify_bug1400_zero_config_copy.py` 3/3、`verify_bug1390_*` 全绿；`check-docs` OK；`check-eol --all` OK；i18n 欠账仍 1122（2302 键集一致，无新增违规）。
 - `bash scripts/deliver.sh --engine`：`check-delivery: PASS`，`bin/orig-hub.exe`、`bin/orig-daemon.exe`、`bin/orig-tg.exe` 与安装包刷新（2026-12-23 04:34）。
+
+## 九十六、2026-12-23 BUG-1402：选择条两行 wrap 导致 `rounded-full` 外框拉伸变形
+
+用户「底框异常且变形」（截图实证：媒体库剧集墙底部绿色圆角选择条折成两行，第一行 已选1条/全选本页/全不选/合并剧集/整理媒体库/批量打标/批量导出，第二行 批量删除/清空选择；外框被拉伸成椭圆端帽、挤压边角按钮）。查重后自动建档 `678e22a`（`## 现象` 文字转述 + `## 首报种属` 四维 + v6 检查清单 C1/C2/C3）。
+
+**根因**：`tauri-shell/src/components/ui/selection-bar.tsx:64` 容器同时带 `flex-wrap` 与 `rounded-full`。`rounded-full`（9999px）被 CSS 钳到高度一半：单行约 44px→22px 恰好胶囊，两行 82px→41px 膨胀成椭圆，两端半圆帽挤压边角按钮。`docs/standards/style.md` §2/§3 亦写死 `rounded-full`。
+
+**判据先行 + 修复**：
+- 先写 `scripts/verify_bug1402_selectionbar_no_wrap_deform.py`（C1–C4 + `--self-test` T1–T7 旧红新绿、改坏单点必红）与 `tauri-shell/verify/verify_selectionbar_no_wrap_deform.cjs --teeth --live`（真浏览器读本仓构建 CSS + 实际 class 量 computed 几何，含 CSS 层反向证伪），旧实现红 `EXIT=1`；接入 `scripts/hooks/pre-push` 与 `.github/workflows/ci.yml`。
+- 修复 `selection-bar.tsx:64` `rounded-full` → `rounded-3xl`（有界 24px），保留 BUG-1367 定位、BUG-406 `countLabel`、`flex-wrap` 基线；同步 `docs/standards/style.md:39` §2 与 `:66` §3。
+
+**验证与出 bin**：
+- Python 判据 4/4 + self-test 7/7 ALL PASS；`.cjs --teeth --live` 9/9 + 真浏览器几何 L1/L2/L3 全绿，实测 `{"w":380,"h":82,"radius":"24px","rows":2}`（css=`styles-MTWSoZKC.css`），注入 `rounded-full` 量出 `3.35544e+07px`（约 41px 椭圆变形）。
+- 回归：`verify_bug1367_batch_action_bar.cjs` 7/7；`npx tsc --noEmit` rc=0；`npm run build` rc=0；`check-docs.py` OK；`check-privacy.py` PASS。
+- `bash scripts/deliver.sh`：`check-delivery: PASS`，`bin/orig-hub.exe` 刷新（05:32:17 ≥ 最新源码 05:20:36）。
+- git-bug `678e22a` 回填 `## 栈帧` + `## 验收证据`、`stage:完成` + `WAIT:USER`。待用户按 BUG-1402 编号确认 OK/NG。
