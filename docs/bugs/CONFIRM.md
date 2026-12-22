@@ -1603,3 +1603,19 @@ sha256：`bin/orig-hub.exe` = `3e4eae0cea0f3aba355794b5aa93595ae1cf20fd9e5670dec
 **防治**：新增 `scripts/check-privacy.py`（P1 扫 HEAD 可达全历史 blob 无真实域名、P2 两处 placeholder 为示例域、`--self-test` T1–T4 反向证伪；检测串分段拼接、脚本自身不落地域名；只扫 HEAD 可达链，不碰含举报原文的 git-bug `refs/bugs/*`），接入 `scripts/hooks/pre-push` 与 `.github/workflows/ci.yml` registry job。规则 `docs/rules/code-constraints.md`、`docs/rules/bug-evidence.md` 补记「历史同受管辖、须重写而非只修 HEAD」。
 
 **提交**：`80ca3ab5`（门禁）、`d5416a4e`（重写后 main）、`d4ed4a8a`（规则）；远端 main 现为 `d4ed4a8a`，tag `v0.2.0` 为 `d49ddc44`。Release 资产由干净 tag 重建中。
+
+## 九十一、2026-12-22 BUG-1398 追加：全部 EE 项目限定命名改为通用 OAuth 协议命名
+
+用户报「EEConnectionPanel X 不是EE,应该有通用协议的名称和名字,这不是项目限定死的,所有EE地方都需要检查」，并在选项中裁定「OAuth 授权」口径：界面文案与内部标识符全部统一为 OAuth 通用协议名，只保留跨仓契约值。
+
+**根因**：BUG-1398 第一轮只改了用户可见文案（「内容站 / Content site」），刻意保留了内部标识 `EEConnectionPanel` / `eeConnection` / `ee.*` / `/api/ee/*` / `EE_CLIENT_ID` / `EE_SCOPE` / `EEStatus`/`EEToken` / `OrigHub/EE-OAuth`。用户指出授权是通用 OAuth 2.0 协议，不属于任何项目限定，内部命名同样不能绑定具体项目。
+
+**处置（22 文件）**：
+- 引擎：`EE_CLIENT_ID`→`OAUTH_CLIENT_ID`、`EE_SCOPE`→`OAUTH_SCOPE`、`EEToken`→`OAuthToken`、`EEStatus`→`OAuthStatus`、`EEConnectReq`/`EECallbackReq`→`OAuth*`、`ee_status/ee_connect/ee_disconnect/ee_callback`→`oauth_*`、`/api/ee/*`→`/api/oauth/*`、凭据目标 `OrigHub/EE-OAuth`→`OrigHub/OAuth`；对端仓注释中性化。
+- 前端：`EEConnectionPanel.tsx`→`OAuthConnectionPanel.tsx`、`eeConnection`→`oauthConnection`、`ee.*`→`oauth.*`、`EEConnectionState`→`OAuthConnectionState`、`/api/ee/*`→`/api/oauth/*`、data-testid 前缀 `ee-`→`oauth-`；中英文案统一「OAuth 授权 / OAuth connection」「服务站点地址 / Service site address」。
+- **跨仓契约值保留**：`orighub-desktop`、scope `media.upload media.read`、对端 `/oauth/authorize`、`/api/v1/oauth/*`、`/admin/settings/oauth`。
+- 判据 `verify_bug1398_privacy_naming.py` 反转 N5（内部标识统一 OAuth 命名）、新增 N6（运行时源码无 EE 标识符回流）与 T5 反向证伪；`check-privacy.py` 面板路径同步；BUG-1390 四个判据/验证脚本同步新命名；`code-constraints.md`、`bug-evidence.md`、设计档术语段补记「通用 OAuth 命名，禁止 EE/项目限定词回流」。
+
+**验证**：`verify_bug1398_privacy_naming.py` N1–N6 ALL PASS + self-test T1–T5；`verify_bug1390_ee_upload_closure.py` 6/6 + self-test 旧红新绿；`verify_bug1390_oauth_client.py` 6/6；`cargo test -p orig-media --lib` oauth_client 11 / cred_store 1 / studio_upload 8 passed；`cargo check -p orig-daemon` PASS；`npx tsc --noEmit` rc=0；`check-docs` OK；i18n 欠账仍 1122（未增长）；`check-privacy` PASS。提交 `e72afdd4`。
+
+**待确认**：请按 BUG-1398 验收「设置 → OAuth 授权 分区、服务站点地址、连接 OAuth 服务、OAuth 客户端管理」，并按编号确认 OK / NG。注意本轮只改命名，client_id 仍需在对端后台按上一轮说明注册为 `orighub-desktop`、白名单 `http://127.0.0.1:`、scope 两项。
