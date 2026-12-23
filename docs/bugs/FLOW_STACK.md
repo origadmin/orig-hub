@@ -3,11 +3,11 @@
 > 数据源：git-bug GraphQL 全量实体；规格 [`docs/rules/bug-flow-stack.md`](../rules/bug-flow-stack.md)；
 > 生成：`python scripts/bug_flow_stack.py --sync`。本文件与 `FLOW_SNAPSHOT.json` 入库、禁止手改。
 
-生成日期：2026-12-23　实体 1400 / OPEN 174 / CLOSED 1226　**P0 5**
+生成日期：2026-12-23　实体 1402 / OPEN 176 / CLOSED 1226　**P0 5**
 
 ## 本轮变化（实体一有更新即检出）
 
-- 新增 1 / 状态或巡检码变化 0 / 从 P0 消解 0 / 新进 P0 0
+- 新增 2 / 状态或巡检码变化 0 / 从 P0 消解 0 / 新进 P0 0
 - 巡检码计数：{"STALLED": 5, "LEGACY_NO_FRAME": 1050, "LEGACY_STALLED": 1}
 
 ## P0 待办栈（按复报优先、编号次之）
@@ -29,6 +29,8 @@
 
 | BUG | 状态 | 排期 | 出口条件 | 码 |
 |---|---|---|---|---|
+| BUG-1405 | OPEN / stage:完成 | 2026-12-23 | 上传到 OAuth 服务与剧集墙外层选择联动：弹窗无内部 checkbox/全选，只读展示外层已选剧集并以其 serie | OK |
+| BUG-1404 | OPEN / stage:完成 | 2026-12-23 | 正常右栏宽（760px）下选择条 9 个动作单行排列、不再出现第二行只剩 2 个按钮；窄容器仍可换行且圆角有界；判据与牙 | OK |
 | BUG-1403 | OPEN / stage:完成 | 2026-12-23 | `DialogShell` 关闭按钮 computed `position=absolute` 且位于模态右上角可见可点 | OK |
 | BUG-1402 | OPEN / stage:完成 | 2026-12-23 | 选择条折成两行时圆角恒定有界 20–24px、不随高度膨胀成椭圆，单行仍近胶囊；判据与牙齿全绿、标准同步、出 bin P | OK |
 | BUG-1401 | OPEN / stage:完成 | 2026-12-23 | 上传按剧/分集直连媒体库原始字节、与导出彻底解耦；导出退为独立「导出到本地」；上传独立入口与请求契约；判据全绿、出 bi | OK |

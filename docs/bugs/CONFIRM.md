@@ -1728,3 +1728,36 @@ sha256：`bin/orig-hub.exe` = `3e4eae0cea0f3aba355794b5aa93595ae1cf20fd9e5670dec
 - 回归：BUG-1402 选择条判据 9/9 + 4/4、BUG-1367 7/7、`npx tsc --noEmit` rc=0、`npm run build` rc=0、`check-docs` OK、`check-privacy` PASS。
 - `bash scripts/deliver.sh`：`check-delivery: PASS`，`bin/orig-hub.exe` 刷新（06:08:31 ≥ 最新源码 06:01:15）。
 - git-bug `5c46672` 回填 `## 栈帧` + `## 验收证据`、`stage:完成` + `WAIT:USER`。待用户按 BUG-1403 编号确认 OK/NG。
+
+## 九十八、2026-12-23 BUG-1404：选择条 `left-1/2` shrink-to-fit 导致两行孤儿按钮
+
+用户 2026-12-23 截图反馈：「这个能不能放一行,或者排版合适点,下面就2个按钮」（截图：剧集墙底部选择条第一行 已选1条/全选本页/全不选/合并剧集/整理媒体库/批量打标/批量导出，第二行仅 批量删除/清空选择）。查重后自动建档 `8b245d5`。
+
+**根因**：`selection-bar.tsx` 容器 `absolute bottom-4 left-1/2 -translate-x-1/2` 且宽度 auto，绝对定位 shrink-to-fit 可用宽度按包含块 50% 计算（760px 父容器 → 380px 条宽），9 个控件被迫折成两行、第二行只剩两个按钮；并非按钮总宽真的超出右栏（自然单行约 632px）。
+
+**判据先行 + 修复**：
+- `scripts/verify_bug1404_selectionbar_single_row.py`（3/3 + `--self-test` 4/4 旧红新绿、单点改坏必红）与 `tauri-shell/verify/verify_bug1404_selectionbar_single_row.cjs --teeth --live`（5/5 + 真浏览器 L1–L3 含 CSS 层牙齿）先行，旧实现 `EXIT=1`；接入 pre-push 与 CI registry。
+- `selection-bar.tsx` 容器 class 增加 `w-max max-w-[calc(100%-2rem)]`，保留 BUG-1367 定位与 `flex-wrap`/`rounded-3xl`；`docs/standards/style.md` §2 同步宽度约束与单行/窄屏换行说明。BUG-1402 真浏览器 fixture 改为 480px 窄容器，继续验两行时圆角 24px 有界。
+
+**验证与出 bin**：
+- 真浏览器几何：760px 父容器 `w=702 h=46 rows=1 centerOffset=0 radius=24px`；窄容器 360px `rows=3 radius=24px`；旧 class 牙齿复现 `w=380 h=82 rows=2`。
+- 回归：BUG-1402 9/9 + L1–L3（480px `w=448 h=82 rows=2 radius=24px`，`rounded-full` 牙齿 `3.35544e+07px`）、BUG-1367 7/7、BUG-1401 5/5 + self-test、BUG-1403 rc=0；`npx tsc --noEmit` rc=0；`npm run build` rc=0；`check-docs` OK；`check-privacy` PASS。
+- `bash scripts/deliver.sh`：`check-delivery: PASS`，`bin/orig-hub.exe` 刷新（17:30:36 ≥ 最新源码 17:23:03）。
+- git-bug `8b245d5` 回填 `## 栈帧` + `## 验收证据`、`stage:完成` + `WAIT:USER`。待用户按 BUG-1404 编号确认 OK/NG。
+
+## 九十九、2026-12-23 BUG-1405：上传到 OAuth 弹窗自建剧集选择，未联动外层选择
+
+用户 2026-12-23 反馈：「上传到 OAuth 服务 应该和外面的选择联动,而不是自己新开一个功能吧?」。查重后自动建档 `594d1ce`。
+
+**根因**：`StudioUploadDialog` 接收全库 `series` 并在内部维护 `checked` Set 与 checkbox 列表 + 全选/取消全选，`MediaLibraryPanel` 传 `series={series}` 而非外层已选剧集，选择条没有上传动作；违反设计档 §2.3「复用库选择态」。
+
+**判据先行 + 修复**：
+- `scripts/verify_bug1405_upload_uses_selection.py`（3/3 + `--self-test` 5/5 旧红新绿、改坏单点必红）先行，旧实现 `EXIT=1`；接入 pre-push 与 CI registry。
+- `StudioUploadDialog.tsx` 删除 `checked`/toggle/全选/checkbox 列表，只读展示外层已选剧集（`studio-upload-scope`），请求 `seriesIds: series.map((s) => s.id)`。
+- `MediaLibraryPanel.tsx` 选择条新增「批量上传」动作（`series-bulk-upload`）以 `selectedSeriesList` 打开弹窗；上下文入口经 ref 读取最新外层选择，未选时提示 `media.studioUpload.selectSeriesFirst` 且不打开空弹窗；弹窗改为 `series={studioUploadSeries}` 快照。
+- 12 个语言包补 `media.series.bulkUpload` / `media.studioUpload.selectSeriesFirst`（键集/占位符一致）；设计档 §2.3/§4 同步选择联动并记录用户修正原话。
+
+**验证与出 bin**：
+- Python 3/3 + self-test 5/5 ALL PASS；`npx tsc --noEmit` rc=0；`npm run build` rc=0；`check-docs` OK；`check-privacy` PASS；i18n 欠账保持 1122（2304 键集，无新增违规）。
+- `bash scripts/deliver.sh`：`check-delivery: PASS`，`bin/orig-hub.exe` 刷新（17:30:36 ≥ 最新源码 17:23:03）。
+- git-bug `594d1ce` 回填 `## 栈帧` + `## 验收证据`、`stage:完成` + `WAIT:USER`。待用户按 BUG-1405 编号确认 OK/NG。

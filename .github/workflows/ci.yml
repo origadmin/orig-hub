@@ -116,6 +116,10 @@ jobs:
           python3 scripts/verify_bug1402_selectionbar_no_wrap_deform.py
           python3 scripts/verify_bug1403_dialog_close_visible.py --self-test
           python3 scripts/verify_bug1403_dialog_close_visible.py
+          python3 scripts/verify_bug1404_selectionbar_single_row.py --self-test
+          python3 scripts/verify_bug1404_selectionbar_single_row.py
+          python3 scripts/verify_bug1405_upload_uses_selection.py --self-test
+          python3 scripts/verify_bug1405_upload_uses_selection.py
 
       # BUG-923 / docs/rules/bug-flow-stack.md §7：状态栈门禁。CI runner 没有
       # git-bug webui，故用 `--sync` 生成并入库的派生快照跑同一份栈帧结构。

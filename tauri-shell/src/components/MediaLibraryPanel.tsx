@@ -419,6 +419,15 @@ export function MediaLibraryPanel({ mode, onModeChange, onCounts, onOpenTg }: Pr
    * 依赖只有 `setFilesActions`（store setter，引用恒定）：四个 handler 闭包
    * 捕获的都是 `useState` setter（同样恒定），注册一次即终身有效。
    */
+  /**
+   * BUG-1405：上下文动作条「上传到 OAuth 服务」与剧集墙外层选择联动。
+   *
+   * 选择集与文案随数据/语言变化，不能像 setter 那样注册一次终身有效 ——
+   * 经 ref 转发最新实现，注册本体只装一次；未勾选任何剧集时给出提示、不打开空弹窗。
+   */
+  const studioUploadTargetRef = useRef<MediaSeries[]>([])
+  const openStudioUploadRef = useRef<() => void>(() => {})
+
   useEffect(() => {
     // BUG-576：`backFromSeries` 的闭包捕获 `loadSeries` / `onFmodeChange`（引用随
     // 数据变化），不能像四个 setter 那样「注册一次终身有效」——经 ref 转发最新实现，
@@ -433,7 +442,7 @@ export function MediaLibraryPanel({ mode, onModeChange, onCounts, onOpenTg }: Pr
       import: () => setImportOpen(true),
       createSeries: () => setCreateOpen(true),
       export: () => setExportOpen(true),
-      studioUpload: () => setStudioUploadOpen(true),
+      studioUpload: () => openStudioUploadRef.current(),
       manageTags: () => setTagMgrOpen(true),
       dedupe: () => setDedupeOpen(true),
       backFromSeries,
@@ -803,8 +812,9 @@ export function MediaLibraryPanel({ mode, onModeChange, onCounts, onOpenTg }: Pr
   const [tagMgrOpen, setTagMgrOpen] = useState(false)
   // 导出预览（P5）：只读完备性校验，不做导出本体（P6）
   const [exportOpen, setExportOpen] = useState(false)
-  // BUG-1401：上传到 OAuth 服务独立入口（与导出解耦）
-  const [studioUploadOpen, setStudioUploadOpen] = useState(false)
+  // BUG-1401 + BUG-1405：上传到 OAuth 服务独立入口；目标 = 剧集墙外层已选剧集
+  // （null = 未打开；打开时存快照，弹窗只读展示、不在内部重选）。
+  const [studioUploadSeries, setStudioUploadSeries] = useState<MediaSeries[] | null>(null)
   /**
    * 剧集批量导出的**预勾选**（BUG-214）。
    *
@@ -1675,6 +1685,15 @@ export function MediaLibraryPanel({ mode, onModeChange, onCounts, onOpenTg }: Pr
    * 等等其他基础功能也必须支持」）。合并按钮在 <2 时 disabled 并给出原因。
    */
   const seriesBulkReady = selectedSeriesList.length > 0
+  // BUG-1405：把最新外层选择转发给上下文动作条注册表；未选任何剧集时提示、不打开弹窗。
+  studioUploadTargetRef.current = selectedSeriesList
+  openStudioUploadRef.current = () => {
+    if (studioUploadTargetRef.current.length === 0) {
+      setError(t('media.studioUpload.selectSeriesFirst'))
+      return
+    }
+    setStudioUploadSeries(studioUploadTargetRef.current)
+  }
   /** 离开剧集墙视图时清空剧集选择（与 items 的 scope 重置同一意图）。 */
   useEffect(() => {
     if (view !== 'series') setSelectedSeries((prev) => (prev.size > 0 ? new Set() : prev))
@@ -2769,6 +2788,17 @@ export function MediaLibraryPanel({ mode, onModeChange, onCounts, onOpenTg }: Pr
             >
               {t('media.series.bulkExport')}
             </Button>
+            {/* BUG-1405：上传到 OAuth 与剧集墙外层选择联动，弹窗只读展示当前已选剧集。 */}
+            <Button
+              variant={TONE_VARIANT.secondary}
+              size="sm"
+              className="h-7 px-2 text-[11px]"
+              data-testid="series-bulk-upload"
+              title={t('media.studioUpload.title')}
+              onClick={() => setStudioUploadSeries(selectedSeriesList)}
+            >
+              {t('media.series.bulkUpload')}
+            </Button>
             <Button
               variant={TONE_VARIANT.secondary}
               size="sm"
@@ -3084,10 +3114,10 @@ export function MediaLibraryPanel({ mode, onModeChange, onCounts, onOpenTg }: Pr
         />
       ) : null}
 
-      {studioUploadOpen ? (
+      {studioUploadSeries ? (
         <StudioUploadDialog
-          series={series}
-          onClose={() => setStudioUploadOpen(false)}
+          series={studioUploadSeries}
+          onClose={() => setStudioUploadSeries(null)}
           onError={(m) => setError(m)}
         />
       ) : null}

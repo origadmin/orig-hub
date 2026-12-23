@@ -9,6 +9,36 @@
   "frames": [
     {
       "codes": [],
+      "exit": "上传到 OAuth 服务与剧集墙外层选择联动：弹窗无内部 checkbox/全选，只读展示外层已选剧集并以其 seriesIds 上传；未选时提示不打开空弹窗；判据与牙齿全绿、设计档同步、出 bin PASS",
+      "has_frame": true,
+      "id": "594d1ce",
+      "next": "用户按编号确认 OK/NG（WAIT:USER）",
+      "num": 1405,
+      "owner": "AI",
+      "related": "BUG-1401 / BUG-1404",
+      "repeats": "0",
+      "schedule": "2026-12-23",
+      "stage": "stage:完成",
+      "status": "OPEN",
+      "title": "BUG-1405: OAuth upload dialog duplicates series selection instead of using wall selection"
+    },
+    {
+      "codes": [],
+      "exit": "正常右栏宽（760px）下选择条 9 个动作单行排列、不再出现第二行只剩 2 个按钮；窄容器仍可换行且圆角有界；判据与牙齿全绿、标准同步、出 bin PASS",
+      "has_frame": true,
+      "id": "8b245d5",
+      "next": "用户按编号确认 OK/NG（WAIT:USER）",
+      "num": 1404,
+      "owner": "AI",
+      "related": "BUG-1367 / BUG-1402 / BUG-1405",
+      "repeats": "0",
+      "schedule": "2026-12-23",
+      "stage": "stage:完成",
+      "status": "OPEN",
+      "title": "BUG-1404: SelectionBar shrink-to-fit under left-1/2 wraps actions into two rows"
+    },
+    {
+      "codes": [],
       "exit": "`DialogShell` 关闭按钮 computed `position=absolute` 且位于模态右上角可见可点，普通 Button 命中区扩展不退化；判据与牙齿全绿、出 bin PASS",
       "has_frame": true,
       "id": "5c46672",
@@ -23119,7 +23149,7 @@
       "title": "BUG-795 视频多次切换（含待优化）后所有视频无法播放"
     }
   ],
-  "open": 174,
+  "open": 176,
   "p0": 5,
-  "total": 1400
+  "total": 1402
 }

@@ -56,6 +56,11 @@ run_gate verify_bug1402_selectionbar_no_wrap_deform.py "selectionbar no wrap def
 # BUG-1403 模态关闭按钮可见性门禁（含反向证伪）。
 run_gate verify_bug1403_dialog_close_visible.py "dialog close visible" --self-test
 run_gate verify_bug1403_dialog_close_visible.py "dialog close visible"
+# BUG-1404 选择条单行排版门禁 + BUG-1405 上传复用外层选择门禁（均含反向证伪）。
+run_gate verify_bug1404_selectionbar_single_row.py "selectionbar single row" --self-test
+run_gate verify_bug1404_selectionbar_single_row.py "selectionbar single row"
+run_gate verify_bug1405_upload_uses_selection.py "upload uses selection" --self-test
+run_gate verify_bug1405_upload_uses_selection.py "upload uses selection"
 
 # BUG-899 方案 A：建号纪律门禁。self-test 无条件跑（有牙证明）；全量提交审计需要
 # git-bug webui 实读编号，未设 GITBUG_GRAPHQL 时只告警，不拿陈旧 CLI 索引误判。

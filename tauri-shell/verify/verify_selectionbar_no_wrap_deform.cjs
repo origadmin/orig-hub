@@ -158,7 +158,7 @@ async function live() {
 
   const BTNS = ['已选 1 条', '全选本页', '全不选', '合并剧集', '整理媒体库', '批量打标', '批量导出', '批量删除', '清空选择']
   const fixtureHtml = (extra) => `<!doctype html><html><head><meta charset="utf-8"><style>${css}</style></head><body style="margin:0">
-<div style="position:relative;width:760px;height:220px;background:#1b1b1b">
+<div style="position:relative;width:480px;height:220px;background:#1b1b1b">
 <div id="root"><div data-testid="series-selection-bar" class="${cls}${extra}">${BTNS.map((b) => `<button style="height:28px;padding:0 8px;border:1px solid #555;border-radius:6px;background:#262626;color:#ddd;font-size:11px;white-space:nowrap">${b}</button>`).join('')}</div></div>
 </div></body></html>`
   const measure = async (page, tag, extra) => {
@@ -177,7 +177,7 @@ async function live() {
   const browser = await cdp.launch()
   try {
     const page = await browser.newPage()
-    await page.setViewport({ width: 900, height: 260 })
+    await page.setViewport({ width: 640, height: 260 })
     const geo = await measure(page, 'fixed', '')
     const px = Number.parseFloat(geo.radius)
     const ok1 = Number.isFinite(px) && px >= 20 && px <= 24

@@ -50,11 +50,14 @@ supersedes: hub-studio-upload-plan-2026-12-16.md（输入从 P6 导出目录改�
 
 `POST /api/media/export` 与 `GET /api/media/export/preview` 保持原契约（`targetDir` + 完备性闸口 + `orighub-export/1` manifest），但**语义收窄为「导出到本地备份/交接」**，不再作为上传前置；`ExportPreviewDialog` 移除上传面板，只做预览+导出。
 
-### 2.3 上传入口（新增，独立）
+### 2.3 上传入口（新增，独立但复用外层选择）
 
-- 在媒体库上下文动作条新增独立「上传到 OAuth 服务」入口（`data-testid="media-studio-upload"`，复用 `media.studioUpload.title` 文案），与右上角「导出」并列而非嵌套。
-- 上传面板组件：选中剧/分集（复用库选择态）→ 显示待上传视频清单（按 `seriesIds`/`episodeIds` 预览）→ 「开始上传」按钮 → `POST /api/media/studio/upload`；不要求选本地目录、不复制字节。
-- 未连接 OAuth 时按钮可用，后端返回 401 明确原因（同旧行为）；不在上传弹窗里收集任何账号密码。
+- 在剧集墙底部选择条新增「批量上传」动作（`data-testid="series-bulk-upload"`），保留媒体库上下文动作条「上传到 OAuth 服务」入口（`data-testid="media-studio-upload"`，复用 `media.studioUpload.title` 文案）；两者都与剧集墙外层选择联动（卡片勾选 / `series-selection-bar`），**不再在弹窗内自建全库勾选列表**。
+- 上下文入口读取当前外层已选剧集：未勾选任何剧集时提示先选择、不打开空弹窗；有选择时打开上传面板并传入当前选择集。
+- 上传面板组件：只读展示外层已选剧/分集 → 显示待上传剧集清单 → 「开始上传」按钮 → `POST /api/media/studio/upload`，请求直接携带外层选择的 `seriesIds`（不要求选本地目录、不复制字节）。弹窗内不收集任何账号密码。
+- 未连接 OAuth 时按钮可用，后端返回 401 明确原因（同旧行为）。
+
+> 2026-12-23 用户修正（BUG-1405）：「上传到 OAuth 服务 应该和外面的选择联动,而不是自己新开一个功能吧?」——原实现把全库 `series` 传进弹窗并在内部重建 checkbox/全选，违反本节「复用库选择态」，已改为外层选择联动；判据 `scripts/verify_bug1405_upload_uses_selection.py`。
 
 ## 3. 数据与边界
 
@@ -77,7 +80,7 @@ supersedes: hub-studio-upload-plan-2026-12-16.md（输入从 P6 导出目录改�
 
 - **上传契约**：`StudioUploadReq` 无 `export_dir`、有 `series_ids`/`episode_ids`；服务端按库内路径取字节；判据 `scripts/verify_bug1401_upload_decoupling.py`。
 - **无冗余复制**：上传链路不调用 `export_bundle`、不读 `manifest.json`/`content.json`；Rust 单测断言按 id 取字节与失败列表。
-- **入口独立**：前端上传入口不在 `ExportPreviewDialog` 内、有独立 testid；`ExportPreviewDialog` 不再 import `studioUpload`。
+- **入口独立且联动外层选择**：前端上传入口不在 `ExportPreviewDialog` 内、有独立 testid；`ExportPreviewDialog` 不再 import `studioUpload`；选择条上传动作把外层已选剧集传入弹窗，弹窗无内部 checkbox/全选控件，判据 `scripts/verify_bug1405_upload_uses_selection.py`。
 - **回归**：BUG-1390/1398/1399/1400 判据全绿；token 续期与零配置契约不被本设计破坏；脱敏红线不回潮。
 
 ## 5. 评审结论

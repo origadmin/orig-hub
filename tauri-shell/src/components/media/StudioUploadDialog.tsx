@@ -10,21 +10,22 @@ import {
 import { useTranslation } from '../../i18n'
 
 /**
- * BUG-1401（方向 A）：上传到 OAuth 服务的**独立入口**，与导出彻底解耦。
+ * BUG-1401（方向 A）+ BUG-1405：上传到 OAuth 服务的**独立入口**，与导出彻底解耦。
  *
- * 按剧集勾选后直接 `POST /api/media/studio/upload`（`seriesIds`），服务端从媒体库
+ * 上传目标**复用媒体库外层选择**（剧集墙卡片勾选 / 底部 `series-selection-bar`），
+ * 本弹窗只读展示当前已选剧集，不再维护自己的 checkbox 列表或全选按钮；调用
+ * `POST /api/media/studio/upload` 时直接带外层选中的 `seriesIds`。服务端从媒体库
  * `media_item.file_path` 经 `resolve_item_path` 直取原始字节，零复制、不要求选空目录、
  * 不读导出清单。授权走「设置 → OAuth 授权」的凭据库 token，不在本弹窗收集账号密码。
  */
 export function StudioUploadDialog(props: {
-  /** 全库剧集候选（全选 ⇔ 全库上传） */
+  /** 外层已选剧集（只读上传范围；不再接收全库列表在弹窗里重选） */
   series: MediaSeries[]
   onClose: () => void
   onError: (msg: string) => void
 }) {
   const { series, onClose, onError } = props
   const { t } = useTranslation()
-  const [checked, setChecked] = useState<Set<number>>(() => new Set(series.map((s) => s.id)))
   const [studioBase, setStudioBase] = useState('')
   const [busy, setBusy] = useState(false)
   const [result, setResult] = useState<StudioUploadResult | null>(null)
@@ -43,25 +44,15 @@ export function StudioUploadDialog(props: {
     }
   }, [])
 
-  const toggle = (id: number) =>
-    setChecked((prev) => {
-      const next = new Set(prev)
-      if (next.has(id)) next.delete(id)
-      else next.add(id)
-      return next
-    })
-
-  const allChecked = checked.size === series.length
-
   const run = async () => {
+    if (series.length === 0) return
     setBusy(true)
     setResult(null)
     try {
-      const ids = [...checked]
       const r = await studioUpload({
         baseUrl: studioBase.trim() || undefined,
-        // 全选 ⇔ 全库（与端点契约一致：缺省 seriesIds = 全库）
-        seriesIds: ids.length === series.length ? undefined : ids,
+        // BUG-1405：上传范围 = 外层选择集，显式传 ids，不在弹窗内重选或退化成全库。
+        seriesIds: series.map((s) => s.id),
       })
       setResult(r)
     } catch (e) {
@@ -84,33 +75,24 @@ export function StudioUploadDialog(props: {
       >
         <h2 className="text-base font-semibold text-fg-strong">{t('media.studioUpload.title')}</h2>
 
-        <div className="mt-3 flex items-center justify-between">
-          <button
-            type="button"
-            className="text-[11px] text-accent hover:underline"
-            onClick={() => setChecked(allChecked ? new Set() : new Set(series.map((s) => s.id)))}
-          >
-            {allChecked ? t('media.exportUnselectAll') : t('media.exportSelectAll')}
-          </button>
-        </div>
-        <div className="mt-1.5 max-h-40 space-y-0.5 overflow-y-auto rounded-md border border-border-subtle bg-surface-2/30 p-1.5">
+        <div
+          className="mt-3 max-h-40 space-y-0.5 overflow-y-auto rounded-md border border-border-subtle bg-surface-2/30 p-1.5"
+          data-testid="studio-upload-scope"
+        >
+          <p className="px-2 py-1 text-[11px] font-medium text-fg-strong">
+            {t('media.seriesSelectionCount', { n: series.length })}
+          </p>
           {series.length === 0 && (
             <p className="px-2 py-2 text-[11px] text-muted">{t('media.exportNoSeries')}</p>
           )}
           {series.map((s) => (
-            <label
+            <div
               key={s.id}
-              className="flex cursor-pointer items-center gap-2 rounded px-2 py-1 text-[11px] hover:bg-surface-2/60"
+              className="flex items-center gap-2 rounded px-2 py-1 text-[11px]"
             >
-              <input
-                type="checkbox"
-                checked={checked.has(s.id)}
-                onChange={() => toggle(s.id)}
-                className="accent-accent"
-              />
               <span className="min-w-0 flex-1 truncate text-fg-strong">{s.title}</span>
               <span className="text-muted">{t('media.episodeCount', { n: s.episodeCount })}</span>
-            </label>
+            </div>
           ))}
         </div>
 

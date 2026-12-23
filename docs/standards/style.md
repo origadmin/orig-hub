@@ -36,7 +36,7 @@ enforced-by: 共享组件（`components/ui/*`）+ 验收探针几何断言
   定位锚点由调用方提供 `relative` 内容区：下载域 = `PageTemplate` 根容器，
   剧集墙/items = `MediaLibraryPanel` 主区（`relative flex min-w-0 flex-1 flex-col`）。
   ⚠️ 禁用 `fixed`：视口居中的浮条横跨左侧导航、压住底部状态栏，正是被推翻的形态。
-- 容器：`rounded-3xl border border-accent/40 bg-surface/95 px-3 py-2 shadow-lg backdrop-blur-md`（**有界圆角 24px**，BUG-1402）。按钮较多折成两行时，无界胶囊圆角会被 CSS 钳到高度一半（82px→41px），拉伸成椭圆端帽挤压边角按钮；24px 单行仍近胶囊、两行仍为方正圆角矩形，不变形。
+- 容器：`w-max max-w-[calc(100%-2rem)] rounded-3xl border border-accent/40 bg-surface/95 px-3 py-2 shadow-lg backdrop-blur-md`（**有界圆角 24px**，BUG-1402；**显式按内容取宽**，BUG-1404）。`left-1/2` 配合 `width:auto` 时绝对定位 shrink-to-fit 只给包含块 50% 可用宽度，760px 右栏会把动作挤成两行、第二行只剩两个按钮；`w-max` 让正常右栏宽恒为**单行**，`max-w` 保留左右边距，仅窄容器才 `flex-wrap` 换行。折行时无界胶囊圆角会被 CSS 钳到高度一半（82px→41px），拉伸成椭圆端帽挤压边角按钮；24px 单行仍近胶囊、两行仍为方正圆角矩形，不变形。
 - 计数（`count` 可选）：传了才渲染 `text-[11px] font-medium text-fg-strong` 的语义文案；
   `count=0` 不渲染整条。**动作条不传 `count`**（下载域，BUG-1367）——
   裸数字与「可重试/可取消」统计不是操作，不进动作条。

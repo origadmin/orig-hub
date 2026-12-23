@@ -96,7 +96,7 @@ export interface FilesActions {
   import: () => void
   createSeries: () => void
   export: () => void
-  /** BUG-1401：上传到 OAuth 服务（独立入口，与导出解耦） */
+  /** BUG-1401 + BUG-1405：上传到 OAuth 服务（独立入口，复用媒体库外层已选剧集） */
   studioUpload: () => void
   manageTags: () => void
   /**
